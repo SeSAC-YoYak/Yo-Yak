@@ -1,0 +1,76 @@
+-- 의약품 적재 결과 확인 
+-- 실행: psql -d yoyak -f data/load/verify.sql
+--       (docker) docker exec -i yoyak-postgres psql -U yoyak -d yoyak < data/load/verify.sql
+-- 기대값은 2026-12-14 수집분 dry-run 기준. 공공데이터가 갱신되면 조금씩 달라질 수 있다.
+-- 결과의 ok 칸이 모두 true면 통과.
+
+\echo '== 1. 테이블 건수 =='
+-- drug: 허가정보 상세 42,670건 전체
+-- drug_easy_info: e약은요 4,755행 → itemSeq 중복 16건 제거 4,739 → 효능·사용법 빈 3건 제외 4,736
+-- drug_ingredient: 주성분 API 125,189행 중 drug에 없는 품목 31,915행·같은 약·성분 중복 5,239행·코드 없음 66행 제외 → 87,969
+SELECT 'drug' AS table_name, count(*) AS cnt, count(*) BETWEEN 42000 AND 43500 AS ok FROM drug
+UNION ALL
+SELECT 'drug_easy_info', count(*), count(*) BETWEEN 4700 AND 4760 FROM drug_easy_info
+UNION ALL
+SELECT 'drug_ingredient', count(*), count(*) BETWEEN 85000 AND 91000 FROM drug_ingredient;
+
+\echo '== 2. 전문/일반 비율 (검증 문서 12/2: 전문 31,928 / 일반 10,762) =='
+SELECT etc_otc, count(*) AS cnt, round(100.0 * count(*) / sum(count(*)) OVER (), 1) AS pct
+FROM drug
+GROUP BY etc_otc
+ORDER BY etc_otc;
+
+\echo '== 3. 필수 칸 =='
+-- item_name_norm은 정규화 결과라 비어 있으면 안 된다 (pg_trgm 검색 대상)
+SELECT 'item_name_norm 빈 값' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
+FROM drug WHERE item_name_norm = ''
+UNION ALL
+-- ATC 없음: 수집분 기준 약 1%. 알레르기 계열·영양제-약 주의에서 빠지므로 건수만 확인
+SELECT 'atc_code 없음', count(*), count(*) < 1000 FROM drug WHERE atc_code IS NULL
+UNION ALL
+-- 성분이 하나도 없는 약 (주성분 API에 없는 품목)
+SELECT '성분 없는 약', count(*), NULL
+FROM drug d WHERE NOT EXISTS (SELECT 1 FROM drug_ingredient i WHERE i.item_seq = d.item_seq)
+UNION ALL
+-- e약은요는 일반의약품만 있어야 한다 (검증 문서: 표본 60/60 일반)
+SELECT 'e약은요 중 전문의약품', count(*), NULL
+FROM drug_easy_info e JOIN drug d USING (item_seq) WHERE d.etc_otc = 'ETC'
+UNION ALL
+-- 함량을 숫자로 못 바꾼 성분 (amount NULL)
+SELECT '함량 없는 성분', count(*), NULL FROM drug_ingredient WHERE amount IS NULL;
+
+\echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
+-- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
+SELECT s.item_seq,
+       d.item_name,
+       d.item_name_norm,
+       d.item_name_norm = s.norm AS norm_match,
+       d.etc_otc = s.etc_otc AS etc_otc_match,
+       d.atc_code,
+       d.atc_code IS NOT DISTINCT FROM s.atc AS atc_match,
+       (SELECT count(*) FROM drug_ingredient i WHERE i.item_seq = s.item_seq) AS ingredient_cnt,
+       EXISTS (SELECT 1 FROM drug_easy_info e WHERE e.item_seq = s.item_seq) AS has_easy_info,
+       d.entp_name IS NOT NULL AS loaded_from_api   -- 시드 행만 있으면 업체명이 비어 있음
+FROM (VALUES
+    ('200610660', '노바스크정5mg', 'ETC', 'C08CA01'),
+    ('200410090', '리피토정10mg', 'ETC', 'C10AA05'),
+    ('198500321', '다이아벡스정500mg', 'ETC', 'A10BA02'),
+    ('198700405', '베아제정', 'OTC', 'A09A'),   -- 시드는 NULL이지만 허가정보 원본은 A09A (소화효소제)
+    ('202106092', '타이레놀정500mg', 'OTC', 'N02BE01')
+) AS s(item_seq, norm, etc_otc, atc)
+LEFT JOIN drug d USING (item_seq)
+ORDER BY s.item_seq;
+
+\echo '== 5. 이름 검색 (pg_trgm, 약봉투 대조 방식) =='
+-- 1위가 노바스크정5밀리그람(암로디핀베실산염)이어야 한다
+SELECT item_seq, item_name, round(similarity(item_name_norm, '노바스크정5mg')::numeric, 2) AS sim
+FROM drug
+WHERE item_name_norm % '노바스크정5mg'
+ORDER BY similarity(item_name_norm, '노바스크정5mg') DESC
+LIMIT 3;
+
+\echo '== 6. 성분 확인 예시: 타이레놀정500mg =='
+-- 아세트아미노펜 500mg 한 행이 나와야 한다
+SELECT d.item_name, i.mtral_code, i.ingredient_name, i.amount, i.unit
+FROM drug_ingredient i JOIN drug d USING (item_seq)
+WHERE i.item_seq = '202106092';
