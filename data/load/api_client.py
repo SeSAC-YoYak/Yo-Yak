@@ -1,5 +1,6 @@
 """ 공공 데이터 포털 API를 페이지 단위로 받아 data/raw에 저장 """
 
+import ast
 import json
 import logging
 import math
@@ -11,6 +12,8 @@ import httpx
 from config import SERVICE_KEY, mask_secret
 
 log = logging.getLogger(__name__)
+# httpx는 INFO 로그에 serviceKey가 든 전체 URL을 남기므로 경고 이상만 출력
+logging.getLogger("httpx").setLevel(logging.WARNING)
 NUM_OF_ROWS = 100
 MAX_RETRY = 3
 
@@ -45,5 +48,27 @@ def _load_or_fetch(url: str, out_dir: Path, page_no: int, extra_params: dict | N
         return json.loads(path.read_text(encoding="utf-8"))
     data = fetch_page(url, page_no, extra_params)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    time.sleep(0.2)   # 서버 부담 줄이기
+    time.sleep(0.2)   
     return data
+
+
+def extract_items(data: dict) -> list[dict]:
+    """응답에서 품목 리스트를 꺼냄. API마다 items 모양이 달라 모두 처리"""
+    items = data.get("body", {}).get("items") or []
+    if isinstance(items, str):          
+        items = ast.literal_eval(items)
+    if isinstance(items, dict):         
+        items = items.get("item", [])
+    if isinstance(items, dict):         
+        items = [items]
+    return items
+
+
+def probe(url: str, extra_params: dict | None = None) -> None:
+    """1페이지만 받아 전체 건수와 첫 품목의 필드를 출력함 (저장하지 않음)."""
+    data = fetch_page(url, 1, extra_params)
+    items = extract_items(data)
+    print(f"totalCount={data['body'].get('totalCount')}, 1페이지 {len(items)}건")
+    if items:
+        for key, value in items[0].items():
+            print(f"  {key}: {str(value)[:60]!r}")   
