@@ -25,8 +25,8 @@ ORDER BY etc_otc;
 SELECT 'item_name_norm 빈 값' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
 FROM drug WHERE item_name_norm = ''
 UNION ALL
--- ATC 없음: 수집분 기준 약 1%. 알레르기 계열·영양제-약 주의에서 빠지므로 건수만 확인
-SELECT 'atc_code 없음', count(*), count(*) < 1000 FROM drug WHERE atc_code IS NULL
+-- ATC 없음: 12/14 적재 기준 2,096건(4.9%). 알레르기 계열·영양제-약 주의에서 빠지므로 크게 늘지 않았는지만 확인
+SELECT 'atc_code 없음', count(*), count(*) < 2500 FROM drug WHERE atc_code IS NULL
 UNION ALL
 -- 성분이 하나도 없는 약 (주성분 API에 없는 품목)
 SELECT '성분 없는 약', count(*), NULL

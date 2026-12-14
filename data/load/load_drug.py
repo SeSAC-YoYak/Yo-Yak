@@ -175,7 +175,7 @@ def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
             skipped["같은 약·성분 중복"] += 1
             continue
         rows[key] = (
-            item_seq, mtral_code, name[:200],
+            item_seq, mtral_code, name,
             to_decimal(item.get("QNT")),
             (clean_text(item.get("INGD_UNIT_CD")) or "")[:20] or None,
         )
