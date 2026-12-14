@@ -1,30 +1,20 @@
----
-name: Feature
-about: 기능 추가
-title: "[Feat]"
-labels: ''
-assignees: ''
-
----
-
-## 📌 기능 설명
-<!-- 구현하려는 기능을 간단하게 설명해주세요. -->
-
-## 🎯 작업 목적
-<!-- 이 기능이 필요한 이유와 해결하려는 문제를 작성해주세요. -->
-
-## 📝 작업 내용
-<!-- 구현해야 할 세부 작업을 체크리스트로 작성해주세요. -->
-
-- [ ] 
-- [ ] 
-- [ ] 
-
-## ✅ 완료 조건 (Acceptance Criteria)
-<!-- 어떤 상태가 되어야 작업이 완료된 것인지 작성해주세요. -->
-
-- [ ] 
-- [ ] 
-
-## 🔗 참고 자료
-<!-- 관련 문서, 디자인, API 명세 등을 첨부해주세요. -->
+name: "Feature"
+description: "기능 추가"
+labels: ["feature"]
+body:
+  - type: textarea
+    attributes:
+      label: 📄 설명
+      description: 새로운 기능에 대한 설명을 작성해 주세요.
+      placeholder: 추가할 기능 간단 설명
+  - type: textarea
+    attributes:
+      label: ✅ 작업할 내용
+      description: 작업할 내용을 작성해 주세요.
+      placeholder: 최대한 세분화 해서 적어주세요!
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 🙋🏻 참고 사항
+      description: 참고 사항 있다면 작성해 주세요.
