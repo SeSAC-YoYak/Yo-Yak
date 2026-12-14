@@ -1,6 +1,7 @@
 
 name: "Bug"
 description: "버그 수정"
+title: "[영역] "
 labels: ["bug"]
 body:
   - type: textarea

@@ -40,6 +40,7 @@ API 요청·응답 형식, DB 구조, 상태값(Enum)은 임의로 바꾸지 않
 - 커밋 하나에 논리적 변경 하나. `git add .` 대신 경로를 지정한다. 커밋 전 `git status`·`git diff` 확인.
 - PR 제목은 커밋 형식. 본문은 `.github/pull_request_template.md`를 채운다: 관련 REQ·SCR ID, 변경 사항, 테스트 결과, API/DB/Enum 변경 여부, 프롬프트 변경 여부.
 - 기능 PR은 Squash and merge, `dev → main`은 Merge commit.
+- 이슈: 작업 전에 템플릿(Feature·Improvement·Bug)으로 만든다. 제목은 `[영역] 작업 내용`(종류는 라벨로 구분, `feat` 등은 쓰지 않음), Daily WBS 작업 1개 = 이슈 1개, PR 본문에 `closes #번호` (12/14 추가).
 - 금지: `git push --force`, `git reset --hard`, `git clean -fd` (팀 합의 없이), 공유 브랜치 이력 변경.
 
 ## 3. 커밋하면 안 되는 것
