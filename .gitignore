@@ -1,0 +1,72 @@
+# ── 환경변수·키 (키 이름만 적은 .env.example만 커밋) ──
+.env
+.env.*
+*.env.local
+!.env.example
+**/application-local.yml
+**/application-local.yaml
+**/application-secret.yml
+*.pem
+*.key
+*.p12
+*.jks
+credentials.json
+
+# ── Claude Code 개인 설정 (팀 스킬 .claude/skills/는 커밋) ──
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ── 데이터 (원본·업로드·API 응답 원본은 올리지 않음) ──
+/data/raw/
+/data/uploads/
+/data/mapping/seed_source/
+*.dump
+*.sql.gz
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ── Node / Next.js ──
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*
+.vercel/
+
+# ── Java / Gradle ──
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+bin/
+*.class
+.classpath
+.project
+.settings/
+
+# ── IDE / OS ──
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 로그·임시 ──
+*.log
+logs/
+tmp/
+*.tmp
+*.swp

@@ -1,0 +1,72 @@
+﻿unit_raw,unit_key,calc_unit,factor,note,count_in_sample
+mg,mg,mg,1,,5171
+μg,µg,µg,1,,1163
+ug,µg,µg,1,,1063
+㎍,µg,µg,1,,857
+mg α-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,546
+㎎,mg,mg,1,,393
+mg NE,mgNE,mg,1,나이아신. 니코틴산 당량,238
+μg RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,129
+mgα-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,106
+ug DFE,µgDFE,µg,1,엽산. 식이엽산 당량,96
+ug RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,94
+mg a-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,82
+μg DFE,µgDFE,µg,1,엽산. 식이엽산 당량,73
+mgNE,mgNE,mg,1,나이아신. 니코틴산 당량,60
+µg,µg,µg,1,,58
+μgRAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,46
+㎍ DFE,µgDFE,µg,1,엽산. 식이엽산 당량,46
+㎍RE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",41
+㎍ RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,38
+㎎NE,mgNE,mg,1,나이아신. 니코틴산 당량,36
+μgDFE,µgDFE,µg,1,엽산. 식이엽산 당량,32
+㎎α-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,32
+㎍RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,22
+mga-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,19
+μg RE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",16
+ugRAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,16
+㎍DFE,µgDFE,µg,1,엽산. 식이엽산 당량,15
+ugRE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",11
+g,g,mg,1000,,11
+μgRE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",10
+µg RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,10
+ug RE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",10
+㎍ RE,µgRE,µg,1,"비타민 A. 옛 단위(RE). 레티놀은 RAE와 같고, 베타카로틴 유래분은 RAE로 다시 계산 필요",8
+mcg,µg,µg,1,,7
+ugDFE,µgDFE,µg,1,엽산. 식이엽산 당량,7
+㎎ NE,mgNE,mg,1,나이아신. 니코틴산 당량,6
+µg DFE,µgDFE,µg,1,엽산. 식이엽산 당량,6
+㎎ɑ-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,3
+mg  α-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,2
+CFU,CFU,억CFU,1e-08,nutrient.calc_unit이 억 CFU,2
+㎎ α-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,2
+mg-a-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,2
+"㎍,",µg,µg,1,,2
+㎎a-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,2
+mg ɑ-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,2
+"μg, 400 IU",µg,µg,1,,1
+mg-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+mg α- TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+x10^9 CFU,x10^9CFU,억CFU,10,,1
+"mg α-TE, 4.917 IU",mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+"μg RAE, 699.93 IU",µgRAE,µg,1,비타민 A. 레티놀 활성 당량,1
+"μg, 144 IU",µg,µg,1,,1
+"㎍ RAE, 699.93 IU",µgRAE,µg,1,비타민 A. 레티놀 활성 당량,1
+"㎍, 120 IU",µg,µg,1,,1
+"mgα-TE, 4.917 IU",mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+mg  NE,mgNE,mg,1,나이아신. 니코틴산 당량,1
+µgDFE,µgDFE,µg,1,엽산. 식이엽산 당량,1
+mcg DFE,µgDFE,µg,1,엽산. 식이엽산 당량,1
+mcg RAE,µgRAE,µg,1,비타민 A. 레티놀 활성 당량,1
+mg α-TF,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+"mg α-TE, 6.556 IU",mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+"μg RAE, 1,633.17 IU",µgRAE,µg,1,비타민 A. 레티놀 활성 당량,1
+"μg, 320 IU",µg,µg,1,,1
+mg α TE,mgαTE,mg,1,비타민 E. α-토코페롤 당량,1
+x 10^8 cfu,x10^8CFU,억CFU,1,,1
+mg DLα-TE,mgDLα-TE,mg,1,"비타민 E. 합성형(dl) 표기, α-TE로 적혀 있으면 그대로",1
+mgɑ-TE,mgα-TE,mg,1,비타민 E. α-토코페롤 당량,1
+IU (비타민 D),IU,µg,0.025,비타민 D: 40 IU = 1 µg,
+"IU (비타민 A, 레티놀)",IU,µg,0.3,비타민 A 레티놀: 1 IU = 0.3 µg RAE,
+"IU (비타민 E, 천연 d-α)",IU,mg,0.67,비타민 E 천연형: 1 IU = 0.67 mg α-TE,
+"IU (비타민 E, 합성 dl-α)",IU,mg,0.45,비타민 E 합성형: 1 IU = 0.45 mg α-TE,
