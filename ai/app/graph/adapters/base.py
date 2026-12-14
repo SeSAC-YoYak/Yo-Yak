@@ -1,0 +1,138 @@
+"""상담 그래프가 부르는 모듈의 입출력 약속 (Protocol).
+
+다른 담당자의 실제 구현이 들어오면 그 구현을 이 약속에 맞게 감싸 ChatDeps에 넣는다.
+그래프·노드 코드는 바꾸지 않는다.
+
+| 어댑터 | 명세 | 담당 | 연결 예정 (WBS) |
+| --- | --- | --- | --- |
+| Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
+| Guardrail | GRD-01 guardrail.check_input() | 김성은 | 12/15 위험 증상 목록 이후 |
+| IntentClassifier | 의도 분류 (Function calling) | 김규리 | 12/16 |
+| DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/16 하이브리드 검색 이후 |
+| SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
+| AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |
+| AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
+| Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
+| ActionPlanner | 확인 카드 payload (CHT-04와 맞춤) | 김규리 | 5주차 말로 복용 체크 |
+"""
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from app.graph.state import Evidence, GuardVerdict, SubQuestion
+from app.schemas.chat import (
+    ActionCard,
+    ChatRequest,
+    HistoryItem,
+    Intent,
+    Profile,
+    Topic,
+)
+
+
+class DependencyUnavailableError(Exception):
+    """OpenAI·DB·Neo4j 같은 외부 의존 실패. 상담 서비스가 503 AI_UNAVAILABLE로 바꾼다 (CHT-06).
+
+    예외 메시지에 요청 값·접속 문자열을 넣지 않는다 (코드 컨벤션 8번).
+    """
+
+
+@dataclass(frozen=True)
+class GuardrailResult:
+    """GRD-01 GuardrailResult. card는 그래프가 verdict로 만든다."""
+
+    verdict: GuardVerdict
+    reply: str | None = None
+    refusal_reason: str | None = None  # DIAGNOSIS / RX_DOSE_CHANGE / RX_STOP_DECISION
+    matched_symptoms: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    """GRD-02 VerifyResult 중 그래프가 쓰는 값."""
+
+    has_evidence: bool
+    verified_answer: str
+    evidence_ids: tuple[
+        str, ...
+    ] = ()  # 남은 문장들이 기댄 근거 ID. 출처 태그를 이것으로 고른다
+    removed_sentences: tuple[str, ...] = ()
+    blocked_phrases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SafetyCheckOutcome:
+    """SAF-01 결과를 근거와 화면 경고로 나눈 것."""
+
+    evidence: tuple[Evidence, ...] = ()
+    warnings: tuple[
+        dict[str, Any], ...
+    ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
+
+
+class Masker(Protocol):
+    async def mask(self, text: str) -> str: ...
+
+
+class Guardrail(Protocol):
+    async def check_input(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> GuardrailResult: ...
+
+
+class IntentClassifier(Protocol):
+    async def classify(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> Intent: ...
+
+
+class DocumentSearcher(Protocol):
+    """SRC-01. results[]를 Evidence(SRC:{chunkId}, content, Source)로 바꿔 돌려준다."""
+
+    async def search(self, sub_question: SubQuestion) -> list[Evidence]: ...
+
+
+class SafetyChecker(Protocol):
+    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}, evidence.text 또는 message)."""
+
+    async def check(
+        self,
+        profile: Profile,
+        current_item_seqs: list[str],
+        candidate_item_seqs: list[str],
+        checks: list[str],
+    ) -> SafetyCheckOutcome: ...
+
+
+class AlcoholCautionFinder(Protocol):
+    """SAF-03. hasCaution이 true인 약의 sentences[]만 Evidence(ALC:{itemSeq}:{순번})로.
+
+    hasCaution false는 '술과 문제없다'가 아니라 '확인된 정보 없음'이다. 근거로 만들지 않는다.
+    """
+
+    async def find(self, item_seqs: list[str]) -> list[Evidence]: ...
+
+
+class AnswerWriter(Protocol):
+    """근거만으로 답변 초안을 쓴다. 약사 확인 문장은 그래프가 붙이므로 넣지 않는다."""
+
+    async def write(
+        self, question: str, intent: Intent, evidence: list[Evidence]
+    ) -> str: ...
+
+
+class Verifier(Protocol):
+    async def verify(
+        self,
+        answer: str,
+        evidence: list[Evidence],
+        user_context: dict[str, Any] | None,
+    ) -> VerifyResult: ...
+
+
+class ActionPlanner(Protocol):
+    """확인 카드 하나를 만든다 (12/14 회의 5: 한 답변에 카드 1장). 대상을 못 고르면 None."""
+
+    async def plan(
+        self, intent: Intent, request: ChatRequest, masked_content: str
+    ) -> ActionCard | None: ...

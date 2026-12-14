@@ -1,0 +1,81 @@
+"""상담 그래프 조립
+
+START → mask_input → check_danger_symptom ─(EMERGENCY·REFUSE)──────────────────────────┐
+                         └(PASS) → classify_intent → check_topic_match ─(OFF_TOPIC)────┤
+                                     ├→ reply_guide (등록 안내·추천 거절·되묻기) ───────┤
+                                     ├→ propose_action (확인 카드 4종) ─────────────────┤
+                                     └→ plan_retrieval → retrieve_evidence ─(근거 없음)─┤
+                                          └→ generate_answer → verify_evidence ────────┴→ build_response → END
+"""
+
+from functools import lru_cache
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from app.graph.deps import ChatDeps
+from app.graph.nodes.action import propose_action
+from app.graph.nodes.answer import (
+    generate_answer,
+    plan_retrieval,
+    retrieve_evidence,
+    verify_evidence,
+)
+from app.graph.nodes.guard import check_danger_symptom, mask_input
+from app.graph.nodes.respond import build_response
+from app.graph.nodes.route import check_topic_match, classify_intent, reply_guide
+from app.graph.routing import (
+    route_after_guard,
+    route_after_retrieval,
+    route_after_topic,
+)
+from app.graph.state import ChatState
+
+
+def build_chat_graph() -> CompiledStateGraph:
+    graph = StateGraph(ChatState, context_schema=ChatDeps)
+
+    graph.add_node("mask_input", mask_input)
+    graph.add_node("check_danger_symptom", check_danger_symptom)
+    graph.add_node("classify_intent", classify_intent)
+    graph.add_node("check_topic_match", check_topic_match)
+    graph.add_node("reply_guide", reply_guide)
+    graph.add_node("propose_action", propose_action)
+    graph.add_node("plan_retrieval", plan_retrieval)
+    graph.add_node("retrieve_evidence", retrieve_evidence)
+    graph.add_node("generate_answer", generate_answer)
+    graph.add_node("verify_evidence", verify_evidence)
+    graph.add_node("build_response", build_response)
+
+    graph.add_edge(START, "mask_input")
+    graph.add_edge("mask_input", "check_danger_symptom")
+    graph.add_conditional_edges(
+        "check_danger_symptom",
+        route_after_guard,
+        ["classify_intent", "build_response"],
+    )
+    graph.add_edge("classify_intent", "check_topic_match")
+    graph.add_conditional_edges(
+        "check_topic_match",
+        route_after_topic,
+        ["build_response", "reply_guide", "propose_action", "plan_retrieval"],
+    )
+    graph.add_edge("reply_guide", "build_response")
+    graph.add_edge("propose_action", "build_response")
+    graph.add_edge("plan_retrieval", "retrieve_evidence")
+    graph.add_conditional_edges(
+        "retrieve_evidence",
+        route_after_retrieval,
+        ["generate_answer", "build_response"],
+    )
+    graph.add_edge("generate_answer", "verify_evidence")
+    graph.add_edge("verify_evidence", "build_response")
+    graph.add_edge("build_response", END)
+
+    return graph.compile()
+
+
+@lru_cache
+def get_chat_graph() -> CompiledStateGraph:
+    """컴파일은 한 번만 한다. 어댑터는 실행할 때 context로 넘기므로 그래프는 공유해도 된다."""
+    return build_chat_graph()
