@@ -1,5 +1,6 @@
 name: "Feature"
 description: "기능 추가"
+title: "[영역] "
 labels: ["feature"]
 body:
   - type: textarea
