@@ -1,0 +1,48 @@
+
+name: "Bug"
+description: "버그 수정"
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: 🐛 버그 설명
+      description: 발견한 버그에 대해 설명해 주세요.
+      placeholder: 어떤 문제가 발생했는지 작성해 주세요.
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 🔄 재현 방법
+      description: 버그가 발생하는 과정을 순서대로 작성해 주세요.
+      placeholder: |
+        1. 
+        2. 
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 🎯 예상 동작
+      description: 정상적으로 동작해야 하는 결과를 작성해 주세요.
+      placeholder: 예상했던 동작을 작성해 주세요.
+
+  - type: textarea
+    attributes:
+      label: ⚠️ 실제 동작
+      description: 실제로 발생한 결과를 작성해 주세요.
+      placeholder: 실제 발생한 오류나 동작을 작성해 주세요.
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 📸 스크린샷 및 로그
+      description: 오류 화면이나 콘솔 로그가 있다면 첨부해 주세요.
+      placeholder: 관련 스크린샷 또는 에러 로그
+
+  - type: textarea
+    attributes:
+      label: 🙋🏻 참고 사항
+      description: 추가로 전달할 내용이 있다면 작성해 주세요.
