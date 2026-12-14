@@ -178,12 +178,12 @@ CREATE INDEX ix_procedure_schedule_device_user_id ON procedure_schedule (device_
 -- 의약품 (허가정보)
 CREATE TABLE drug (
     item_seq VARCHAR(9) PRIMARY KEY,
-    item_name VARCHAR(300) NOT NULL,
+    item_name VARCHAR(500) NOT NULL,
     item_name_norm VARCHAR(300) NOT NULL,
     entp_name VARCHAR(200),
     etc_otc VARCHAR(5) NOT NULL,
     atc_code VARCHAR(10),
-    edi_code VARCHAR(100),
+    edi_code VARCHAR(300),
     material_name TEXT,
     efficacy_doc TEXT,
     usage_doc TEXT,
@@ -672,7 +672,7 @@ CREATE TABLE drug_ingredient (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     item_seq VARCHAR(9) NOT NULL REFERENCES drug(item_seq) ON DELETE CASCADE,
     mtral_code VARCHAR(20) NOT NULL,
-    ingredient_name VARCHAR(200) NOT NULL,
+    ingredient_name VARCHAR(300) NOT NULL,
     amount NUMERIC(14,4),
     unit VARCHAR(20),
     UNIQUE (item_seq, mtral_code)
