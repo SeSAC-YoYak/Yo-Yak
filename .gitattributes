@@ -1,0 +1,33 @@
+# 줄바꿈은 LF로 통일 (.editorconfig와 같음). Windows에서 받아도 작업 폴더와 저장소 모두 LF.
+* text=auto eol=lf
+
+# 컨테이너 안에서 실행되는 스크립트는 반드시 LF (CRLF면 docker-init.sh가 깨짐)
+*.sh text eol=lf
+gradlew text eol=lf
+
+# Windows 전용 스크립트는 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 데이터 파일: 줄바꿈만 LF로 맞추고 diff는 그대로
+*.csv text eol=lf
+*.sql text eol=lf
+
+# 바이너리
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.jar binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+
+# GitHub 언어 통계에서 문서·목업 제외 (포트폴리오에서 언어 비율이 HTML로 보이지 않게)
+docs/** linguist-documentation
+docs/design/*.html linguist-vendored
