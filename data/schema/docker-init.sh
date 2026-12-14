@@ -15,7 +15,7 @@ run_sql() {
 
 run_sql "$DATA_DIR/schema/schema.sql"
 run_sql "$DATA_DIR/seed/seed_common.sql"
-# 공공 의약품 데이터 적재 스크립트(data/load/)가 생기면 아래 줄을 그 적재로 바꾼다
+# 공공 의약품 데이터(data/load/)는 API를 수십 분 호출하므로 여기서는 테스트 행 5개만 넣는다. 적재 방법: data/README.md '의약품 데이터 적재'
 run_sql "$DATA_DIR/seed/seed_test_prereq.sql"
 # 매핑표는 CSV를 상대 경로로 읽으므로 그 폴더에서 실행
 (cd "$DATA_DIR/mapping/db" && run_sql load_mappings.sql)

@@ -4,7 +4,8 @@
 
 ```
 schema/schema.sql     DB 설계 v2.2 DDL (12/11 매핑표 변경 반영). 모든 테이블의 원본. 원본 문서: DB 설계 페이지
-schema/docker-init.sh docker compose의 postgres가 처음 뜰 때 아래 1~5를 자동 실행
+schema/docker-init.sh docker compose의 postgres가 처음 뜰 때 아래 1~5를 자동 실행 (3은 테스트 행 5개)
+load/                 공공 의약품 데이터 수집·적재 (12/14): 허가정보 → drug, e약은요 → drug_easy_info, 주성분 → drug_ingredient
 mapping/              매핑표 (2026-12-11). 자세한 내용은 mapping/README.md
   db/                   DB 테이블에 넣는 표 + load_mappings.sql
   tables/               코드에서 읽는 표 (증상-효능, 위험 증상, 단위 정규화, 이름 정규화 등)
@@ -28,9 +29,8 @@ psql -d yoyak -f data/schema/schema.sql
 # 2) 공통 시드 (질환 칩 16개)
 psql -d yoyak -f data/seed/seed_common.sql
 
-# 3) 공공 데이터 적재 (작성 예정: drug, drug_easy_info, dur_*, ...)
-#    적재 전이라면 대신: psql -d yoyak -f data/seed/seed_test_prereq.sql
-#    (적재 스크립트는 data/load/에 둘 예정. 생기면 schema/docker-init.sh의 이 단계도 바꾼다)
+# 3) 공공 데이터 적재 전에는 테스트 행 5개만 (공공 데이터 적재는 아래 '의약품 데이터 적재')
+psql -d yoyak -f data/seed/seed_test_prereq.sql
 
 # 4) 매핑표 (CSV를 상대 경로로 읽으므로 폴더 안에서 실행)
 cd data/mapping/db && psql -d yoyak -f load_mappings.sql && cd -
@@ -43,6 +43,49 @@ psql -d yoyak -f data/seed/seed_persona.sql
 - 로컬 DB는 이 스키마로 만든다. 서비스 테이블은 JPA 엔티티와 이름·타입이 같아야 하고, 개발은 `ddl-auto=update`, 배포는 `validate`로 맞는지 확인한다 (노션 개발 환경 기준). 스키마를 바꾸면 DB 설계 페이지·노션 테이블 정의서·이 파일을 같이 고친다.
 - 매핑표를 다시 만들 때: `python3 data/mapping/scripts/build_*.py <seed_source 폴더> data/mapping` (seed_source는 API 응답 원본이라 저장소에 없음)
 - 12/11 확인: 빈 PostgreSQL 16에 1 → 2 → 3(테스트 행) → 4 → 5 순서로 실행해 오류 없음. 2~5를 한 번 더 실행해도 같은 결과. 질환 16개, nutrient 810행, 영양제 함량 22행, 시연 약 8개. 영양제-약 주의는 오메가-3 ↔ 노바스크(C08) 1건, 비타민 D 하루 20µg / 상한 100µg.
+
+## 의약품 데이터 적재 (data/load, 12/14)
+
+공공데이터포털 의약품 데이터를 받아 `drug` → `drug_easy_info` → `drug_ingredient` 순서로 넣는다. 로컬 DB(위 1~5)를 만든 뒤 한 번 실행한다. docker 초기화에는 넣지 않는다 (API 호출 약 1,700번, 수십 분 걸림).
+
+```bash
+# 0) 준비: 루트 .env에 DATA_GO_KR_SERVICE_KEY=<공공데이터포털 Decoding 키>
+#    (e약은요·의약품 제품 허가정보 서비스 활용신청 필요. DB 주소는 DATABASE_URL, 없으면 localhost:5432 yoyak)
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r data/load/requirements.txt
+cd data/load
+
+# 1) 수집 → data/raw/ (커밋하지 않음). 끊겨도 다시 실행하면 이어서 받는다
+python fetch_easy_drug.py --probe            # 키·필드 확인 (1페이지만, 저장 안 함)
+python fetch_easy_drug.py                    # e약은요 4,755건 (48페이지)
+python fetch_permit.py detail ingredient     # 허가정보 상세 42,670건 (427페이지), 주성분 125,189행 (1,252페이지)
+
+# 2) 적재. 여러 번 실행해도 같은 결과 (ON CONFLICT DO UPDATE). --dry-run은 DB 없이 건수만
+python load_drug.py --dry-run
+python load_drug.py
+
+# 3) 확인
+psql -d yoyak -f verify.sql                  # docker: docker exec -i yoyak-postgres psql -U yoyak -d yoyak < verify.sql
+python check_name_match.py                   # 약봉투 표기 테스트 48건 이름 대조
+python -m pytest tests -q                    # 이름 정규화 규칙 테스트
+```
+
+- 허가정보 목록(`getDrugPrdtPrmsnInq08`)은 받지 않는다. 필요한 칸(EDI_CODE, 전문/일반)이 상세에 모두 있다 (`fetch_permit.py list`로 받을 수는 있음).
+- `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
+- 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
+
+### 12/14 적재 결과
+
+| 테이블 | 건수 | 원본에서 빠진 것 |
+|---|---|---|
+| drug | 42,670 | 없음. 허가 끝난 약(유효기간만료·취하·폐업·취소, 약 18%)도 포함 |
+| drug_easy_info | 4,736 | e약은요 4,755행 중 같은 itemSeq 중복 16건, 효능·사용법 빈 3건 (197600412, 201204813, 202105353) |
+| drug_ingredient | 87,969 | 주성분 125,189행 중 허가정보 상세에 없는 옛 품목 31,915행, 같은 약·성분 중복 5,239행(첫 행 사용), 성분 코드·이름 없음 66행 |
+
+- `verify.sql` 통과: 전문 31,910 / 일반 10,760, ATC 없음 2,096건(4.9%), 성분 없는 약 641건, 시드 약 5개 이름·ATC 일치. `load_drug.py`를 두 번 실행해도 건수 같음.
+- 스키마 변경 (정종일 님 협의): `drug.item_name` 300 → 500자 (수출명이 붙은 품목 391자), `drug.edi_code` 100 → 300자 (보험코드 여러 개, 최대 139자), `drug_ingredient.ingredient_name` 200 → 300자 (최대 287자).
+- 시드 베아제정(198700405)의 ATC가 NULL → 원본 값 A09A로 바뀜. A09는 `atc_drug_class.csv`에 없어 영양제-약 주의 결과는 그대로.
+- 쓰는 쪽에서 알아둘 것: 성분 함량(`amount`)이 비어 있는 행이 29,278건(33%, 원본 `QNT`가 비었거나 '적량'·'2 이상' 같은 글자). e약은요에 지금은 전문의약품인 약 9건이 있어, 일반의약품만 쓰려면 `drug.etc_otc`로 거른다.
 
 ## 12/11 결정 반영
 
