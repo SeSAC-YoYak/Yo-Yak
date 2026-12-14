@@ -1,0 +1,11 @@
+chip_type,chip_label,save_as,allergen_group_codes,ingredient_code,atc_prefix,match_rule,note
+FOOD,갑각류(새우·게),user_allergy 2행,CRAB|SHRIMP,,,원재료 키워드 → 분류 코드,12/11 결정: 두 행으로 저장
+FOOD,굴,user_allergy 1행,OYSTER,,,원재료 키워드 → 분류 코드,12/11 결정: 굴 전용 분류. '패각'은 굴에도 경고
+FOOD,대두,user_allergy 1행,SOY,,,원재료 키워드 → 분류 코드,
+FOOD,우유,user_allergy 1행,MILK,,,원재료 키워드 → 분류 코드,
+FOOD,땅콩,user_allergy 1행,PEANUT,,,원재료 키워드 → 분류 코드,
+FOOD,밀,user_allergy 1행,WHEAT,,,원재료 키워드 → 분류 코드,
+DRUG,아스피린·소염진통제,user_allergy 1행,,D000452,,같은 성분 + DUR 계열명 '비스테로이드성 소염제' (성분 단위),ATC는 쓰지 않음: 아스피린은 N02BA·B01AC라 M01A와 다르고 M01AX에는 글루코사민 등 소염진통제가 아닌 성분이 있음. 아세트아미노펜('아닐리드계 해열진통제')은 다른 계열이라 걸리지 않음
+DRUG,페니실린계 항생제,user_allergy 1행,,,J01C,제품 ATC 앞자리 J01C + 교차 반응 J01D(세팔로스포린계),DUR 계열명에 항생제 계열이 없어 ATC 사용. 항생제는 대부분 단일 성분이라 제품 ATC로 충분. 12/11 결정: 세팔로스포린계도 주의
+DRUG,세팔로스포린계,user_allergy 1행,,,J01D,제품 ATC 앞자리 J01D,J01D에는 카바페넴·모노박탐(주사제)도 있으나 약국 약에는 거의 없음
+DRUG,조영제,user_allergy 1행,,,V08,제품 ATC 앞자리 V08,CT·MRI 검사 때 병원에서 쓰는 약이라 약국 약과 겹칠 일은 거의 없음. 건강 정보·응급 카드·보호자 화면에 보이는 것이 주된 쓰임
