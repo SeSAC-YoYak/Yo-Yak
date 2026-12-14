@@ -1,0 +1,42 @@
+
+name: "Improvement"
+description: "기존 기능 개선"
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: 📄 개선 대상
+      description: 개선하려는 기능이나 영역을 작성해 주세요.
+      placeholder: 개선이 필요한 기능 설명
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 💡 개선 내용
+      description: 어떤 방향으로 개선할지 작성해 주세요.
+      placeholder: 구체적인 개선 방향을 작성해 주세요.
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 🎯 개선 이유
+      description: 해당 기능을 개선해야 하는 이유를 작성해 주세요.
+      placeholder: 현재 문제점이나 개선이 필요한 이유
+
+  - type: textarea
+    attributes:
+      label: ✅ 작업할 내용
+      description: 작업할 내용을 작성해 주세요.
+      placeholder: |
+        - [ ] 
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: 🙋🏻 참고 사항
+      description: 참고 사항이 있다면 작성해 주세요.
