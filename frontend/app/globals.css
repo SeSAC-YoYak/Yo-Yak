@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/*
+ * 디자인 토큰: 최종 목업의 색을 그대로 옮겼다.
+ * 쓰는 법: bg-pri, text-ink, border-line ... (Tailwind v4 @theme)
+ */
+@theme {
+  --font-sans: Pretendard, "Noto Sans KR", system-ui, -apple-system, sans-serif;
+
+  --color-pri: #3b6b56;
+  --color-pri-d: #2c5242;
+  --color-pri-s: #e5efea;
+  --color-ink: #1c211e;
+  --color-ink2: #3a423d;
+  --color-sub: #5d6661;
+  --color-line: #e4e6e1;
+  --color-line2: #d3d7d1;
+  --color-canvas: #f6f6f3;
+  --color-backdrop: #e7eae5;
+  --color-dark: #1f2622;
+  --color-muted: #eef0ec;
+  --color-disabled: #d9ddd8;
+  --color-disabled-ink: #4a514d;
+  --color-warn: #8a4b0f;
+  --color-warn-s: #fdf1e4;
+  --color-danger: #b3261e;
+  --color-danger-d: #8c1d18;
+  --color-danger-s: #fbe9e7;
+  --color-danger-line: #e8b4ae;
+  --color-info: #3f4a7a;
+  --color-info-s: #edeff7;
+
+  /* 전체 화면 복용 알림 */
+  --color-alarm: #2f5e48;
+  --color-alarm-d: #1e3a2d;
+  --color-alarm-sub: #cfe0d6;
+  --color-alarm-warn: #ffe9cc;
+  --color-alarm-warn-ink: #7a4a12;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-backdrop);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    /* NFR-016: 본문 16px 이상 (목업은 14px이지만 팀 규칙을 따른다) */
+    font-size: 16px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
