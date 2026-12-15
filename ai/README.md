@@ -957,7 +957,7 @@ async def test_openai_failure(monkeypatch):
 아래는 아직 정해지지 않았습니다. 확정되면 이 절을 고칩니다.
 
 - 마스킹 대상을 더 늘릴지
-- 메인 서버(Spring)에서 먼저 마스킹할지
+- 메인 서버(Spring) 1차 마스킹의 구현 방식과 담당 범위
 - 상담 `context`를 어떻게 구성하고 어디까지 검사할지
 
 ---
