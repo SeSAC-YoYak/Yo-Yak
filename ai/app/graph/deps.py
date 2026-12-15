@@ -1,0 +1,48 @@
+"""그래프 실행 때 넘기는 의존 묶음 (LangGraph context_schema)
+
+노드는 runtime.context로 어댑터를 꺼내 쓴다
+테스트는 가짜 어댑터를 넣은 ChatDeps를 넘긴다
+실제 구현이 들어오면 여기 기본값만 바꾼다
+"""
+
+from dataclasses import dataclass, field
+
+from app.graph.adapters.base import (
+    ActionPlanner,
+    AlcoholCautionFinder,
+    AnswerWriter,
+    DocumentSearcher,
+    Guardrail,
+    IntentClassifier,
+    Masker,
+    SafetyChecker,
+    Verifier,
+)
+from app.graph.adapters.stubs import (
+    EmptyAlcoholCautionFinder,
+    EmptyDocumentSearcher,
+    EmptySafetyChecker,
+    EvidenceEchoAnswerWriter,
+    NoActionPlanner,
+    PassGuardrail,
+    PassThroughMasker,
+    SubstringVerifier,
+    TopicDefaultIntentClassifier,
+)
+
+
+@dataclass(frozen=True)
+class ChatDeps:
+    masker: Masker = field(default_factory=PassThroughMasker)
+    guardrail: Guardrail = field(default_factory=PassGuardrail)
+    intent_classifier: IntentClassifier = field(
+        default_factory=TopicDefaultIntentClassifier
+    )
+    document_searcher: DocumentSearcher = field(default_factory=EmptyDocumentSearcher)
+    safety_checker: SafetyChecker = field(default_factory=EmptySafetyChecker)
+    alcohol_caution_finder: AlcoholCautionFinder = field(
+        default_factory=EmptyAlcoholCautionFinder
+    )
+    answer_writer: AnswerWriter = field(default_factory=EvidenceEchoAnswerWriter)
+    verifier: Verifier = field(default_factory=SubstringVerifier)
+    action_planner: ActionPlanner = field(default_factory=NoActionPlanner)

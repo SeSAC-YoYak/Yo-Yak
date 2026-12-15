@@ -1,0 +1,138 @@
+"""어댑터 임시 구현. 실제 모듈이 들어오기 전 그래프를 끝까지 돌려 보기 위한 것이다.
+
+외부 호출(OpenAI·DB·Neo4j)을 하지 않는다. 시연·배포에 쓰지 않는다.
+"""
+
+import re
+from typing import Any
+
+from app.graph.adapters.base import GuardrailResult, SafetyCheckOutcome, VerifyResult
+from app.graph.state import Evidence, GuardVerdict, SubQuestion
+from app.schemas.chat import (
+    ActionCard,
+    ChatRequest,
+    HistoryItem,
+    Intent,
+    Profile,
+    Topic,
+)
+
+# 주제를 고른 것만으로 정하는 임시 의도. 약 관리(MANAGE_MED)는 종류가 여럿이라 되묻는다
+TOPIC_DEFAULT_INTENT: dict[Topic, Intent] = {
+    Topic.MANAGE_MED: Intent.UNKNOWN,
+    Topic.RECORD_DOSE: Intent.RECORD_DOSE,
+    Topic.COMBINATION: Intent.COMBINATION_CHECK,
+    Topic.EXTRA_DOSE: Intent.EXTRA_DOSE_CHECK,
+    Topic.SYMPTOM: Intent.SYMPTOM_INQUIRY,
+    Topic.OTHER: Intent.GENERAL,
+}
+
+# GRD-02 설명의 금지 표현 + SAF-03의 '마셔도 돼요' (정책정의서 4번, NFR-006)
+FORBIDDEN_PHRASES = ("먹어도 돼요", "이 약 드세요", "마셔도 돼요")
+
+SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
+# 임시 답변에 넣는 근거 개수
+MAX_ECHO_EVIDENCE = 3
+
+
+class PassThroughMasker:
+    """그대로 돌려준다. 상담 질문은 메인 서버가 AI 서버로 보내기 전에 가린다 (정책정의서 4번, 12/11).
+
+    유지수 담당 마스킹 모듈이 들어오면 교체해 AI 서버에서도 한 번 더 가린다.
+    """
+
+    async def mask(self, text: str) -> str:
+        return text
+
+
+class PassGuardrail:
+    """항상 PASS. GRD-01(김성은)이 들어오기 전까지만 쓴다."""
+
+    async def check_input(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> GuardrailResult:
+        return GuardrailResult(verdict=GuardVerdict.PASS)
+
+
+class TopicDefaultIntentClassifier:
+    """고른 주제로만 의도를 정한다. 12/16 의도 분류(Function calling)로 교체."""
+
+    async def classify(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> Intent:
+        return TOPIC_DEFAULT_INTENT[topic]
+
+
+class EmptyDocumentSearcher:
+    async def search(self, sub_question: SubQuestion) -> list[Evidence]:
+        return []
+
+
+class EmptySafetyChecker:
+    async def check(
+        self,
+        profile: Profile,
+        current_item_seqs: list[str],
+        candidate_item_seqs: list[str],
+        checks: list[str],
+    ) -> SafetyCheckOutcome:
+        return SafetyCheckOutcome()
+
+
+class EmptyAlcoholCautionFinder:
+    async def find(self, item_seqs: list[str]) -> list[Evidence]:
+        return []
+
+
+class EvidenceEchoAnswerWriter:
+    """근거 문장을 그대로 이어 붙인다. 12/15 clients/ + prompts/ 답변 생성으로 교체."""
+
+    async def write(
+        self, question: str, intent: Intent, evidence: list[Evidence]
+    ) -> str:
+        return " ".join(e.text for e in evidence[:MAX_ECHO_EVIDENCE])
+
+
+class SubstringVerifier:
+    """근거 원문 안에 그대로 있는 문장만 남기고 금지 표현 문장은 뺀다. GRD-02(김성은)로 교체."""
+
+    async def verify(
+        self,
+        answer: str,
+        evidence: list[Evidence],
+        user_context: dict[str, Any] | None,
+    ) -> VerifyResult:
+        kept: list[str] = []
+        removed: list[str] = []
+        blocked: list[str] = []
+        used_ids: list[str] = []
+        for sentence in SENTENCE_BOUNDARY.split(answer.strip()):
+            if not sentence:
+                continue
+            hits = [p for p in FORBIDDEN_PHRASES if p in sentence]
+            if hits:
+                blocked.extend(hits)
+                removed.append(sentence)
+                continue
+            ids = [e.evidence_id for e in evidence if sentence in e.text]
+            if not ids:
+                removed.append(sentence)
+                continue
+            kept.append(sentence)
+            used_ids.extend(i for i in ids if i not in used_ids)
+        return VerifyResult(
+            has_evidence=bool(kept),
+            verified_answer=" ".join(kept),
+            evidence_ids=tuple(used_ids),
+            removed_sentences=tuple(removed),
+            blocked_phrases=tuple(blocked),
+        )
+
+
+class NoActionPlanner:
+    """확인 카드를 만들지 않는다. 5주차 말로 복용 체크·대화로 수정 작업에서 교체."""
+
+    async def plan(
+        self, intent: Intent, request: ChatRequest, masked_content: str
+    ) -> ActionCard | None:
+        return None

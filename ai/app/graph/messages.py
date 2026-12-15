@@ -1,0 +1,45 @@
+"""상담 그래프의 고정 안내 문구
+근거 검증(GRD-02) 대상이 아니다
+
+문서에 있는 문구는 출처를 적었고, [임시]는 문서에 문구가 없어 정한 것
+문구를 바꾸면 정책정의서 8번·API 명세서와 같이 수정 필
+"""
+
+from app.schemas.chat import Topic
+
+# 정책정의서 8번 '위험 증상 감지'. GRD-01 reply가 없을 때만 쓴다
+EMERGENCY_REPLY = "지금 바로 119에 전화하세요."
+# GRD-01 REFUSE reply. GRD-01 reply가 없을 때만 쓴다
+REFUSAL_REPLY = "진단이나 처방약 용량은 답하기 어려워요. 의사·약사와 상담해 주세요."
+# 정책정의서 8번 '답변 근거 없음'
+NO_EVIDENCE_REPLY = "확인된 정보가 없어요. 약사에게 확인해 주세요."
+# SAF-01 data.notice. 근거가 있는 답변 끝에 붙인다 (GRD-02: 약사 확인 문장은 검증 제외)
+CLOSING_NOTICE = "참고 정보예요. 최종 판단은 약사에게 확인하세요."
+
+# [임시] 정책정의서 4번 '대화로 등록'(12/11): 상담에서는 등록하지 않고 약 추가하기 화면으로 안내
+REGISTER_GUIDE_REPLY = "새 약은 [약 추가하기]에서 등록할 수 있어요."
+# [임시] NFR-006: 제품 추천·복용 지시를 하지 않는다
+RECOMMENDATION_REFUSAL_REPLY = (
+    "어떤 약이나 영양제를 먹을지는 추천하지 않아요. 의사·약사와 상담해 주세요."
+)
+# [임시] 상담 라우팅 Agent 예외 상황: 의도를 판단하기 어려우면 되묻는다
+CLARIFY_REPLY = "어떤 약이 궁금하신지 조금 더 자세히 말씀해 주세요."
+# [임시] 확인 카드 대상(약·회차)을 고르지 못했을 때 (12/14 회의 7, 처리 방식 미정)
+ACTION_TARGET_UNKNOWN_REPLY = "어떤 약인지 다시 말씀해 주세요."
+# [임시] 확인 카드와 함께 보이는 말풍선. 카드 문구(title)는 메인 서버가 만든다 (12/14 회의 1-1)
+ACTION_CARD_REPLY = "아래 내용이 맞는지 확인해 주세요."
+
+# CHT-01 topic 버튼 문구
+TOPIC_LABELS: dict[Topic, str] = {
+    Topic.MANAGE_MED: "약 등록·바꾸기·그만 먹기",
+    Topic.RECORD_DOSE: "먹었어요 기록",
+    Topic.COMBINATION: "같이 먹어도 돼요?",
+    Topic.EXTRA_DOSE: "더 먹어도 돼요?",
+    Topic.SYMPTOM: "몸이 안 좋아요",
+    Topic.OTHER: "기타",
+}
+
+
+def off_topic_reply(suggested: Topic) -> str:
+    """[임시] 정책정의서 4번: 고른 주제와 다른 질문이면 답하지 않고 맞는 주제로 바꾸도록 안내."""
+    return f"이 질문은 [{TOPIC_LABELS[suggested]}]에서 물어봐 주세요."

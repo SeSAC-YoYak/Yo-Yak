@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_config import setup_logging
-from app.routers import health
+from app.routers import chat, health
 
 
 def create_app() -> FastAPI:
@@ -16,6 +16,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     # 라우터는 기능별로 여기에 붙인다. SYS-01(/ai/v1/health)은 인증 없음, 나머지 /ai/v1은 InternalApiKey.
     app.include_router(health.router)
+    app.include_router(chat.router)
     return app
 
 
