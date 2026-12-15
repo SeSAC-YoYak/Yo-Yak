@@ -1,6 +1,7 @@
 """CHT-06 ④~⑥ 질문 분해·경로 선택 → 근거 찾기 → 답변 생성 → 문장별 근거 검증."""
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 from langgraph.runtime import Runtime
@@ -30,6 +31,44 @@ NO_EVIDENCE_UPDATE: dict[str, Any] = {
     "cards": [],
 }
 
+# [임시] 하위 질문 개수 상한. 상담 응답 10초 안에 검색을 끝내려는 값 (복합 질문 실험에서 조정)
+MAX_SUB_QUESTIONS = 3
+
+# SRC-01 filters.sections 값
+SEARCH_SECTIONS = frozenset({"효능", "용법", "주의", "상호작용", "부작용"})
+
+# 의도마다 LLM이 고를 수 있는 경로. 표 밖 경로는 버린다
+# 증상 문의의 SAF-01(찾은 성분 ↔ 먹는 약)은 검색 결과가 먼저 있어야 해서 4주차 증상 문의에서 붙인다
+ALLOWED_ROUTES: dict[Intent, frozenset[RetrievalRoute]] = {
+    Intent.COMBINATION_CHECK: frozenset(
+        {
+            RetrievalRoute.SAFETY_CHECK,
+            RetrievalRoute.DOCUMENT_SEARCH,
+            RetrievalRoute.MY_RECORD,
+        }
+    ),
+    Intent.ALCOHOL_CHECK: frozenset(
+        {RetrievalRoute.ALCOHOL_CAUTION, RetrievalRoute.DOCUMENT_SEARCH}
+    ),
+    Intent.EXTRA_DOSE_CHECK: frozenset(
+        {RetrievalRoute.MY_RECORD, RetrievalRoute.DOCUMENT_SEARCH}
+    ),
+    Intent.SYMPTOM_INQUIRY: frozenset(
+        {RetrievalRoute.DOCUMENT_SEARCH, RetrievalRoute.MY_RECORD}
+    ),
+    Intent.SIDE_EFFECT_REPORT: frozenset(
+        {RetrievalRoute.DOCUMENT_SEARCH, RetrievalRoute.MY_RECORD}
+    ),
+}
+DEFAULT_ALLOWED_ROUTES = frozenset(
+    {RetrievalRoute.DOCUMENT_SEARCH, RetrievalRoute.MY_RECORD}
+)
+
+# 먹는 약 안에서만 찾아야 하는 의도. 약을 고르지 못하면 먹는 약 전체로 찾는다
+OWN_MEDICATION_INTENTS = frozenset(
+    {Intent.ALCOHOL_CHECK, Intent.EXTRA_DOSE_CHECK, Intent.SIDE_EFFECT_REPORT}
+)
+
 
 def current_item_seqs(request: ChatRequest) -> tuple[str, ...]:
     """먹는 약의 품목기준코드. SAF-01 currentItemSeqs와 같이 영양제는 뺀다."""
@@ -43,10 +82,7 @@ def current_item_seqs(request: ChatRequest) -> tuple[str, ...]:
 def plan_sub_questions(
     intent: Intent, text: str, request: ChatRequest
 ) -> list[SubQuestion]:
-    """의도별 기본 경로. 12/15 '에이전트형 RAG'에서 LLM 질문 분해로 바꾼다.
-
-    예: "혈압약 먹는 중인데 두통약 뭐 있어?" → 증상 검색 + 먹는 약과 병용 확인 (상담 라우팅 Agent)
-    """
+    """의도별 기본 경로 (규칙). 질문 분해 결과가 없을 때와 필수 경로를 채울 때 쓴다."""
     current = current_item_seqs(request)
     match intent:
         case Intent.COMBINATION_CHECK:
@@ -104,12 +140,63 @@ def plan_sub_questions(
             return [SubQuestion(text, RetrievalRoute.DOCUMENT_SEARCH)]
 
 
-def plan_retrieval(state: ChatState) -> dict[str, Any]:
-    return {
-        "sub_questions": plan_sub_questions(
-            state["intent"], state["masked_content"], state["request"]
+def apply_route_rules(
+    planned: list[SubQuestion], intent: Intent, request: ChatRequest
+) -> list[SubQuestion]:
+    """LLM이 나눈 하위 질문을 정책 범위 안으로 다시 맞춘다. LLM 출력은 그대로 믿지 않는다."""
+    allowed = ALLOWED_ROUTES.get(intent, DEFAULT_ALLOWED_ROUTES)
+    current = current_item_seqs(request)
+    checked: list[SubQuestion] = []
+    for q in planned:
+        if q.route not in allowed or not q.text.strip():
+            continue
+        # 먹는 약(영양제 제외)에 없는 품목기준코드는 버린다
+        item_seqs = tuple(s for s in q.item_seqs if s in current)
+        if intent in OWN_MEDICATION_INTENTS and not item_seqs:
+            item_seqs = current
+        etc_otc = q.etc_otc
+        if intent == Intent.SYMPTOM_INQUIRY and not item_seqs:
+            # 정책정의서 4번: 증상 문의는 일반의약품만 안내. 먹는 약 안에서 찾는 것만 예외
+            etc_otc = "OTC"
+        fixed = replace(
+            q,
+            item_seqs=item_seqs,
+            sections=tuple(s for s in q.sections if s in SEARCH_SECTIONS),
+            etc_otc=etc_otc,
+            # SAF-01 checks는 LLM이 아니라 코드가 정한다
+            checks=COMBINATION_CHECKS if q.route == RetrievalRoute.SAFETY_CHECK else (),
         )
-    }
+        if fixed not in checked:
+            checked.append(fixed)
+    return checked[:MAX_SUB_QUESTIONS]
+
+
+def merge_with_default(
+    planned: list[SubQuestion], default: list[SubQuestion]
+) -> list[SubQuestion]:
+    """LLM이 빠뜨린 필수 경로(SAF-01·SAF-03·내 기록)는 규칙 경로에서 가져온다."""
+    planned_routes = {q.route for q in planned}
+    required = [
+        q
+        for q in default
+        if q.route != RetrievalRoute.DOCUMENT_SEARCH and q.route not in planned_routes
+    ]
+    return required + planned
+
+
+async def plan_retrieval(
+    state: ChatState, runtime: Runtime[ChatDeps]
+) -> dict[str, Any]:
+    """④ 질문 분해·경로 선택. 복합 질문만 LLM이 나누고, 나머지는 의도별 기본 경로."""
+    intent = state["intent"]
+    text = state["masked_content"]
+    request = state["request"]
+    default = plan_sub_questions(intent, text, request)
+    planned = await runtime.context.query_planner.plan(text, intent, request)
+    checked = apply_route_rules(planned, intent, request)
+    if not checked:
+        return {"sub_questions": default}
+    return {"sub_questions": merge_with_default(checked, default)}
 
 
 def _format_amount(amount: float) -> str:
