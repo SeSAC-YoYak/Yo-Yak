@@ -9,7 +9,7 @@
 <aside>
 📌
 
-**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 292개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제)
+**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 294개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제, 12/15 dur_rule 연령 칸 2개 추가)
 
 - 서비스 테이블 21개는 Spring Boot가 JPA로 생성 (배포는 ddl-auto=validate), 의약품·영양제 테이블 16개는 AI ②가 SQL 스크립트로 생성·적재
 - 네이밍은 Git 규칙/코드 컨벤션 7번: 테이블 snake_case 단수형, PK `id`, FK `참조대상_id`, 상태 컬럼 `_status`, 공공 데이터 키는 원본 이름(`item_seq`)
@@ -559,8 +559,10 @@ DUR 성분정보 7종(병용금기 1,836 / 연령 260 / 임부 1,459 / 용량 72
 | partner_ingredient_code | VARCHAR(20) | Y | FK |  | 상대 성분 코드. 병용금기 상대 (→ `dur_ingredient.ingredient_code`, 삭제 시 CASCADE) |
 | mix_type | VARCHAR(10) | N |  | SINGLE | 단일/복합. SINGLE / MIX |
 | mix_ingredients | VARCHAR(500) | Y |  |  | 함께 있어야 하는 성분. MIX 칸 |
-| age_value | SMALLINT | Y |  |  | 기준 나이. AGE_BASE 파싱 |
-| age_condition | VARCHAR(5) | Y |  |  | 나이 조건. LT(미만) / LTE(이하) |
+| age_value | SMALLINT | Y |  |  | 기준 나이 숫자. AGE_BASE 파싱 (예: 30개월 이하 → 30) |
+| age_unit | VARCHAR(5) | Y |  |  | 기준 나이 단위. DAY / WEEK / MONTH / YEAR (12/15 추가: 개월·주 기준 연령 금기) |
+| age_condition | VARCHAR(5) | Y |  |  | 나이 조건. LT(미만) / LTE(이하) / GT(초과) / GTE(이상) (12/15 GT·GTE 추가) |
+| age_base_text | VARCHAR(30) | Y |  |  | 연령 기준 원문. AGE_BASE (예: 30개월 이하) (12/15 추가) |
 | max_daily_qty | VARCHAR(100) | Y |  |  | 하루 최대 용량. MAX_QTY |
 | max_dosage_term | VARCHAR(100) | Y |  |  | 최대 투여 기간. MAX_DOSAGE_TERM |
 | effect_code | VARCHAR(20) | Y |  |  | 효능군 코드. EFFECT_CODE |
@@ -794,6 +796,7 @@ C003 제품, 영양소 기준, 영양제-약 주의, 원재료 알레르기
 | chat_action CHECK 확인 상태 | PENDING이 아니면 확인·거절 일시가 있어야 한다. AI 제안은 사용자가 확인한 뒤에만 반영한다 |
 | user_allergy CHECK 식품 알레르기 | 식품 알레르기는 알레르기 분류 코드가 있어야 원재료 알레르기 확인에 쓸 수 있다 |
 | dur_rule CHECK 병용금기 | 병용금기 규칙은 상대 성분이 반드시 있다. DUR의 '삭제' 표시 행은 적재하지 않는다 |
+| dur_rule CHECK 연령 기준 | age_value·age_unit·age_condition은 모두 있거나 모두 없다. 비교는 생년월일에 단위만큼 더한 날짜로 한다 (일 단위 변환 없음, 12/15) |
 
 ---
 
