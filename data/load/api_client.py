@@ -59,9 +59,10 @@ def extract_items(data: dict) -> list[dict]:
         items = ast.literal_eval(items)
     if isinstance(items, dict):         
         items = items.get("item", [])
-    if isinstance(items, dict):         
+    if isinstance(items, dict):
         items = [items]
-    return items
+    # DUR 성분정보는 [{"item": {...}}, ...]처럼 품목마다 한 겹 더 감싸서 줌
+    return [x["item"] if isinstance(x, dict) and set(x) == {"item"} else x for x in items]
 
 
 def probe(url: str, extra_params: dict | None = None) -> None:
