@@ -746,6 +746,8 @@ CREATE TABLE dur_rule (
     age_unit VARCHAR(5),
     age_condition VARCHAR(5),
     age_base_text VARCHAR(30),
+    form_name TEXT,
+    pregnancy_grade SMALLINT,
     max_daily_qty VARCHAR(100),
     max_dosage_term VARCHAR(100),
     effect_code VARCHAR(20),
@@ -756,6 +758,8 @@ CREATE TABLE dur_rule (
     CHECK (age_unit IS NULL OR age_unit IN ('DAY', 'WEEK', 'MONTH', 'YEAR')),
     CHECK (age_condition IS NULL OR age_condition IN ('LT', 'LTE', 'GT', 'GTE')),
     CHECK ((age_value IS NULL) = (age_unit IS NULL) AND (age_value IS NULL) = (age_condition IS NULL)),
+    CHECK (pregnancy_grade IS NULL OR pregnancy_grade IN (1, 2)),
+    CHECK (rule_type = 'PREGNANCY' OR pregnancy_grade IS NULL),
     CHECK (rule_type <> 'CONTRAINDICATION' OR partner_ingredient_code IS NOT NULL)
 );
 COMMENT ON TABLE dur_rule IS 'DUR 성분 규칙: DUR 성분정보 7종(병용금기 1,836 / 연령 260 / 임부 1,459 / 용량 726 / 투여기간 98 / 노인 148 / 효능군중복 430). DEL_YN=''삭제'' 행은 적재하지 않음 (정책 5번).';
@@ -769,6 +773,8 @@ COMMENT ON COLUMN dur_rule.age_value IS '기준 나이 숫자 - AGE_BASE 파싱 
 COMMENT ON COLUMN dur_rule.age_unit IS '기준 나이 단위 - DAY / WEEK / MONTH / YEAR';
 COMMENT ON COLUMN dur_rule.age_condition IS '나이 조건 - LT(미만) / LTE(이하) / GT(초과) / GTE(이상)';
 COMMENT ON COLUMN dur_rule.age_base_text IS '연령 기준 원문 - AGE_BASE (예: 30개월 이하)';
+COMMENT ON COLUMN dur_rule.form_name IS '제형 - FORM_NAME 원문, / 구분 (예: 정제/서방성필름코팅정). NULL이면 제형 무관';
+COMMENT ON COLUMN dur_rule.pregnancy_grade IS '임부금기 등급 - GRADE (1등급 → 1, 2등급 → 2). PREGNANCY만';
 COMMENT ON COLUMN dur_rule.max_daily_qty IS '하루 최대 용량 - MAX_QTY';
 COMMENT ON COLUMN dur_rule.max_dosage_term IS '최대 투여 기간 - MAX_DOSAGE_TERM';
 COMMENT ON COLUMN dur_rule.effect_code IS '효능군 코드 - EFFECT_CODE';
