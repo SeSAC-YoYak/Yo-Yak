@@ -387,7 +387,7 @@ notepad .env
 | --- | --- | --- |
 | `INTERNAL_API_KEY` | 메인 서버 → AI 서버 호출 인증 키 (헤더 `X-Internal-Api-Key`와 비교) | 비우면 서버 설정 오류로 보고 **서버 간 API를 모두 500 `INTERNAL_SERVER_ERROR`로 거부**. 헬스 체크는 영향 없음. 개인 테스트 키는 5-5 |
 | `OPENAI_API_KEY` | OpenAI 호출 (인식·상담·임베딩) | 비워도 서버·헬스 체크·테스트 가능. OpenAI를 쓰는 기능만 안 됨 |
-| `OPENAI_MODEL` | 사용할 모델 이름 | OpenAI 기능 개발 시 |
+| `OPENAI_MODEL` | 사용할 모델 이름 (팀에서 쓸 값은 미정) | OpenAI 기능 개발 시. 사용법은 8-9 |
 | `OPENAI_EMBEDDING_MODEL` | 임베딩 모델 (기본 `text-embedding-3-large`, 12/14 결정) | 기본값 사용 |
 | `OPENAI_EMBEDDING_DIMENSIONS` | 임베딩 차원 (기본 `1536`). `schema.sql`의 `VECTOR(1536)`과 같아야 함 | 기본값 사용 |
 | `DATABASE_URL` | PostgreSQL 접속 주소 (`postgresql://계정:비밀번호@localhost:5432/yoyak`) | **필요** (없으면 헬스 체크 DOWN) |
@@ -501,7 +501,7 @@ SYS-01은 실패(503)여도 `data`에 구성요소별 상태를 담습니다. �
 ```text
 ai/
 ├─ app/
-│  ├─ main.py              앱 생성(create_app), 예외 처리·로그·라우터 등록
+│  ├─ main.py              앱 생성(create_app), 예외 처리·로그·라우터 등록, 종료 처리(lifespan)
 │  ├─ core/                공통 (가능하면 직접 고치지 말고 유지수와 협의)
 │  │  ├─ config.py           환경변수 → Settings, get_settings()
 │  │  ├─ exceptions.py       ErrorCode, AppException, 공통 예외 처리, 500 처리 미들웨어
@@ -510,7 +510,7 @@ ai/
 │  ├─ routers/             URL과 요청·응답만 (로직 X)        예: health.py
 │  ├─ services/            실제 로직 (DB 조회, 계산)          예: health_service.py
 │  ├─ schemas/             요청·응답 모양 (Pydantic)          예: common.py, health.py
-│  ├─ clients/             외부 호출. OpenAI는 반드시 여기 공통 모듈로만 (작성 예정)
+│  ├─ clients/             외부 호출. OpenAI는 반드시 여기 공통 모듈로만 (8-9)
 │  ├─ graph/               LangGraph 상담 흐름 (노드 이름은 동사로 시작)
 │  ├─ retrieval/           검색 (하이브리드, 그래프 조회)
 │  └─ prompts/             프롬프트 파일 (코드 문자열에 넣지 않음)
@@ -713,6 +713,252 @@ logger.warning("외부 호출 실패: component=%s, type=%s", "dur", type(exc)._
 
 - uvicorn 접근 로그의 쿼리 문자열(`?q=...`)은 자동으로 지워집니다.
 - 디버깅용 `print`나 로그는 PR 전에 지웁니다.
+
+### 8-9. OpenAI 공통 호출 모듈
+
+OpenAI는 **반드시 [`app/clients/openai_client.py`](app/clients/openai_client.py)의 함수로만** 부릅니다. SDK(`AsyncOpenAI`)를 직접 만들지 않습니다. 개인정보 마스킹은 [`app/clients/masking.py`](app/clients/masking.py)에 있습니다.
+
+| 함수 | 하는 일 | 돌려주는 값 |
+| --- | --- | --- |
+| `generate_text` | 글 생성 | `str` |
+| `parse_structured` | 글이나 사진을 읽어 정해진 형식으로 받기 | `schema`로 넘긴 Pydantic 객체 |
+| `embed_texts` | 임베딩 | `list[list[float]]` (입력 순서, 1536차원) |
+| `mask_text` | 개인정보 마스킹 (OpenAI를 부르지 않음) | `str` |
+
+#### 먼저 알아둘 것: 마스킹과 전송 제외는 다릅니다
+
+- **마스킹**은 글 속의 이름·번호를 `[이름]`처럼 바꾸는 것입니다. 공통 모듈이 일부를 해 줍니다.
+- **전송 제외**는 필요 없는 정보를 아예 보내지 않는 것입니다. **공통 모듈은 불필요한 DB 필드를 빼 주지 않습니다.**
+
+그래서 **부르는 쪽이 필요한 정보만 골라서** 넘겨야 합니다. DB 행이나 요청 객체를 통째로 글로 바꿔 넘기지 마세요. 질환·알레르기·임신 여부 같은 건강정보는 마스킹 대상이 아니어서, 넘기면 그대로 전송됩니다.
+
+| 넘기는 곳 | 공통 모듈이 해 주는 것 | 부르는 쪽이 할 일 |
+| --- | --- | --- |
+| `user_input`, `history` | 이름·주민번호·연락처·병원명 자동 마스킹 | 사용자가 쓴 글은 여기로 넘기기 |
+| `context` | 주민번호·연락처만 가리는 안전망 | 필요한 정보만 고르고, 사용자 데이터로 만든 글은 `mask_text`를 먼저 적용 |
+| `instructions` | 없음 | 사용자 글을 섞지 않기 |
+| `image` | 없음 | 개인정보를 제거한 사진만 넘기기 |
+| `embed_texts(..., mask=False)` | **없음 (안전망도 없음)** | 개인정보가 없는 것으로 확인된 공공데이터에만 쓰기 |
+
+#### 글 생성: `generate_text`
+
+```python
+from app.clients.masking import mask_text
+from app.clients.openai_client import ChatTurn, generate_text
+
+ANSWER_PROMPT = "참고 자료 안에서만 답하세요."  # 실제 프롬프트는 app/prompts/ 파일에 둡니다
+ANSWER_TIMEOUT = 8.0  # 초. 예시 값입니다
+
+
+async def write_answer(question: str, document: str, dose_record: str) -> str:
+    return await generate_text(
+        instructions=ANSWER_PROMPT,
+        user_input=question,
+        # 공공 문서는 그대로, 사용자 기록으로 만든 글은 마스킹해서 넣습니다
+        context="\n".join([document, mask_text(dose_record)]),
+        history=[ChatTurn(role="user", content="이전 질문")],
+        timeout=ANSWER_TIMEOUT,
+    )
+```
+
+#### 정해진 형식으로 받기: `parse_structured`
+
+```python
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+from app.clients.openai_client import parse_structured
+
+
+class ExampleIntent(StrEnum):
+    SYMPTOM = "SYMPTOM"
+    RECORD = "RECORD"
+
+
+class IntentResult(BaseModel):
+    intent: ExampleIntent
+
+
+class LabelResult(BaseModel):
+    product_name: str | None  # 못 읽을 수 있는 값은 None을 허용합니다
+
+
+async def classify(question: str) -> ExampleIntent:
+    result = await parse_structured(
+        instructions="질문의 의도를 고르세요.",
+        schema=IntentResult,
+        user_input=question,
+        timeout=5.0,
+    )
+    return result.intent
+
+
+async def read_label(image: bytes) -> LabelResult:
+    return await parse_structured(
+        instructions="사진에서 제품 이름을 읽으세요.",
+        schema=LabelResult,
+        image=image,  # 개인정보를 제거한 사진만
+        image_media_type="image/jpeg",  # 또는 "image/png"
+        timeout=15.0,
+    )
+```
+
+- `user_input`과 `image` 중 하나는 꼭 넘깁니다. 둘 다 넘겨도 됩니다.
+- 스키마의 모든 칸은 필수로 두고, 없을 수 있는 값은 `str | None`처럼 적습니다. `dict`처럼 칸 이름이 정해지지 않은 타입은 OpenAI가 거부할 수 있습니다.
+
+#### 임베딩: `embed_texts`
+
+```python
+from app.clients.openai_client import embed_texts
+
+BATCH_SIZE = 100  # 예시 값. 글 길이에 맞춰 조정합니다
+
+
+async def embed_query(query: str) -> list[float]:
+    [vector] = await embed_texts([query], timeout=5.0)  # 자동 마스킹
+    return vector
+
+
+async def embed_public_documents(chunks: list[str]) -> list[list[float]]:
+    vectors: list[list[float]] = []
+    for start in range(0, len(chunks), BATCH_SIZE):
+        batch = chunks[start : start + BATCH_SIZE]
+        # mask=False: 개인정보가 없는 것으로 확인된 공공데이터에만
+        vectors += await embed_texts(batch, mask=False, timeout=30.0)
+    return vectors
+```
+
+- 빈 목록을 넘기면 OpenAI를 부르지 않고 빈 목록을 돌려줍니다.
+- **한 번에 보낼 수 있는 양이 정해져 있습니다:** 글 2,048개, 글 하나에 8,192토큰, 합계 300,000토큰. 자동으로 나눠 주지 않으므로 긴 문서는 조각으로 나누고, 조각이 많으면 위 예시처럼 나눠 부릅니다.
+
+#### 개인정보 마스킹: `mask_text`
+
+```python
+from app.clients.masking import mask_text
+
+mask_text("홍길동님, 010-0000-0000, 가나다의원에서 받은 약이 어지러워요")
+# "[이름]님, [연락처], [병원]에서 받은 약이 어지러워요"
+```
+
+대상은 정책정의서 4번의 이름, 주민번호, 연락처(이메일 포함), 병원명입니다. 정규표현식으로 찾기 때문에 **모든 개인정보를 지우지는 못합니다.**
+
+| 놓치는 예 | 이유 |
+| --- | --- |
+| `저는 홍길동입니다`, `홍길동이 약 먹었어` | 단서(`○○님`, `환자명:` 등)가 없는 이름 |
+| `홍길동 감기약` | 처방 이름처럼 사용자가 직접 쓴 글에 섞인 이름 |
+| `세브란스에서 받은 약`, `사랑 이비인후과` | "병원"이 없거나 띄어 쓴 병원명 |
+
+전체 목록은 [`tests/test_masking.py`](tests/test_masking.py)의 `KNOWN_MISSES`와 `KNOWN_FALSE_POSITIVES`에 있습니다.
+
+#### `context` 안전망의 범위와 한계
+
+- `context`에 남은 **주민번호와 연락처만** 가립니다. 이름·병원명·건강정보는 그대로 전송됩니다.
+- 실제로 가리면 로그에 유형과 개수가 남습니다. 부르는 쪽에서 처리를 빠뜨렸다는 뜻이니 원인을 찾아 고쳐 주세요.
+  `context에서 개인정보를 가림: operation=generate_text, types=CONTACT:1`
+- 사용자가 직접 쓴 처방 이름이나 복용 기록이 `context`에 섞일 수 있습니다. 안전망을 믿지 말고 넣기 전에 고르고 가려 주세요.
+
+#### `store=False`는 완전한 무보관이 아닙니다
+
+`generate_text`와 `parse_structured`는 항상 `store=False`로 보냅니다. 응답을 OpenAI에 저장해 두고 다시 조회하는 기능을 끄는 설정입니다. 그래도 **입력과 응답이 OpenAI의 남용 감시 로그에 최대 30일 남을 수 있습니다.** 임베딩 API에는 이 설정이 없고, 감시 로그는 마찬가지로 남을 수 있습니다. 기준: [OpenAI 데이터 정책](https://developers.openai.com/api/docs/guides/your-data) (2026-12-15 확인)
+
+#### 환경변수
+
+| 변수 | 쓰는 곳 | 비어 있으면 |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | 모든 호출 | 서버는 뜨고, 호출할 때 503 |
+| `OPENAI_MODEL` | `generate_text`, `parse_structured` | `model`을 직접 넘기지 않으면 503. **팀에서 쓸 모델은 아직 정하지 않았습니다** |
+| `OPENAI_EMBEDDING_MODEL`, `OPENAI_EMBEDDING_DIMENSIONS` | `embed_texts` | 빈 값으로 두지 말고 줄을 지우면 기본값 사용 (`text-embedding-3-large`, 1536) |
+
+`model`, `temperature`, `max_output_tokens`는 호출할 때도 넘길 수 있습니다. `temperature`와 `max_output_tokens`는 비우면 보내지 않으므로 모델의 기본값이 적용됩니다.
+
+#### 제한 시간과 재시도
+
+- `timeout`(초)은 **호출마다 꼭** 넘깁니다. 연결부터 응답을 다 받을 때까지의 전체 시간입니다.
+- 위 예시의 값은 확정된 기준이 아닙니다. 실제로 호출해 보면서 조정하세요. 상담은 전체 10초(사진이 있으면 20초), 약봉투 인식은 전체 20초 안에 끝나야 하므로 여러 번 부르면 합계를 맞춥니다.
+- **자동 재시도는 하지 않습니다.** 필요하면 부르는 서비스에서 남은 시간을 보고 정합니다.
+
+#### 오류 처리
+
+| 상황 | 예외 | 따로 잡지 않으면 |
+| --- | --- | --- |
+| 키·모델 미설정, API 오류, 연결 실패, 시간 초과 | `DependencyUnavailableError` | 503 `AI_UNAVAILABLE` |
+| 빈 응답, 답변 거절, 잘린 응답, 형식 불일치, 벡터 누락·차원 불일치 | `DependencyUnavailableError` | 503 `AI_UNAVAILABLE` |
+| 잘못된 인자 (글과 사진이 모두 없음, 빈 글, 지원하지 않는 이미지 형식 등) | `ValueError`, `TypeError` | 500. 부르는 코드를 고칩니다 |
+
+대체 동작이 있으면 서비스에서 잡아 처리합니다.
+
+```python
+from app.clients.openai_client import embed_texts
+from app.core.exceptions import DependencyUnavailableError
+
+
+async def embed_query_or_none(query: str) -> list[float] | None:
+    try:
+        [vector] = await embed_texts([query], timeout=5.0)
+    except DependencyUnavailableError:
+        return None  # 예: 키워드 검색 결과만 사용
+    return vector
+```
+
+원인은 로그에서 확인합니다. 입력, 프롬프트, 응답, 키는 로그에 남지 않습니다.
+`OpenAI 호출 실패: operation=generate_text, type=RateLimitError, status=429, code=rate_limit_exceeded, ...`
+
+클라이언트는 처음 부를 때 한 번 만들어 재사용하고, 서버가 종료될 때 [`main.py`](app/main.py)의 `lifespan`이 닫습니다. 서버 밖(스크립트)에서 썼다면 끝날 때 `await close_openai_client()`를 부릅니다.
+
+#### 테스트
+
+테스트에서는 **실제 OpenAI를 부르지 않습니다.** [`tests/conftest.py`](tests/conftest.py)가 `ai/.env`의 실제 키를 쓰지 못하게 막습니다. 내 서비스를 테스트할 때는 **그 함수를 import한 모듈에서** 가짜로 바꿉니다.
+
+```python
+# tests/test_my_service.py — app/services/my_service.py가 generate_text를 import해 쓸 때
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.core.exceptions import DependencyUnavailableError
+from app.services import my_service
+
+
+@pytest.mark.asyncio
+async def test_answer(monkeypatch):
+    fake = AsyncMock(return_value="가짜 답변")
+    monkeypatch.setattr(my_service, "generate_text", fake)
+
+    assert await my_service.answer("질문") == "가짜 답변"
+    assert fake.await_args.kwargs["user_input"] == "질문"
+
+
+@pytest.mark.asyncio
+async def test_openai_failure(monkeypatch):
+    fake = AsyncMock(side_effect=DependencyUnavailableError("openai"))
+    monkeypatch.setattr(my_service, "generate_text", fake)
+
+    with pytest.raises(DependencyUnavailableError):
+        await my_service.answer("질문")
+```
+
+```powershell
+# 📂 위치: 저장소 루트/ai — 공통 모듈 테스트만 (✅ 검증)
+.\.venv\Scripts\python.exe -m pytest -q tests/test_openai_client.py tests/test_masking.py tests/test_lifespan.py
+```
+
+마스킹 테스트의 `xfailed`는 정규표현식으로 못 찾는 사례를 일부러 남겨 둔 것이라 정상입니다.
+
+#### 알려진 한계
+
+- **사진:** 공통 모듈은 사진 내용이 실제 JPG·PNG인지, 10MB 이하인지 검사하지 않습니다. 사진을 받는 API에서 확인합니다.
+- **인식 결과:** `parse_structured`가 돌려준 값은 마스킹하지 않습니다. 약봉투 인식 결과는 저장하기 전에 인식 서비스에서 문자열마다 `mask_text`를 적용합니다 (정책정의서 2번).
+- **사진 해상도와 인식률:** 해상도 설정은 `auto`로 고정했고, 작은 글씨의 인식률은 확인하지 않았습니다.
+- **실제 모델:** 지금까지 모의 테스트만 했습니다. 답변 품질, 응답 시간, 비용은 실제로 호출해 확인해야 합니다.
+
+#### 협의 예정
+
+아래는 아직 정해지지 않았습니다. 확정되면 이 절을 고칩니다.
+
+- 마스킹 대상을 더 늘릴지
+- 메인 서버(Spring)에서 먼저 마스킹할지
+- 상담 `context`를 어떻게 구성하고 어디까지 검사할지
 
 ---
 
