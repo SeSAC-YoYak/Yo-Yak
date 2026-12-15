@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.clients import openai_client
+from app.core import tracing
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException, ErrorCode
 from app.core.security import InternalApiKey
@@ -67,6 +68,15 @@ def isolate_openai(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_client()
     yield
     clear_client()
+
+
+@pytest.fixture(autouse=True)
+def isolate_langfuse(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # 개발자 PC의 ai/.env에 실제 키가 있어도 테스트가 그 키로 Langfuse에 보내지 않게 한다
+    monkeypatch.setattr(tracing, "get_settings", make_settings)
+    get_langfuse.cache_clear()
+    yield
+    get_langfuse.cache_clear()
 
 
 @pytest.fixture
