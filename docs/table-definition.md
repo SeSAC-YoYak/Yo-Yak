@@ -9,7 +9,7 @@
 <aside>
 📌
 
-**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 296개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제, 12/15 dur_rule 연령 칸 2개·제형·임부 등급 추가)
+**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 297개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제, 12/15 dur_rule 연령 칸 2개·제형·임부 등급·상대 복합 조건 추가)
 
 - 서비스 테이블 21개는 Spring Boot가 JPA로 생성 (배포는 ddl-auto=validate), 의약품·영양제 테이블 16개는 AI ②가 SQL 스크립트로 생성·적재
 - 네이밍은 Git 규칙/코드 컨벤션 7번: 테이블 snake_case 단수형, PK `id`, FK `참조대상_id`, 상태 컬럼 `_status`, 공공 데이터 키는 원본 이름(`item_seq`)
@@ -565,6 +565,7 @@ DUR 성분정보 7종(병용금기 1,836 / 연령 260 / 임부 1,459 / 용량 72
 | age_base_text | VARCHAR(30) | Y |  |  | 연령 기준 원문. AGE_BASE (예: 30개월 이하) (12/15 추가) |
 | form_name | TEXT | Y |  |  | 제형. FORM_NAME 원문, / 구분 (예: 정제/서방성필름코팅정). NULL이면 제형 무관. 최대 442자라 TEXT (12/15 추가) |
 | pregnancy_grade | SMALLINT | Y |  |  | 임부금기 등급. GRADE (1등급 → 1, 2등급 → 2). PREGNANCY만 (12/15 추가) |
+| partner_mix_ingredients | VARCHAR(100) | Y |  |  | 상대 성분과 함께 있어야 하는 성분. MIXTURE_MIX의 D코드, 쉼표 구분 (예: D000673). NULL이면 상대 단일. CONTRAINDICATION만 (12/15 추가) |
 | max_daily_qty | VARCHAR(100) | Y |  |  | 하루 최대 용량. MAX_QTY |
 | max_dosage_term | VARCHAR(100) | Y |  |  | 최대 투여 기간. MAX_DOSAGE_TERM |
 | effect_code | VARCHAR(20) | Y |  |  | 효능군 코드. EFFECT_CODE |
@@ -800,6 +801,7 @@ C003 제품, 영양소 기준, 영양제-약 주의, 원재료 알레르기
 | dur_rule CHECK 병용금기 | 병용금기 규칙은 상대 성분이 반드시 있다. DUR의 '삭제' 표시 행은 적재하지 않는다 |
 | dur_rule CHECK 연령 기준 | age_value·age_unit·age_condition은 모두 있거나 모두 없다. 비교는 생년월일에 단위만큼 더한 날짜로 한다 (일 단위 변환 없음, 12/15) |
 | dur_rule CHECK 임부 등급 | pregnancy_grade는 1 또는 2이고, 임부금기(PREGNANCY) 규칙에만 들어간다 (12/15) |
+| dur_rule CHECK 상대 복합 조건 | partner_mix_ingredients는 병용금기(CONTRAINDICATION) 규칙에만 들어간다. 값이 있으면 상대 성분이 이 성분들과 함께 든 복합제일 때만 금기 (12/15) |
 
 ---
 
