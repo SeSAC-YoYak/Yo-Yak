@@ -39,6 +39,34 @@ UNION ALL
 -- 함량을 숫자로 못 바꾼 성분 (amount NULL)
 SELECT '함량 없는 성분', count(*), NULL FROM drug_ingredient WHERE amount IS NULL;
 
+\echo '== 3-1. 허가정보 문서 칸 (EE·UD·NB XML → 글, 12/15) =='
+-- 12/14 수집분: 42,670건 중 문서 XML이 빈 품목 1건씩, 깨진 XML 0건
+SELECT 'efficacy_doc 빈 값' AS check_name, count(*) AS cnt, count(*) <= 5 AS ok FROM drug WHERE efficacy_doc IS NULL
+UNION ALL
+SELECT 'usage_doc 빈 값', count(*), count(*) <= 5 FROM drug WHERE usage_doc IS NULL
+UNION ALL
+SELECT 'caution_doc 빈 값', count(*), count(*) <= 5 FROM drug WHERE caution_doc IS NULL
+UNION ALL
+-- 두 번 이스케이프된 HTML 태그(&lt;sup&gt; 등)가 글자로 남으면 안 된다 (permit_doc.ESCAPED_TAG)
+SELECT 'HTML 태그가 글자로 남음', count(*), count(*) = 0
+FROM drug
+WHERE concat_ws(' ', efficacy_doc, usage_doc, caution_doc) ~* '</?(sup|sub|br|strong|span|font)\M[^<>]*>'
+UNION ALL
+-- 표 칸 안 문단 경계 표시(제어 문자 U+001F)가 남으면 안 된다
+SELECT '칸 경계 표시 남음', count(*), count(*) = 0
+FROM drug
+WHERE strpos(concat_ws(' ', efficacy_doc, usage_doc, caution_doc), chr(31)) > 0;
+
+-- 시드 약 5개는 문서 3개가 모두 있어야 한다 (상담 검색 근거)
+SELECT item_seq, item_name,
+       length(efficacy_doc) AS efficacy_len,
+       length(usage_doc) AS usage_len,
+       length(caution_doc) AS caution_len,
+       efficacy_doc IS NOT NULL AND usage_doc IS NOT NULL AND caution_doc IS NOT NULL AS ok
+FROM drug
+WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
+ORDER BY item_seq;
+
 \echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
 -- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
 SELECT s.item_seq,

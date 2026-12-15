@@ -1,4 +1,5 @@
 """data/raw의 허가정보·e약은요를 drug → drug_easy_info → drug_ingredient 순서로 적재.
+허가정보 문서 XML(효능효과·용법용량·사용상의주의사항)은 글로 풀어 drug의 *_doc 칸에 넣는다 (permit_doc.py).
 
 data/load 폴더에서 실행 (DB가 떠 있어야 함):
     python load_drug.py            # 적재
@@ -12,12 +13,14 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from xml.etree import ElementTree as ET
 
 import psycopg
 
 from api_client import extract_items
 from config import DATABASE_URL, RAW_DIR
 from normalize import normalize_drug_name
+from permit_doc import doc_xml_to_text
 
 log = logging.getLogger(__name__)
 
@@ -60,9 +63,26 @@ def to_date(value: object) -> date | None:
         return None
      
 
+# 허가정보 문서 XML 칸 → drug 칸 (효능효과 / 용법용량 / 사용상의주의사항)
+DOC_FIELDS = (("EE_DOC_DATA", "efficacy_doc"), ("UD_DOC_DATA", "usage_doc"), ("NB_DOC_DATA", "caution_doc"))
+
+
+def build_docs(item: dict, broken: Counter) -> list[str | None]:
+    """품목 하나의 문서 XML 3개를 글로 바꾼다. XML이 깨진 문서는 None으로 두고 건수를 센다."""
+    docs = []
+    for xml_field, column in DOC_FIELDS:
+        try:
+            docs.append(doc_xml_to_text(item.get(xml_field)))
+        except ET.ParseError:
+            broken[column] += 1
+            docs.append(None)
+    return docs
+
+
 def build_drug_rows() -> list[tuple]:
     rows: dict[str, tuple] = {}
     skipped: Counter = Counter()
+    broken_docs: Counter = Counter()
     for item in iter_items("permit_detail"):
         item_seq = clean_text(item.get("ITEM_SEQ"))
         item_name = clean_text(item.get("ITEM_NAME"))
@@ -82,15 +102,19 @@ def build_drug_rows() -> list[tuple]:
             clean_text(item.get("ATC_CODE")),
             clean_text(item.get("EDI_CODE")),    # 🚨 최대 139자 > VARCHAR(100) (아래 결정 필요)
             clean_text(item.get("MATERIAL_NAME")),
+            *build_docs(item, broken_docs),
         )
     if skipped:
         log.warning("drug 건너뜀: %s", dict(skipped))
+    if broken_docs:
+        log.warning("문서 XML 깨짐 (칸은 비워 둠): %s", dict(broken_docs))
     return list(rows.values())
 
 
 DRUG_SQL = """
-INSERT INTO drug (item_seq, item_name, item_name_norm, entp_name, etc_otc, atc_code, edi_code, material_name)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+INSERT INTO drug (item_seq, item_name, item_name_norm, entp_name, etc_otc, atc_code, edi_code, material_name,
+                  efficacy_doc, usage_doc, caution_doc)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (item_seq) DO UPDATE SET
     item_name = EXCLUDED.item_name,
     item_name_norm = EXCLUDED.item_name_norm,
@@ -99,6 +123,9 @@ ON CONFLICT (item_seq) DO UPDATE SET
     atc_code = EXCLUDED.atc_code,
     edi_code = EXCLUDED.edi_code,
     material_name = EXCLUDED.material_name,
+    efficacy_doc = EXCLUDED.efficacy_doc,
+    usage_doc = EXCLUDED.usage_doc,
+    caution_doc = EXCLUDED.caution_doc,
     loaded_at = now()
 """
 
@@ -190,6 +217,9 @@ def dry_run() -> None:
     log.info("drug %d건", len(drug_rows))
     long_edi = [r[0] for r in drug_rows if r[6] and len(r[6]) > 100]
     log.info("EDI_CODE 100자 초과 %d건", len(long_edi))
+    for offset, (_, column) in enumerate(DOC_FIELDS, start=8):   # 문서 칸은 행의 9~11번째
+        texts = [r[offset] for r in drug_rows if r[offset]]
+        log.info("%s %d건, 평균 %d자", column, len(texts), sum(map(len, texts)) // max(1, len(texts)))
     drug_seqs = {r[0] for r in drug_rows}
     log.info("drug_easy_info %d건", len(build_easy_rows(drug_seqs)))
     if any((RAW_DIR / "permit_ingredient").glob("page_*.json")):

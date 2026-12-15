@@ -67,11 +67,12 @@ python load_drug.py
 # 3) 확인
 psql -d yoyak -f verify.sql                  # docker: docker exec -i yoyak-postgres psql -U yoyak -d yoyak < verify.sql
 python check_name_match.py                   # 약봉투 표기 테스트 48건 이름 대조
-python -m pytest tests -q                    # 이름 정규화 규칙 테스트
+python -m pytest tests -q                    # 이름 정규화 규칙·허가정보 문서 XML 변환 테스트
 ```
 
 - 허가정보 목록(`getDrugPrdtPrmsnInq08`)은 받지 않는다. 필요한 칸(EDI_CODE, 전문/일반)이 상세에 모두 있다 (`fetch_permit.py list`로 받을 수는 있음).
 - `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
+- 허가정보 문서 XML(`EE_DOC_DATA` 효능효과 · `UD_DOC_DATA` 용법용량 · `NB_DOC_DATA` 사용상의주의사항)은 `load/permit_doc.py`가 글로 풀어 `drug.efficacy_doc` · `usage_doc` · `caution_doc`에 넣는다 (12/15, 하이브리드 검색 #15의 문서 조각 원본). 글 모양: 제목·문단은 한 줄씩, ARTICLE 사이는 빈 줄, 표는 행마다 한 줄(칸은 ` | `, 칸 안 문단은 ` / `), 그림은 뺀다. 원본에 두 번 이스케이프된 `<sup>` 같은 태그는 지우고, 본문의 `<QTc- 연장 의약품>` 같은 꺾쇠 글자는 남긴다.
 - 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
 
 ### 12/14 적재 결과
