@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from langgraph.runtime import Runtime
 
 from app.graph.adapters.base import GuardrailResult, SafetyCheckOutcome
 from app.graph.adapters.stubs import SubstringVerifier
@@ -14,13 +15,20 @@ from app.graph.messages import (
     REGISTER_GUIDE_REPLY,
     off_topic_reply,
 )
+from app.graph.nodes.answer import retrieve_evidence
 from app.graph.routing import (
     ACTION_INTENTS,
     ALWAYS_ALLOWED_INTENTS,
     GUIDE_INTENTS,
     TOPIC_INTENTS,
 )
-from app.graph.state import Evidence, GuardVerdict, RetrievalRoute
+from app.graph.state import (
+    ChatState,
+    Evidence,
+    GuardVerdict,
+    RetrievalRoute,
+    SubQuestion,
+)
 from app.schemas.chat import (
     ActionCard,
     ActionType,
@@ -144,7 +152,7 @@ async def test_off_topic_question_is_not_answered() -> None:
     assert state["response_type"] == ResponseType.OFF_TOPIC
     assert state["content"] == off_topic_reply(Topic.RECORD_DOSE)
     assert state["cards"][0].card_type == CardType.TOPIC_SWITCH
-    assert state["cards"][0].data == {"suggestedTopic": "RECORD_DOSE"}
+    assert state["cards"][0].topic == Topic.RECORD_DOSE
     assert searcher.calls == []
 
 
@@ -155,7 +163,7 @@ async def test_register_request_guides_to_add_screen() -> None:
 
     assert state["response_type"] == ResponseType.ANSWER
     assert state["content"] == REGISTER_GUIDE_REPLY
-    assert state["cards"][0].card_type == CardType.LINK
+    assert state["cards"][0].card_type == CardType.ADD_MEDICATION
     assert state["action_card"] is None
 
 
@@ -218,7 +226,10 @@ async def test_symptom_question_searches_otc_efficacy_and_answers_with_source() 
     assert sub_question.etc_otc == "OTC"
     assert state["response_type"] == ResponseType.ANSWER
     assert state["content"] == f"{SYMPTOM_EVIDENCE.text} {CLOSING_NOTICE}"
-    assert state["sources"] == [SYMPTOM_EVIDENCE.source]
+    # 정책정의서 4번: 증상 문의는 제품명을 보내지 않는다
+    assert state["sources"] == [
+        SYMPTOM_EVIDENCE.source.model_copy(update={"item_name": None})
+    ]
 
 
 @pytest.mark.asyncio
@@ -333,3 +344,27 @@ async def test_substring_verifier_removes_forbidden_phrase() -> None:
     assert result.verified_answer == "이 약은 두통에 사용합니다."
     assert result.blocked_phrases == ("이 약 드세요",)
     assert result.evidence_ids == ("SRC:1",)
+
+
+@pytest.mark.asyncio
+async def test_same_type_warnings_on_one_drug_are_all_kept() -> None:
+    # 후보 약 하나가 먹는 약 두 개와 각각 성분이 겹치면 DUPLICATE_INGREDIENT가 2건
+    first = Evidence("SAF:DUPLICATE_INGREDIENT:200000004:0", "성분이 겹쳐요 1", None)
+    second = Evidence("SAF:DUPLICATE_INGREDIENT:200000004:1", "성분이 겹쳐요 2", None)
+    checker = FakeSafetyChecker(SafetyCheckOutcome(evidence=(first, second)))
+    state: ChatState = {
+        "request": make_request(Topic.COMBINATION, "이 약 같이 먹어도 돼?"),
+        "sub_questions": [
+            SubQuestion(
+                "이 약 같이 먹어도 돼?",
+                RetrievalRoute.SAFETY_CHECK,
+                candidate_item_seqs=("200000004",),
+            )
+        ],
+    }
+
+    result = await retrieve_evidence(
+        state, Runtime(context=make_deps(safety_checker=checker))
+    )
+
+    assert result["evidence"] == [first, second]

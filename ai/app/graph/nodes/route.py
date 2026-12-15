@@ -15,9 +15,6 @@ from app.graph.routing import is_intent_allowed, suggest_topic
 from app.graph.state import ChatState
 from app.schemas.chat import Card, CardType, Intent, ResponseType
 
-# [임시] 약 추가하기 화면 (12/11 결정, SCR-010). 화면 경로는 프론트와 맞춘다
-REGISTER_SCREEN = {"screenId": "SCR-010", "path": "/meds/new"}
-
 
 async def classify_intent(
     state: ChatState, runtime: Runtime[ChatDeps]
@@ -39,12 +36,7 @@ def check_topic_match(state: ChatState) -> dict[str, Any]:
     return {
         "response_type": ResponseType.OFF_TOPIC,
         "content": off_topic_reply(suggested),
-        "cards": [
-            Card(
-                card_type=CardType.TOPIC_SWITCH,
-                data={"suggestedTopic": suggested.value},
-            )
-        ],
+        "cards": [Card(card_type=CardType.TOPIC_SWITCH, topic=suggested)],
     }
 
 
@@ -56,7 +48,7 @@ def reply_guide(state: ChatState) -> dict[str, Any]:
         return {
             "response_type": ResponseType.ANSWER,
             "content": REGISTER_GUIDE_REPLY,
-            "cards": [Card(card_type=CardType.LINK, data=REGISTER_SCREEN)],
+            "cards": [Card(card_type=CardType.ADD_MEDICATION)],
         }
     if intent == Intent.RECOMMENDATION:
         return {

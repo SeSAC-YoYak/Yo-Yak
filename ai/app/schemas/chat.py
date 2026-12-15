@@ -33,8 +33,8 @@ class CardType(str, Enum):
     CHECK_RESULT = "CHECK_RESULT"
     EMERGENCY = "EMERGENCY"
     TOPIC_SWITCH = "TOPIC_SWITCH"
-    LINK = "LINK"  # [확장] 화면으로 가는 버튼. 새 약 등록 요청 → [약 추가하기] → SCR-010
-    CHOICES = "CHOICES"  # [확장] 약 후보가 여러 개일 때 고르기
+    # [확장] 새 약 등록 요청 → [약 추가하기], 이동할 화면은 프론트가 정한다
+    ADD_MEDICATION = "ADD_MEDICATION"
 
 
 class ActionType(str, Enum):
@@ -50,7 +50,9 @@ class ActionType(str, Enum):
 class Intent(str, Enum):
     """분류된 의도. chat_message.intent 에 그대로 저장"""
 
-    COMBINATION_CHECK = "COMBINATION_CHECK"  # 같이 먹어도 돼? (병용·같은 성분·알레르기·질환)
+    COMBINATION_CHECK = (
+        "COMBINATION_CHECK"  # 같이 먹어도 돼? (병용·같은 성분·알레르기·질환)
+    )
     ALCOHOL_CHECK = "ALCOHOL_CHECK"  # 술 마셔도 돼?
     EXTRA_DOSE_CHECK = "EXTRA_DOSE_CHECK"  # 하나 더 먹어도 돼?
     SYMPTOM_INQUIRY = "SYMPTOM_INQUIRY"  # 머리 아픈데 먹을 약 있어?
@@ -211,11 +213,6 @@ class Source(CamelModel):
     section: str | None = None
 
 
-class Choice(CamelModel):
-    label: str
-    value: str
-
-
 class Card(CamelModel):
     """화면 카드 하나. 메인 서버는 그대로 프론트에 넘긴다"""
 
@@ -223,7 +220,7 @@ class Card(CamelModel):
     title: str | None = None
     warnings: list[dict[str, Any]] | None = None  # CHECK_RESULT: SAF-01 warnings 그대로
     rows: list[dict[str, Any]] | None = None  # 표 형태 (label, value, level)
-    choices: list[Choice] | None = None
+    topic: Topic | None = None
     data: dict[str, Any] | None = None
 
 

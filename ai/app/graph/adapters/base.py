@@ -93,7 +93,11 @@ class DocumentSearcher(Protocol):
 
 
 class SafetyChecker(Protocol):
-    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}, evidence.text 또는 message)."""
+    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}:{순번}, evidence.text 또는 message)
+
+    같은 약/같은 종류 경고가 여러 개일 수 있다 (예: DUPLICATE_INGREDIENT 2건, 질환별 DISEASE)
+    순번은 같은 warningType/itemSeq 경고끼리 SAF-01 응답 순서대로 0부터 매긴다
+    """
 
     async def check(
         self,

@@ -209,6 +209,11 @@ def _pick_sources(evidence: list[Evidence], used_ids: tuple[str, ...]) -> list[S
     return sources
 
 
+def _hide_product_names(sources: list[Source]) -> list[Source]:
+    """정책정의서 4번: 증상 문의는 성분명만 안내하고 제품명은 예로도 들지 않는다"""
+    return [source.model_copy(update={"item_name": None}) for source in sources]
+
+
 async def verify_evidence(
     state: ChatState, runtime: Runtime[ChatDeps]
 ) -> dict[str, Any]:
@@ -219,8 +224,11 @@ async def verify_evidence(
     )
     if not result.has_evidence or not result.verified_answer.strip():
         return dict(NO_EVIDENCE_UPDATE)
+    sources = _pick_sources(evidence, result.evidence_ids)
+    if state["intent"] == Intent.SYMPTOM_INQUIRY:
+        sources = _hide_product_names(sources)
     return {
         "response_type": ResponseType.ANSWER,
         "content": f"{result.verified_answer} {CLOSING_NOTICE}",
-        "sources": _pick_sources(evidence, result.evidence_ids),
+        "sources": sources,
     }
