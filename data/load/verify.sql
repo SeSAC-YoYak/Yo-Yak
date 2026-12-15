@@ -102,7 +102,7 @@ GROUP BY e.rule_type, e.expected
 ORDER BY e.expected DESC;
 
 \echo '== 9. DUR 정제 결과 =='
--- 정제 규칙 번호는 #13 PR 본문 참고
+-- 정제 규칙 번호는 data/README.md의 DUR 정제 규칙 표 참고
 SELECT '연령금기인데 나이 숫자 없음 (R10-a)' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
 FROM dur_rule WHERE rule_type = 'AGE' AND age_value IS NULL
 UNION ALL

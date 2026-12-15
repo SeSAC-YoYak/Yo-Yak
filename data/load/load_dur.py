@@ -6,7 +6,7 @@ data/load 폴더에서 실행 (DB가 떠 있어야 함):
 
 dur_ingredient는 ON CONFLICT로 갱신하고, dur_ingredient_map·dur_rule은 자연키가 없어
 한 트랜잭션 안에서 지우고 다시 넣는다. 여러 번 실행해도 결과가 같다.
-정제 규칙 R1~R13은 #13 이슈와 PR 본문에 정리했다.
+정제 규칙 R1~R13은 data/README.md의 "DUR 성분정보 적재 > 정제 규칙" 표에 정리했다.
 """
 import argparse
 import logging
