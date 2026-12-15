@@ -71,6 +71,19 @@ class AppException(Exception):
         self.message = message or error_code.message
 
 
+class DependencyUnavailableError(AppException):
+    """OpenAI·DB·Neo4j 같은 외부 의존 실패. 잡지 않으면 503 AI_UNAVAILABLE로 응답한다.
+
+    대체 동작이 있는 기능은 서비스에서 이 예외를 잡아 처리한다.
+    dependency에는 "openai", "search" 같은 고정된 이름만 넣는다.
+    요청 값·접속 문자열·원래 예외 메시지는 넣지 않는다 (코드 컨벤션 8번).
+    """
+
+    def __init__(self, dependency: str) -> None:
+        super().__init__(ErrorCode.AI_UNAVAILABLE)
+        self.dependency = dependency
+
+
 def _error_response(
     status_code: int,
     message: str,

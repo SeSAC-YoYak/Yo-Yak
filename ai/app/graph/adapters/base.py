@@ -19,6 +19,8 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+# 정의는 core/exceptions.py에 있다. 기존 import 경로를 유지하려고 여기서도 내보낸다.
+from app.core.exceptions import DependencyUnavailableError  # noqa: F401
 from app.graph.state import Evidence, GuardVerdict, SubQuestion
 from app.schemas.chat import (
     ActionCard,
@@ -28,13 +30,6 @@ from app.schemas.chat import (
     Profile,
     Topic,
 )
-
-
-class DependencyUnavailableError(Exception):
-    """OpenAI·DB·Neo4j 같은 외부 의존 실패. 상담 서비스가 503 AI_UNAVAILABLE로 바꾼다 (CHT-06).
-
-    예외 메시지에 요청 값·접속 문자열을 넣지 않는다 (코드 컨벤션 8번).
-    """
 
 
 @dataclass(frozen=True)
