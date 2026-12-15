@@ -20,7 +20,7 @@
 
 서비스는 세 부분으로 나뉜다. **Next.js 웹앱**(화면), **Spring Boot 메인 서버**(기기 계정, 약·일정, 알림, 보호자), **FastAPI AI 서버**(약봉투 인식, 검색, 상담, 안전 확인)다. 프론트는 메인 서버만 호출하고, 메인 서버가 AI 서버를 호출한다. 로컬에서는 Docker Compose로 DB들을 띄우고, 배포는 AWS EC2 한 대에 Docker Compose로 올린다.
 
-※ 버전은 3주차 월요일(12/14) 기준 최신 안정 버전으로 확정하고, 이 문서와 각 프로젝트의 빌드 파일에 같은 버전을 적는다. (12/11: AI 서버·프론트는 PyPI·npm 최신 안정 버전으로 고정해 빌드까지 확인. Spring Boot는 작업 환경에서 Maven Central에 접속하지 못해 4.0.x로 적어 두고 12/14 첫 빌드 때 최신 패치로 확정)
+※ 버전은 3주차 월요일(12/14) 기준 최신 안정 버전으로 확정하고, 이 문서와 각 프로젝트의 빌드 파일에 같은 버전을 적는다. (12/11: AI 서버·프론트는 PyPI·npm 최신 안정 버전으로 고정해 빌드까지 확인. Spring Boot는 작업 환경에서 Maven Central에 접속하지 못해 4.0.x로 적어 두고 12/14 첫 빌드 때 최신 패치로 확정) (12/15: 메인 서버는 첫 빌드에서 Spring Boot 4.0.10, Gradle 8.14.3으로 확정)
 
 ---
 
@@ -49,13 +49,13 @@
 | 구분 | 사용 기술 / 라이브러리 | 버전 | 사용 목적 |
 | --- | --- | --- | --- |
 | Language | Java | 21 | 메인 서버 개발 |
-| Framework | Spring Boot (Web, Validation, Scheduling) | 4.0.x (12/14 최신 패치로 확정) | REST API, 알림 스케줄러 |
-| Security | Spring Security | Boot 기본 (7.x) | 기기 토큰 인증 필터, 보호자 권한 검사 |
+| Framework | Spring Boot (Web, Validation, Scheduling) | 4.0.10 (12/15 확정) | REST API, 알림 스케줄러 |
+| Security | Spring Security | Boot 기본 (7.0.9) | 기기 토큰 인증 필터, 보호자 권한 검사 |
 | ORM | Spring Data JPA (Hibernate) | Boot 기본 | DB 매핑 |
-| API 문서 | springdoc-openapi | Boot 4 호환 버전 (12/14 확인 후 추가) | Swagger UI |
+| API 문서 | springdoc-openapi | 3.0.3 (Boot 4.0용) | Swagger UI |
 | HTTP Client | Spring RestClient | Boot 기본 | AI 서버 호출 |
 | AWS | 사용 안 함 (12/11) | - | 메인 서버는 S3를 쓰지 않아 AWS SDK를 넣지 않는다. S3는 프론트 정적 파일(CloudFront)과 평가 데이터에만 쓰고, 올리는 것은 CI의 aws s3 sync로 한다 |
-| Testing | JUnit 5, Spring Boot Test, Mockito | Boot 기본 | 단위·통합 테스트 |
+| Testing | JUnit 6, Spring Boot Test, Mockito | Boot 기본 (JUnit 6.0.3) | 단위·통합 테스트 |
 
 ### 3-2. AI 서버 (FastAPI)
 
@@ -91,17 +91,17 @@
 ### Backend·AI 서버 주요 의존성 (12/11 확정, 실제 파일: `backend/build.gradle`, `ai/pyproject.toml`)
 
 ```
-// backend/build.gradle  (Spring Boot 4.0.x, Java 21, Gradle 8.14.3 wrapper)
+// backend/build.gradle  (Spring Boot 4.0.10, Java 21, Gradle 8.14.3 wrapper)
 implementation 'org.springframework.boot:spring-boot-starter-web'
 implementation 'org.springframework.boot:spring-boot-starter-validation'
 implementation 'org.springframework.boot:spring-boot-starter-security'
 implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 implementation 'org.springframework.boot:spring-boot-starter-actuator'
+implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3'
 runtimeOnly 'org.postgresql:postgresql'
 compileOnly 'org.projectlombok:lombok'
 annotationProcessor 'org.projectlombok:lombok'
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
-// springdoc-openapi: Boot 4와 맞는 버전 확인 후 추가 (12/14)
 
 # ai/pyproject.toml  (Python 3.12+, 버전 고정)
 fastapi==0.167.0, uvicorn[standard]==0.56.0, pydantic==2.14.4, pydantic-settings==2.16.4
@@ -327,7 +327,7 @@ npm run dev     # http://localhost:3000
 2. 폴더마다 `.env.example`을 복사해 `.env`(프론트는 `.env.local`) 작성 (키는 팀장에게 따로 받음)
 3. 의약품 데이터 적재·그래프 생성 (최초 1회, AI ②가 덤프 파일로 공유 가능. 스크립트 작성 전에는 건너뜀)
 4. AI 서버 실행 → `http://localhost:8000/docs` 확인
-5. 메인 서버 실행 → `http://localhost:8080/actuator/health` 확인 (Swagger UI는 springdoc 추가 후)
+5. 메인 서버 실행 → `http://localhost:8080/actuator/health`, `http://localhost:8080/swagger-ui.html` 확인
 6. 프론트 실행 → `http://localhost:3000`
 
 ---
@@ -338,6 +338,8 @@ npm run dev     # http://localhost:3000
 
 ```
 spring:
+  config:
+    import: optional:file:.env[.properties]   # backend/.env 읽기
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
@@ -351,6 +353,7 @@ spring:
 
 app:
   ai-server-url: ${AI_SERVER_URL:http://localhost:8000}
+  internal-api-key: ${INTERNAL_API_KEY:}   # 서버 간 호출 키 (X-Internal-Api-Key), AI 서버와 같은 값
   alarm:
     poll-seconds: 30
     reminder-minutes: 15,30,60      # 첫 알림 기준 다시 알림

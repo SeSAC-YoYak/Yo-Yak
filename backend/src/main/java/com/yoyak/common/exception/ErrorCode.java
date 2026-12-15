@@ -1,0 +1,24 @@
+package com.yoyak.common.exception;
+
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+
+@Getter
+@RequiredArgsConstructor
+public enum ErrorCode {
+
+    DEVICE_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "처음부터 다시 시작해 주세요."),
+    GUARDIAN_NOT_CONNECTED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
+    INVITE_CODE_INVALID(HttpStatus.BAD_REQUEST, "초대 코드를 다시 확인해 주세요."),
+    DOSAGE_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "허가된 용법을 넘었어요, 약사에게 먼저 확인해 주세요."),
+    RECOGNITION_FAILED(HttpStatus.BAD_REQUEST, "약 이름을 읽지 못했어요, 이름으로 검색해 주세요."),
+    AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요."),
+    INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력 값을 확인해 주세요."),
+    INVALID_IMAGE(HttpStatus.BAD_REQUEST, "사진 파일(JPG, PNG)만 올릴 수 있어요."),
+    ONBOARDING_STEP_INVALID(HttpStatus.CONFLICT, "처음부터 다시 시작해 주세요.");
+
+    private final HttpStatus status;
+    private final String message;
+
+}
