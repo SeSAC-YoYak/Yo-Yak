@@ -1,7 +1,7 @@
--- 의약품 적재 결과 확인 
+-- 의약품(1~6)·DUR 성분정보(7~12) 적재 결과 확인
 -- 실행: psql -d yoyak -f data/load/verify.sql
 --       (docker) docker exec -i yoyak-postgres psql -U yoyak -d yoyak < data/load/verify.sql
--- 기대값은 2026-12-14 수집분 dry-run 기준. 공공데이터가 갱신되면 조금씩 달라질 수 있다.
+-- 기대값은 의약품 2026-12-14, DUR 2026-12-15 수집분 기준. 공공데이터가 갱신되면 조금씩 달라질 수 있다.
 -- 결과의 ok 칸이 모두 true면 통과.
 
 \echo '== 1. 테이블 건수 =='
@@ -137,3 +137,124 @@ LIMIT 3;
 SELECT d.item_name, i.mtral_code, i.ingredient_name, i.amount, i.unit
 FROM drug_ingredient i JOIN drug d USING (item_seq)
 WHERE i.item_seq = '202106092';
+
+\echo '== 7. DUR 테이블 건수 =='
+-- 원본 7종 4,962행 → 삭제 표시 249행 제외(R1) → 같은 규칙 10행 합침(R2) → dur_rule 4,703
+-- dur_ingredient: 규칙 양쪽(병용금기 상대 포함)에 나온 D코드 전부(R8)
+-- dur_ingredient_map: 단일제 행의 M코드만(R6·R7)
+SELECT 'dur_ingredient' AS table_name, count(*) AS cnt, count(*) BETWEEN 1450 AND 1500 AS ok FROM dur_ingredient
+UNION ALL
+SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2150 AND 2300 FROM dur_ingredient_map
+UNION ALL
+SELECT 'dur_rule', count(*), count(*) BETWEEN 4600 AND 4800 FROM dur_rule;
+
+\echo '== 8. DUR 규칙 종류별 건수 (원본 삭제 제외 건수 → 같은 규칙 합침 후) =='
+-- LEFT JOIN이라 한 종류가 통째로 빠져도 cnt 0으로 보인다
+SELECT e.rule_type, count(d.rule_type) AS cnt, e.expected, count(d.rule_type) BETWEEN e.expected * 0.95 AND e.expected * 1.05 AS ok
+FROM (VALUES
+    ('CONTRAINDICATION', 1766),   -- 1,770 → 같은 규칙 4쌍 합침
+    ('PREGNANCY', 1425),          -- 1,429 → 4건 합침
+    ('CAPACITY', 632),            -- 633 → 1건 합침
+    ('EFFICACY_DUP', 398),        -- 399 → 1건 합침
+    ('AGE', 250),
+    ('ELDERLY', 140),
+    ('PERIOD', 92)
+) AS e(rule_type, expected)
+LEFT JOIN dur_rule d USING (rule_type)
+GROUP BY e.rule_type, e.expected
+ORDER BY e.expected DESC;
+
+\echo '== 9. DUR 정제 결과 =='
+-- 정제 규칙 번호는 data/README.md의 DUR 정제 규칙 표 참고
+SELECT '연령금기인데 나이 숫자 없음 (R10-a)' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
+FROM dur_rule WHERE rule_type = 'AGE' AND age_value IS NULL
+UNION ALL
+SELECT '임부금기인데 등급 없음 (R12)', count(*), count(*) = 0
+FROM dur_rule WHERE rule_type = 'PREGNANCY' AND pregnancy_grade IS NULL
+UNION ALL
+-- MIX인데 함께 있어야 하는 성분이 비면 R5가 안 된 것
+SELECT 'MIX인데 복합 조건 없음 (R5)', count(*), count(*) = 0
+FROM dur_rule WHERE mix_type = 'MIX' AND mix_ingredients IS NULL
+UNION ALL
+SELECT '복합 조건이 D코드 목록이 아님 (R10-b)', count(*), count(*) = 0
+FROM dur_rule
+WHERE mix_ingredients !~ '^D\d+(,D\d+)*$' OR partner_mix_ingredients !~ '^D\d+(,D\d+)*$'
+UNION ALL
+-- 빈 문자열은 NULL로 바꿔 넣는다
+SELECT '빈 문자열 칸 (R4)', count(*), count(*) = 0
+FROM dur_rule
+WHERE '' IN (prohibit_content, remark, form_name, max_daily_qty, max_dosage_term, effect_code)
+UNION ALL
+-- 매핑이 M코드로만 되어 있어야 drug_ingredient.mtral_code와 이어진다
+SELECT 'M코드가 아닌 매핑 (R7)', count(*), count(*) = 0
+FROM dur_ingredient_map WHERE mtral_code !~ '^M\d+$'
+UNION ALL
+-- 계열명은 효능군중복에서만 채운다. 효능군중복 성분 수와 같아야 한다
+SELECT '계열명 있는 성분 (R9)', count(*),
+       count(*) = (SELECT count(DISTINCT ingredient_code) FROM dur_rule WHERE rule_type = 'EFFICACY_DUP')
+FROM dur_ingredient WHERE series_name IS NOT NULL
+UNION ALL
+SELECT '규칙 없는 성분', count(*), count(*) = 0
+FROM dur_ingredient i
+WHERE NOT EXISTS (SELECT 1 FROM dur_rule r WHERE i.ingredient_code IN (r.ingredient_code, r.partner_ingredient_code))
+UNION ALL
+-- 매핑 없는 D코드 320 = 단일제 행이 없음 70 (R6) + 단일제 행에 A·C·I 코드만 있음 250 (R7).
+-- 이 성분의 규칙은 제품과 이어지지 않는다. 크게 늘면 매핑 규칙을 다시 본다
+SELECT '제품 매핑 없는 D코드', count(*), count(*) < 350
+FROM dur_ingredient i
+WHERE NOT EXISTS (SELECT 1 FROM dur_ingredient_map m WHERE m.ingredient_code = i.ingredient_code)
+UNION ALL
+-- 원본에 A↔B, B↔A가 둘 다 있는 쌍. 백엔드는 병용금기를 양방향으로 찾아야 한다
+SELECT '양방향으로 모두 있는 병용금기 쌍', count(DISTINCT (least(a.ingredient_code, a.partner_ingredient_code),
+                                                    greatest(a.ingredient_code, a.partner_ingredient_code))), NULL
+FROM dur_rule a
+JOIN dur_rule b ON b.rule_type = 'CONTRAINDICATION'
+               AND b.ingredient_code = a.partner_ingredient_code
+               AND b.partner_ingredient_code = a.ingredient_code
+WHERE a.rule_type = 'CONTRAINDICATION';
+
+\echo '== 10. DUR ↔ 의약품 연결 (12/15: D코드 892개 → 의약품 26,850개, 63%) =='
+SELECT count(DISTINCT m.ingredient_code) AS linked_dur_ingredients,
+       count(DISTINCT di.item_seq) AS linked_drugs,
+       round(100.0 * count(DISTINCT di.item_seq) / (SELECT count(*) FROM drug), 1) AS pct,
+       count(DISTINCT di.item_seq) BETWEEN 25000 AND 28500 AS ok
+FROM dur_ingredient_map m
+JOIN drug_ingredient di USING (mtral_code);
+
+\echo '== 11. 시드 약 5개 → DUR 성분 =='
+-- 단일제 행으로만 매핑하므로(R6) 약마다 자기 성분 하나만 나와야 한다.
+-- 복합제 행까지 쓰면 타이레놀에 D코드 13개가 붙는다
+SELECT s.item_seq, s.norm,
+       string_agg(DISTINCT m.ingredient_code || ' ' || i.name_kr, ', ') AS dur_ingredients,
+       string_agg(DISTINCT m.ingredient_code, ',') = s.expected AS ok
+FROM (VALUES
+    ('200610660', '노바스크정5mg', 'D000152'),     -- 암로디핀
+    ('200410090', '리피토정10mg', 'D000455'),      -- 아토르바스타틴
+    ('198500321', '다이아벡스정500mg', 'D000718'), -- 메트포르민
+    ('198700405', '베아제정', 'D000814'),          -- 시메티콘
+    ('202106092', '타이레놀정500mg', 'D000147')    -- 아세트아미노펜
+) AS s(item_seq, norm, expected)
+LEFT JOIN drug_ingredient di USING (item_seq)
+LEFT JOIN dur_ingredient_map m USING (mtral_code)
+LEFT JOIN dur_ingredient i USING (ingredient_code)
+GROUP BY s.item_seq, s.norm, s.expected
+ORDER BY s.item_seq;
+
+\echo '== 12. 시드 약 5개가 닿는 DUR 규칙 종류 =='
+-- 병용금기는 상대 쪽(partner_ingredient_code)으로도 찾는다.
+-- 용량주의(CAPACITY)는 복합제 조합마다 행이 따로 있어 수가 많다 (아세트아미노펜 257건 중 256건이 복합제 조합).
+-- 실제 경고는 mix_ingredients까지 맞춰 골라야 한다
+SELECT s.norm, r.rule_type, count(*) AS cnt,
+       count(*) FILTER (WHERE r.mix_type = 'SINGLE') AS single_cnt
+FROM (VALUES
+    ('200610660', '노바스크정5mg'),
+    ('200410090', '리피토정10mg'),
+    ('198500321', '다이아벡스정500mg'),
+    ('198700405', '베아제정'),
+    ('202106092', '타이레놀정500mg')
+) AS s(item_seq, norm)
+JOIN drug_ingredient di USING (item_seq)
+JOIN dur_ingredient_map m USING (mtral_code)
+JOIN dur_rule r ON m.ingredient_code IN (r.ingredient_code, r.partner_ingredient_code)
+GROUP BY s.norm, r.rule_type
+ORDER BY s.norm, r.rule_type;

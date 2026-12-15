@@ -6,6 +6,7 @@
 schema/schema.sql     DB 설계 v2.2 DDL (12/11 매핑표 변경 반영). 모든 테이블의 원본. 원본 문서: DB 설계 페이지
 schema/docker-init.sh docker compose의 postgres가 처음 뜰 때 아래 1~5를 자동 실행 (3은 테스트 행 5개)
 load/                 공공 의약품 데이터 수집·적재 (12/14): 허가정보 → drug, e약은요 → drug_easy_info, 주성분 → drug_ingredient
+                      DUR 성분정보 7종 (12/15) → dur_ingredient, dur_ingredient_map, dur_rule
 mapping/              매핑표 (2026-12-11). 자세한 내용은 mapping/README.md
   db/                   DB 테이블에 넣는 표 + load_mappings.sql
   tables/               코드에서 읽는 표 (증상-효능, 위험 증상, 단위 정규화, 이름 정규화 등)
@@ -90,6 +91,68 @@ python -m pytest tests -q                    # 이름 정규화 규칙·허가�
 - 스키마 변경 (정종일 님 협의): `drug.item_name` 300 → 500자 (수출명이 붙은 품목 391자), `drug.edi_code` 100 → 300자 (보험코드 여러 개, 최대 139자), `drug_ingredient.ingredient_name` 200 → 300자 (최대 287자).
 - 시드 베아제정(198700405)의 ATC가 NULL → 원본 값 A09A로 바뀜. A09는 `atc_drug_class.csv`에 없어 영양제-약 주의 결과는 그대로.
 - 쓰는 쪽에서 알아둘 것: 성분 함량(`amount`)이 비어 있는 행이 29,278건(33%, 원본 `QNT`가 비었거나 '적량'·'2 이상' 같은 글자). e약은요에 지금은 전문의약품인 약 9건이 있어, 일반의약품만 쓰려면 `drug.etc_otc`로 거른다.
+
+## DUR 성분정보 적재 (data/load, 12/15)
+
+식약처 DUR 성분정보 7종(병용금기·특정연령대금기·임부금기·용량주의·투여기간주의·노인주의·효능군중복)을 받아 `dur_ingredient` → `dur_ingredient_map` → `dur_rule` 순서로 넣는다. 제품과는 `dur_ingredient_map.mtral_code` = `drug_ingredient.mtral_code`(주성분 M코드)로 이어지므로 **의약품 데이터 적재를 먼저** 해야 한다.
+
+```bash
+# 0) 준비: 위 '의약품 데이터 적재'의 0)과 같음. 공공데이터포털 'DUR 성분정보' 서비스(DURIrdntInfoService03) 활용신청 추가 필요
+cd data/load
+
+# 1) 수집 → data/raw/dur_*/ (커밋하지 않음). 7종 4,962행, 53페이지
+python fetch_dur.py --probe                  # 키·필드 확인 (종류마다 1페이지, 저장 안 함)
+python fetch_dur.py                          # 7종 전부. 일부만: python fetch_dur.py age capacity
+
+# 2) 적재. dur_ingredient는 ON CONFLICT DO UPDATE, 매핑·규칙은 한 트랜잭션에서 지우고 다시 넣음 → 여러 번 실행해도 같은 결과
+python load_dur.py --dry-run
+python load_dur.py
+
+# 3) 확인: verify.sql 7~12번이 DUR
+psql -d yoyak -f verify.sql
+```
+
+### 정제 규칙
+
+| 번호 | 규칙 |
+|---|---|
+| R1 | `DEL_YN='삭제'` 행은 넣지 않는다 (정책정의서 5번) |
+| R2 | 저장하는 칸이 모두 같은 규칙은 한 행으로 합친다 |
+| R3 | 병용금기만 다른 필드 이름(`INGR_KOR_NAME`, `ORI`, `MIX`, `MIXTURE_*`)을 다른 6종과 맞춘다 |
+| R4 | `null`과 빈 문자열은 NULL로 넣는다 |
+| R5 | 단일 → `SINGLE`, 복합 → `MIX`. 단, 복합인데 함께 있어야 하는 성분(MIX)이 비면 `SINGLE` |
+| R6 | 성분 → 주성분 매핑은 **단일제 행의 ORI만** 쓴다. 복합제 행의 ORI에는 함께 든 다른 성분 코드까지 들어 있어, 쓰면 타이레놀에 D코드 13개가 붙는다 |
+| R7 | ORI 코드 중 M코드만 쓴다. A·C·I 코드는 `drug_ingredient`와 이어지지 않는다 |
+| R8 | 성분은 규칙 양쪽(병용금기 상대 포함)에 나온 D코드를 모두 넣는다 |
+| R9 | 계열명(`series_name`)은 효능군중복의 `SERS_NAME`에서만 채운다 |
+| R10 | 연령 기준(`30개월 이하`)은 숫자·단위·조건으로 나눈다. 복합 조건(MIX)은 D코드만 쉼표로 넣는다(원문 최대 532자). 나머지 칸은 원문 그대로 |
+| R11 | 제형(`FORM_NAME`)은 원문 그대로 넣는다. NULL이면 제형 무관 |
+| R12 | 임부금기 등급 `1등급`/`2등급` → 1/2 |
+| R13 | 병용금기 상대가 복합제일 때의 조건(`MIXTURE_MIX`)은 `partner_mix_ingredients`에 D코드로 넣는다 |
+
+### 12/15 적재 결과
+
+| 종류 (`rule_type`) | 원본 | 삭제 표시 (R1) | 같은 규칙 합침 (R2) | 적재 |
+|---|---|---|---|---|
+| 병용금기 `CONTRAINDICATION` | 1,841 | 71 | 4 | 1,766 |
+| 임부금기 `PREGNANCY` | 1,459 | 30 | 4 | 1,425 |
+| 용량주의 `CAPACITY` | 726 | 93 | 1 | 632 |
+| 효능군중복 `EFFICACY_DUP` | 430 | 31 | 1 | 398 |
+| 특정연령대금기 `AGE` | 260 | 10 | 0 | 250 |
+| 노인주의 `ELDERLY` | 148 | 8 | 0 | 140 |
+| 투여기간주의 `PERIOD` | 98 | 6 | 0 | 92 |
+| **합계** | **4,962** | **249** | **10** | **4,703** |
+
+- `dur_ingredient` 1,477개(계열명 있음 397개), `dur_ingredient_map` 2,227행. DUR 성분 892개가 의약품 26,850개(63%)와 이어진다.
+- `verify.sql` 통과: 시드 약 5개가 각자 자기 성분 하나에만 이어짐(노바스크 → 암로디핀 D000152 등). `load_dur.py`를 두 번 실행해도 건수 같음.
+- 병용금기에서 합친 4쌍: 원본이 완전히 같은 2쌍, 발프로산↔메로페넴(R5로 같아짐), 할로페리돌↔레보도파(저장하지 않는 `MIXTURE_CLASS`만 다름). 금기 사유가 다른 네라티닙↔리팜피신은 두 행 모두 둔다.
+- 스키마 변경 (정종일 님 승인): 연령 단위·조건 칸(`age_unit`, `age_condition` 이상/초과 추가), `form_name`, `pregnancy_grade`, `partner_mix_ingredients`.
+- 쓰는 쪽에서 알아둘 것:
+  - 병용금기는 `ingredient_code`와 `partner_ingredient_code` **양쪽으로** 찾는다. A↔B, B↔A가 둘 다 있는 쌍은 33개뿐이다.
+  - 병용금기 상대에 `partner_mix_ingredients`가 있으면 상대가 그 성분들과 함께 든 복합제일 때만 금기다.
+  - 용량주의는 복합제 조합마다 행이 따로 있다(아세트아미노펜 257행 중 256행이 복합제). `mix_type`·`mix_ingredients`까지 맞춰 골라야 한다.
+  - 연령은 생년월일에 `age_value`만큼 `age_unit`을 더한 날짜로 비교한다 (일 단위로 바꾸지 않음).
+  - 제품 매핑이 없는 D코드 320개(단일제 행 없음 70 + M코드 없음 250)의 규칙은 제품과 이어지지 않는다.
 
 ## 12/11 결정 반영
 
