@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException, ErrorCode
 from app.core.security import InternalApiKey
+from app.core.tracing import get_langfuse
 from app.main import create_app
 from app.schemas.common import ApiResponse, CamelModel
 
@@ -53,6 +54,7 @@ def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     get_settings.cache_clear()
+    get_langfuse.cache_clear()
 
 
 @pytest.fixture
