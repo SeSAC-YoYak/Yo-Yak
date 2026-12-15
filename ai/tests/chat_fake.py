@@ -192,3 +192,28 @@ class BrokenSearcher:
 
 def make_deps(**overrides: Any) -> ChatDeps:
     return replace(ChatDeps(), **overrides)
+
+
+class FakeQueryPlanner:
+    def __init__(self, sub_questions: list[SubQuestion] | None = None) -> None:
+        self.sub_questions = sub_questions or []
+
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]:
+        return self.sub_questions
+
+
+class FakeLlm:
+    def __init__(self, parsed: Any = None, text: str = "") -> None:
+        self.parsed = parsed
+        self.text = text
+        self.users: list[str] = []
+
+    async def parse(self, *, system: str, user: str, output_type: type) -> Any:
+        self.users.append(user)
+        return self.parsed
+
+    async def complete(self, *, system: str, user: str) -> str:
+        self.users.append(user)
+        return self.text
