@@ -1,4 +1,4 @@
-"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그, 글 생성, 구조화 응답.
+"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그, 글 생성, 구조화 응답, 임베딩.
 
 실제 OpenAI를 부르지 않는다. MockTransport가 네트워크 대신 응답한다.
 """
@@ -17,7 +17,12 @@ from pydantic import BaseModel
 
 from app.clients import openai_client
 from app.clients.masking import PiiType
-from app.clients.openai_client import ChatTurn, generate_text, parse_structured
+from app.clients.openai_client import (
+    ChatTurn,
+    embed_texts,
+    generate_text,
+    parse_structured,
+)
 from app.core.exceptions import DependencyUnavailableError
 from tests.conftest import make_settings
 
@@ -762,3 +767,199 @@ async def test_commentary_is_not_part_of_answer(mock_api) -> None:
 
     assert await _parse() == IntentResult(intent=SampleIntent.SYMPTOM)
     assert await _generate() == INTENT_JSON
+
+
+# ---------- 임베딩 ----------
+
+DIMENSIONS = 1536
+
+
+def _vector(value: float, size: int = DIMENSIONS) -> list[float]:
+    return [value] * size
+
+
+def _embeddings(*items: tuple[int, list[float] | None]) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "model": "text-embedding-3-large",
+            "data": [
+                {"object": "embedding", "index": index, "embedding": vector}
+                for index, vector in items
+            ],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_embed_single_text(mock_api) -> None:
+    requests = mock_api(lambda _: _embeddings((0, _vector(0.5))))
+
+    assert await embed_texts(["두통"], timeout=1) == [_vector(0.5)]
+
+    assert requests[0].url.path.endswith("/embeddings")
+    # store는 Responses API 전용이라 보내지 않는다
+    assert json.loads(requests[0].content) == {
+        "model": "text-embedding-3-large",
+        "input": ["두통"],
+        "dimensions": DIMENSIONS,
+        "encoding_format": "float",
+    }
+
+
+@pytest.mark.asyncio
+async def test_embed_restores_input_order_by_index(mock_api) -> None:
+    requests = mock_api(
+        lambda _: _embeddings((2, _vector(0.3)), (0, _vector(0.1)), (1, _vector(0.2)))
+    )
+
+    vectors = await embed_texts(["가", "나", "다"], timeout=1)
+
+    assert [vector[0] for vector in vectors] == [0.1, 0.2, 0.3]
+    assert all(len(vector) == DIMENSIONS for vector in vectors)
+    assert json.loads(requests[0].content)["input"] == ["가", "나", "다"]
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_embed_empty_list_does_not_call_api(mock_api) -> None:
+    requests = mock_api(lambda _: _embeddings())
+
+    assert await embed_texts([], timeout=1) == []
+    assert requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "sent"),
+    [
+        ({}, "[이름]님 [연락처]"),
+        ({"mask": True}, "[이름]님 [연락처]"),
+        ({"mask": False}, "홍길동님 010-1234-5678"),
+    ],
+    ids=["default", "mask", "no-mask"],
+)
+async def test_embed_masks_unless_disabled(
+    mock_api, arguments: dict[str, bool], sent: str
+) -> None:
+    requests = mock_api(lambda _: _embeddings((0, _vector(0.1))))
+
+    await embed_texts(["홍길동님 010-1234-5678"], timeout=1, **arguments)
+
+    assert json.loads(requests[0].content)["input"] == [sent]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("texts", "error"),
+    [("두통", TypeError), ([""], ValueError), (["두통", " \n"], ValueError)],
+    ids=["single-string", "empty-text", "blank-text"],
+)
+async def test_embed_wrong_argument_is_not_unavailable(
+    mock_api, texts: object, error: type[Exception]
+) -> None:
+    requests = mock_api(lambda _: _embeddings((0, _vector(0.1))))
+
+    with pytest.raises(error):
+        await embed_texts(texts, timeout=1)
+
+    assert requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (_embeddings(), "index_mismatch"),
+        (_embeddings((0, _vector(0.1))), "index_mismatch"),
+        (_embeddings((0, _vector(0.1)), (0, _vector(0.2))), "index_mismatch"),
+        (_embeddings((1, _vector(0.1)), (2, _vector(0.2))), "index_mismatch"),
+        (
+            _embeddings((0, _vector(0.1)), (1, _vector(0.2)), (1, _vector(0.3))),
+            "index_mismatch",
+        ),
+        (httpx.Response(200, json={"object": "list"}), "index_mismatch"),
+        (
+            _embeddings((0, _vector(0.1)), (1, _vector(0.2, size=3072))),
+            "dimension_mismatch",
+        ),
+        (_embeddings((0, _vector(0.1)), (1, [])), "dimension_mismatch"),
+        (_embeddings((0, _vector(0.1)), (1, None)), "dimension_mismatch"),
+    ],
+    ids=[
+        "no-vectors",
+        "missing-vector",
+        "duplicate-index",
+        "shifted-index",
+        "extra-vector",
+        "no-data",
+        "wrong-dimension",
+        "empty-vector",
+        "null-vector",
+    ],
+)
+async def test_embed_rejects_abnormal_response(
+    mock_api, caplog, response: httpx.Response, reason: str
+) -> None:
+    requests = mock_api(lambda _: response)
+
+    with pytest.raises(DependencyUnavailableError):
+        await embed_texts(["가", "나"], timeout=1)
+
+    assert len(requests) == 1
+    assert f"operation=embed_texts, reason={reason}" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 429, 500])
+async def test_embed_converts_api_error_without_retry(
+    mock_api, caplog, status: int
+) -> None:
+    requests = mock_api(lambda _: _error(status, "test_error"))
+
+    with pytest.raises(DependencyUnavailableError):
+        await embed_texts(["두통"], timeout=1)
+
+    assert len(requests) == 1
+    assert "operation=embed_texts, type=" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_embed_converts_timeout_without_retry(mock_api, caplog) -> None:
+    async def hang(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return _embeddings((0, _vector(0.1)))
+
+    requests = mock_api(hang)
+
+    with pytest.raises(DependencyUnavailableError):
+        await embed_texts(["두통"], timeout=0.05)
+
+    assert len(requests) == 1
+    assert "operation=embed_texts, type=TimeoutError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        _embeddings((0, _vector(0.123456))),
+        _embeddings((0, _vector(0.123456, size=3))),
+        _error(400, "invalid_request"),
+    ],
+    ids=["success", "abnormal", "failure"],
+)
+async def test_embed_never_logs_text_or_vector(
+    mock_api, caplog, response: httpx.Response
+) -> None:
+    mock_api(lambda _: response)
+
+    with caplog.at_level(logging.DEBUG):
+        try:
+            await embed_texts([PROMPT], timeout=1, mask=False)
+        except DependencyUnavailableError:
+            pass
+
+    for secret in (PROMPT, FAKE_KEY, "0.123456"):
+        assert secret not in caplog.text

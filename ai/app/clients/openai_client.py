@@ -8,7 +8,7 @@
   연락처를 한 번 더 가리지만, 부르는 쪽이 빠뜨렸을 때를 위한 안전망일 뿐이다.
 - 마스킹이 모든 개인정보를 지우지는 못한다 (한계는 clients/masking.py).
 - 사진 속 개인정보는 여기서 가리지 못한다. 개인정보를 제거한 사진만 넘긴다.
-- 응답은 OpenAI에 저장하지 않는다 (store=False).
+- 응답은 OpenAI에 저장하지 않는다 (store=False). 임베딩 API에는 이 설정이 없다.
 - 로그에는 실패 종류만 남긴다. 예외 메시지에는 입력 내용이나 키 일부가 섞일 수 있어
   남기지 않는다 (코드 컨벤션 8번).
 """
@@ -29,6 +29,7 @@ from openai import (
     omit,
     pydantic_function_tool,
 )
+from openai.types import CreateEmbeddingResponse
 from openai.types.responses import (
     EasyInputMessageParam,
     Response,
@@ -320,3 +321,51 @@ async def parse_structured[T: BaseModel](
         # 오류 메시지에는 응답 내용이 들어 있어 오류 종류만 남긴다
         kinds = ",".join(sorted({error["type"] for error in exc.errors()}))
         raise _reject_response(operation, f"invalid_format:{kinds}") from None
+
+
+async def embed_texts(
+    texts: Sequence[str], *, timeout: float, mask: bool = True
+) -> list[list[float]]:
+    """글마다 벡터 하나를 입력 순서대로 돌려준다. 모델과 차원은 설정값을 쓴다.
+
+    빈 목록이면 OpenAI를 부르지 않는다. 글이 많으면 부르는 쪽에서 나눠 부른다
+    (한 번에 2,048개, 글 하나에 8,192토큰, 합계 300,000토큰까지).
+
+    mask: 기본은 자동 마스킹. False는 개인정보가 없는 것으로 확인된 공공데이터
+        (식약처 의약품 문서 등)에만 쓴다. 이때는 context 같은 안전망도 없이 그대로 보낸다.
+    """
+    operation = "embed_texts"
+    if isinstance(texts, str):
+        # 글자 하나하나를 따로 임베딩하는 실수를 막는다
+        raise TypeError("texts는 문자열 하나가 아니라 목록이어야 한다")
+    for position, text in enumerate(texts):
+        if not text.strip():
+            raise ValueError(f"texts[{position}]가 비어 있다")
+    if not texts:
+        return []
+
+    settings = get_settings()
+    inputs = [mask_text(text) if mask else text for text in texts]
+
+    async def send(client: AsyncOpenAI) -> CreateEmbeddingResponse:
+        return await client.embeddings.create(
+            model=settings.openai_embedding_model,
+            input=inputs,
+            dimensions=settings.openai_embedding_dimensions,
+            encoding_format="float",
+        )
+
+    response = await _request(operation, timeout, send)
+    # 응답 순서를 믿지 않고 index로 입력 순서에 맞춘다
+    data = response.data or []
+    positions = range(len(inputs))
+    by_index = {item.index: item.embedding for item in data}
+    if len(data) != len(inputs) or by_index.keys() != set(positions):
+        raise _reject_response(operation, "index_mismatch")
+    ordered = [by_index[position] for position in positions]
+    if any(
+        vector is None or len(vector) != settings.openai_embedding_dimensions
+        for vector in ordered
+    ):
+        raise _reject_response(operation, "dimension_mismatch")
+    return ordered
