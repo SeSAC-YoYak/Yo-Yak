@@ -63,6 +63,8 @@ python fetch_permit.py detail ingredient     # 허가정보 상세 42,670건 (42
 # 2) 적재. 여러 번 실행해도 같은 결과 (ON CONFLICT DO UPDATE). --dry-run은 DB 없이 건수만
 python load_drug.py --dry-run
 python load_drug.py
+python load_doc_chunk.py --dry-run           # 문서 조각: DB를 읽기만 하고 항목별 조각 수·길이 확인
+python load_doc_chunk.py                     # doc_chunk를 지우고 다시 넣음 (load_drug.py 다음에 실행)
 
 # 3) 확인
 psql -d yoyak -f verify.sql                  # docker: docker exec -i yoyak-postgres psql -U yoyak -d yoyak < verify.sql
@@ -73,6 +75,7 @@ python -m pytest tests -q                    # 이름 정규화 규칙·허가�
 - 허가정보 목록(`getDrugPrdtPrmsnInq08`)은 받지 않는다. 필요한 칸(EDI_CODE, 전문/일반)이 상세에 모두 있다 (`fetch_permit.py list`로 받을 수는 있음).
 - `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
 - 허가정보 문서 XML(`EE_DOC_DATA` 효능효과 · `UD_DOC_DATA` 용법용량 · `NB_DOC_DATA` 사용상의주의사항)은 `load/permit_doc.py`가 글로 풀어 `drug.efficacy_doc` · `usage_doc` · `caution_doc`에 넣는다 (12/15, 하이브리드 검색 #15의 문서 조각 원본). 글 모양: 제목·문단은 한 줄씩, ARTICLE 사이는 빈 줄, 표는 행마다 한 줄(칸은 ` | `, 칸 안 문단은 ` / `), 그림은 뺀다. 원본에 두 번 이스케이프된 `<sup>` 같은 태그는 지우고, 본문의 `<QTc- 연장 의약품>` 같은 꺾쇠 글자는 남긴다.
+- 문서 조각(`doc_chunk`, 12/15, #15): `load/load_doc_chunk.py`가 e약은요 전체 + 일반의약품 허가정보 + 시드 약(`seed_test_prereq.sql`) 허가정보를 항목(효능·용법·주의·상호작용·부작용)별 1,000자 이하 조각으로 나눈다 (`load/chunking.py`). 허가정보 주의사항은 블록 제목으로 상호작용·이상반응을 떼어 낸다. 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 빼는데, `drug`에 허가 상태 칸이 없어 지금은 원본 `data/raw/permit_detail`의 `CANCEL_NAME`을 읽는다 (칸 추가는 협의 중). 맥락 접두어는 `[약 이름 · 성분 · 항목]`만 붙이고, `embedding`·`content_tsv`는 아직 비워 둔다. 12/15 결과: 조각 66,949개, 약 8,590개 (`verify.sql` 3-2).
 - 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
 
 ### 12/14 적재 결과

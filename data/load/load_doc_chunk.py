@@ -1,0 +1,211 @@
+"""drug·drug_easy_info 문서 → doc_chunk (하이브리드 검색 #15의 검색 대상).
+
+data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸이 채워져 있어야 함):
+    python load_doc_chunk.py            # 적재
+    python load_doc_chunk.py --dry-run  # DB를 읽기만 하고 조각 건수·길이만 확인
+
+적재 범위 (12/15 결정, 이슈 #15):
+- e약은요 전체 → EASY
+- 일반의약품 허가정보 → PERMIT_EE(효능) / PERMIT_UD(용법) / PERMIT_NB(주의·상호작용·부작용)
+- 시드 약(seed_test_prereq.sql)은 전문의약품이어도 허가정보 포함 (시연 시나리오)
+- 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다
+
+이 스크립트는 조각과 맥락 접두어만 만든다. embedding과 content_tsv는 비워 둔다:
+- 임베딩: 검색 코드의 Embedder 인터페이스로 분리하기로 함 (12/15 유지수님 합의). 적재 쪽 호출 방식은 협의 후 별도 단계
+- 키워드 색인: 한국어 토큰화 방식 결정 후 채움
+매번 doc_chunk를 지우고 다시 넣는다 (한 트랜잭션). 조각 수가 줄어든 문서의 옛 조각이 남지 않게 하기 위해서다.
+임베딩을 채우기 시작하면 다시 넣을 때 임베딩도 지워지므로, 그때는 바뀐 조각만 다시 임베딩하는 방식으로 바꾼다.
+"""
+import argparse
+import json
+import logging
+import os
+import re
+from collections import Counter
+from collections.abc import Iterator
+
+import psycopg
+
+from api_client import extract_items
+from chunking import (
+    SECTION_CAUTION,
+    SECTION_EFFICACY,
+    SECTION_INTERACTION,
+    SECTION_SIDE_EFFECT,
+    SECTION_USAGE,
+    Chunk,
+    make_chunks,
+    make_context_prefix,
+    split_nb_by_section,
+)
+from config import DATABASE_URL, RAW_DIR, ROOT_DIR
+
+log = logging.getLogger(__name__)
+
+ACTIVE_STATUS = "정상"   # 허가정보 CANCEL_NAME. 나머지(유효기간만료·취하·폐업·취소·행정(취소))는 뺀다
+SEED_SQL = ROOT_DIR / "data" / "seed" / "seed_test_prereq.sql"
+# doc_chunk.embedding_model은 NOT NULL. 임베딩 전이라도 '이 모델로 임베딩할 조각'임을 적어 둔다 (ai/.env와 같은 값)
+EMBEDDING_MODEL = os.environ.get("OPENAI_EMBEDDING_MODEL") or "text-embedding-3-large"
+
+ChunkRow = tuple[str, str, str, int, str, str, str]
+
+
+def load_permit_status() -> dict[str, str]:
+    """품목기준코드 → 허가 상태(CANCEL_NAME). 원본 파일에서 읽는다.
+
+    임시 방식: drug에 허가 상태 칸이 생기면(정종일님 협의 중) SQL 조건으로 바꾸고 이 함수는 지운다.
+    """
+    status: dict[str, str] = {}
+    paths = sorted((RAW_DIR / "permit_detail").glob("page_*.json"))
+    if not paths:
+        raise FileNotFoundError("data/raw/permit_detail에 받은 파일이 없습니다. fetch_permit.py detail을 먼저 실행하세요")
+    for path in paths:
+        for item in extract_items(json.loads(path.read_text(encoding="utf-8"))):
+            status[item["ITEM_SEQ"]] = item.get("CANCEL_NAME") or ""
+    return status
+
+
+def load_seed_item_seqs() -> set[str]:
+    """시연 시드 약 품목기준코드. seed_test_prereq.sql의 drug INSERT 행에서 읽는다."""
+    return set(re.findall(r"\('(\d{9})','[^']+','[^']+','(?:ETC|OTC)'", SEED_SQL.read_text(encoding="utf-8")))
+
+
+def load_ingredients(conn: psycopg.Connection) -> dict[str, list[str]]:
+    names: dict[str, list[str]] = {}
+    for item_seq, name in conn.execute(
+        "SELECT item_seq, ingredient_name FROM drug_ingredient ORDER BY item_seq, mtral_code"
+    ):
+        names.setdefault(item_seq, []).append(name)
+    return names
+
+
+def join_texts(*texts: str | None) -> list[str]:
+    return [t for t in texts if t and t.strip()]
+
+
+def iter_easy_docs(conn: psycopg.Connection) -> Iterator[tuple[str, str, dict[str, list[str]]]]:
+    """e약은요 → (item_seq, item_name, 항목별 글). 보관법(deposit_method)은 SRC-01 항목에 없어 뺀다."""
+    rows = conn.execute(
+        """
+        SELECT e.item_seq, d.item_name, e.efcy, e.use_method, e.atpn_warn, e.atpn, e.intrc, e.se
+        FROM drug_easy_info e JOIN drug d USING (item_seq)
+        ORDER BY e.item_seq
+        """
+    )
+    for item_seq, item_name, efcy, use_method, atpn_warn, atpn, intrc, se in rows:
+        yield item_seq, item_name, {
+            SECTION_EFFICACY: join_texts(efcy),
+            SECTION_USAGE: join_texts(use_method),
+            SECTION_CAUTION: join_texts(atpn_warn, atpn),   # 경고 → 일반 주의 순서
+            SECTION_INTERACTION: join_texts(intrc),
+            SECTION_SIDE_EFFECT: join_texts(se),
+        }
+
+
+def iter_permit_docs(
+    conn: psycopg.Connection, seed_seqs: set[str]
+) -> Iterator[tuple[str, str, str, dict[str, list[str]]]]:
+    """허가정보 → (item_seq, item_name, source_type, 항목별 글). 일반의약품 + 시드 약만."""
+    rows = conn.execute(
+        """
+        SELECT item_seq, item_name, efficacy_doc, usage_doc, caution_doc
+        FROM drug
+        WHERE etc_otc = 'OTC' OR item_seq = ANY(%s)
+        ORDER BY item_seq
+        """,
+        (sorted(seed_seqs),),
+    )
+    for item_seq, item_name, efficacy_doc, usage_doc, caution_doc in rows:
+        yield item_seq, item_name, "PERMIT_EE", {SECTION_EFFICACY: join_texts(efficacy_doc)}
+        yield item_seq, item_name, "PERMIT_UD", {SECTION_USAGE: join_texts(usage_doc)}
+        if caution_doc:
+            yield item_seq, item_name, "PERMIT_NB", split_nb_by_section(caution_doc)
+
+
+def to_rows(
+    item_seq: str, item_name: str, source_type: str, chunks: list[Chunk], ingredients: list[str]
+) -> list[ChunkRow]:
+    return [
+        (
+            item_seq,
+            source_type,
+            chunk.section,
+            chunk.chunk_index,
+            make_context_prefix(item_name, ingredients, chunk.section),
+            chunk.content,
+            EMBEDDING_MODEL,
+        )
+        for chunk in chunks
+    ]
+
+
+def build_rows(conn: psycopg.Connection) -> list[ChunkRow]:
+    status = load_permit_status()
+    seed_seqs = load_seed_item_seqs()
+    ingredients = load_ingredients(conn)
+    skipped: Counter = Counter()
+
+    def is_active(item_seq: str) -> bool:
+        current = status.get(item_seq)
+        if current == ACTIVE_STATUS:
+            return True
+        skipped[current or "허가정보 원본에 없음"] += 1
+        return False
+
+    rows: list[ChunkRow] = []
+    for item_seq, item_name, sections in iter_easy_docs(conn):
+        if is_active(item_seq):
+            rows += to_rows(item_seq, item_name, "EASY", make_chunks(sections), ingredients.get(item_seq, []))
+    for item_seq, item_name, source_type, sections in iter_permit_docs(conn, seed_seqs):
+        if is_active(item_seq):
+            rows += to_rows(item_seq, item_name, source_type, make_chunks(sections), ingredients.get(item_seq, []))
+
+    if skipped:
+        # 같은 약이 EASY·EE·UD·NB 문서마다 한 번씩 세어진다 (품목 수가 아니라 문서 수)
+        log.info("허가가 끝나 뺀 문서 수: %s", dict(skipped))
+    return rows
+
+
+def summarize(rows: list[ChunkRow]) -> None:
+    by_source: Counter = Counter((r[1], r[2]) for r in rows)
+    for (source_type, section), count in sorted(by_source.items()):
+        log.info("%-9s %-4s %6d개", source_type, section, count)
+    lengths = sorted(len(r[5]) for r in rows)
+    if lengths:
+        log.info(
+            "조각 %d개, 약 %d개, 본문 평균 %d자 / 중앙 %d자 / 최대 %d자",
+            len(rows), len({r[0] for r in rows}),
+            sum(lengths) // len(lengths), lengths[len(lengths) // 2], lengths[-1],
+        )
+
+
+COPY_SQL = """
+COPY doc_chunk (item_seq, source_type, section, chunk_index, context_prefix, content, embedding_model)
+FROM STDIN
+"""
+
+
+def load(dry_run: bool) -> None:
+    with psycopg.connect(DATABASE_URL) as conn:
+        rows = build_rows(conn)
+        summarize(rows)
+        if dry_run:
+            return
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute("DELETE FROM doc_chunk")
+            with cur.copy(COPY_SQL) as copy:
+                for row in rows:
+                    copy.write_row(row)
+        log.info("doc_chunk %d개 적재", len(rows))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="문서 조각(doc_chunk) 적재")
+    parser.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 조각 건수만 확인")
+    args = parser.parse_args()
+    load(args.dry_run)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    main()

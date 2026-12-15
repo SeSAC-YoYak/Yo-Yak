@@ -67,6 +67,41 @@ FROM drug
 WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
 ORDER BY item_seq;
 
+\echo '== 3-2. 문서 조각 doc_chunk (load_doc_chunk.py, 12/15) =='
+-- 범위: e약은요 전체 + 일반의약품 허가정보 + 시드 약 허가정보, 허가가 끝난 약 제외
+-- 12/15 적재 기준 66,949개 · 약 8,590개. embedding·content_tsv는 아직 비어 있음 (#15 다음 단계)
+SELECT '조각 수' AS check_name, count(*) AS cnt, count(*) BETWEEN 60000 AND 75000 AS ok FROM doc_chunk
+UNION ALL
+SELECT '조각이 있는 약', count(DISTINCT item_seq), count(DISTINCT item_seq) BETWEEN 8000 AND 9500 FROM doc_chunk
+UNION ALL
+-- chunking.CHUNK_MAX_CHARS
+SELECT '1,000자 넘는 조각', count(*), count(*) = 0 FROM doc_chunk WHERE length(content) > 1000
+UNION ALL
+SELECT '빈 조각', count(*), count(*) = 0 FROM doc_chunk WHERE btrim(content) = ''
+UNION ALL
+-- SRC-01 filters.sections 값만 있어야 한다
+SELECT '정해진 항목 밖', count(*), count(*) = 0
+FROM doc_chunk WHERE section NOT IN ('효능', '용법', '주의', '상호작용', '부작용')
+UNION ALL
+-- 전문의약품은 시드 약만 들어간다 (e약은요에 있는 지금은 전문의약품인 약 포함)
+SELECT '시드·e약은요 밖 전문의약품', count(DISTINCT c.item_seq), count(DISTINCT c.item_seq) = 0
+FROM doc_chunk c JOIN drug d USING (item_seq)
+WHERE d.etc_otc = 'ETC'
+  AND c.item_seq NOT IN ('200610660', '200410090', '198500321')
+  AND NOT EXISTS (SELECT 1 FROM drug_easy_info e WHERE e.item_seq = c.item_seq);
+
+SELECT source_type, section, count(*) AS cnt, round(avg(length(content))) AS avg_len
+FROM doc_chunk
+GROUP BY source_type, section
+ORDER BY source_type, section;
+
+-- 시드 약 5개는 모두 조각이 있어야 한다 (전문의약품 3개는 허가정보만, 일반의약품 2개는 e약은요도)
+SELECT item_seq, count(*) AS chunks, string_agg(DISTINCT source_type, ', ' ORDER BY source_type) AS sources
+FROM doc_chunk
+WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
+GROUP BY item_seq
+ORDER BY item_seq;
+
 \echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
 -- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
 SELECT s.item_seq,
