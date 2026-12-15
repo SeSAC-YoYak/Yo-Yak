@@ -11,7 +11,8 @@ DEFAULT_DETECTORS에 더하면 되고, mask_text를 쓰는 코드는 바꾸지 �
 
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -86,7 +87,7 @@ _CONTACTS = (
     re.compile(
         r"(?<![\d-])(?:15(?:22|33|44|66|77|88|99)|16(?:00|44|61|66|70|88)"
         r"|18(?:00|11|33|55|77|99))[-–—]\d{4}(?![\d-])"
-        r"(?![ \t]?(?:mg|g|ml|mL|IU|kcal|칼로리|밀리|보|원|정))"
+        r"(?![ \t]?(?:mg|mcg|g|μg|µg|㎎|㎍|㎖|ml|mL|IU|kcal|단위|칼로리|밀리|보|원|정))"
     ),
     # 지역번호가 없으면 단서가 있을 때만
     re.compile(
@@ -293,14 +294,27 @@ def _merge_spans(spans: Iterable[PiiSpan]) -> list[PiiSpan]:
 
 def mask_text(text: str, detectors: Sequence[PiiDetector] = DEFAULT_DETECTORS) -> str:
     """개인정보를 [이름]·[주민번호]·[연락처]·[병원]으로 바꾼다. 여러 번 적용해도 같다."""
+    masked, _ = mask_types(text, PiiType, detectors)
+    return masked
+
+
+def mask_types(
+    text: str,
+    types: Collection[PiiType] | type[PiiType],
+    detectors: Sequence[PiiDetector] = DEFAULT_DETECTORS,
+) -> tuple[str, Counter[PiiType]]:
+    """고른 유형만 바꾸고, 유형별로 몇 군데 바꿨는지 함께 돌려준다 (원문은 돌려주지 않는다)."""
     # 자모가 풀린 한글(macOS 등)은 정규식에 걸리지 않으므로 먼저 합친다
     text = unicodedata.normalize("NFC", text)
     parts: list[str] = []
     cursor = 0
-    for span in _merge_spans(s for d in detectors for s in d.detect(text)):
+    counts: Counter[PiiType] = Counter()
+    found = (s for d in detectors for s in d.detect(text) if s.type in types)
+    for span in _merge_spans(found):
+        counts[span.type] += 1
         parts += [text[cursor : span.start], span.type.value]
         cursor = span.end
-    return "".join([*parts, text[cursor:]])
+    return "".join([*parts, text[cursor:]]), counts
 
 
 class RegexMasker:

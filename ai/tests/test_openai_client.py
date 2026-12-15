@@ -1,9 +1,10 @@
-"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그.
+"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그, 글 생성.
 
 실제 OpenAI를 부르지 않는다. MockTransport가 네트워크 대신 응답한다.
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 
@@ -12,6 +13,8 @@ import pytest
 from openai import AsyncOpenAI
 
 from app.clients import openai_client
+from app.clients.masking import PiiType
+from app.clients.openai_client import ChatTurn, generate_text
 from app.core.exceptions import DependencyUnavailableError
 from tests.conftest import make_settings
 
@@ -249,3 +252,253 @@ def test_uncaught_failure_is_503_common_format(client_factory) -> None:
     assert response.status_code == 503
     assert response.json()["errorCode"] == "AI_UNAVAILABLE"
     assert "openai" not in response.text.lower()
+
+
+# ---------- 글 생성 ----------
+
+
+def _reply(
+    *content: dict[str, object],
+    status: str = "completed",
+    incomplete_reason: str | None = None,
+) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "id": "resp_test",
+            "object": "response",
+            "status": status,
+            "incomplete_details": (
+                {"reason": incomplete_reason} if incomplete_reason else None
+            ),
+            "output": [
+                {
+                    "id": "msg_test",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": status,
+                    "content": list(content),
+                }
+            ],
+        },
+    )
+
+
+def _text(text: str) -> dict[str, object]:
+    return {"type": "output_text", "text": text, "annotations": []}
+
+
+async def _generate(**overrides: object) -> str:
+    arguments: dict[str, object] = {
+        "instructions": "테스트 프롬프트",
+        "user_input": "머리가 아파요",
+        "timeout": 1,
+        "model": "test-model",
+    }
+    return await generate_text(**(arguments | overrides))
+
+
+@pytest.mark.asyncio
+async def test_generate_text_sends_minimal_request(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text(" 답변이에요.\n")))
+
+    assert await _generate() == "답변이에요."
+
+    assert requests[0].url.path.endswith("/responses")
+    # 정하지 않은 temperature·max_output_tokens는 null로도 보내지 않는다
+    assert json.loads(requests[0].content) == {
+        "model": "test-model",
+        "instructions": "테스트 프롬프트",
+        "input": [{"role": "user", "content": "머리가 아파요"}],
+        "store": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_generate_text_sends_given_options(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text("답변")))
+
+    # 0도 정한 값이다
+    await _generate(temperature=0, max_output_tokens=300)
+
+    body = json.loads(requests[0].content)
+    assert body["temperature"] == 0
+    assert body["max_output_tokens"] == 300
+
+
+@pytest.mark.asyncio
+async def test_generate_text_masks_user_text(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text("답변")))
+
+    await _generate(
+        user_input="홍길동님 약이 어지러워요",
+        context="이 약은 두통에 사용합니다.",
+        history=[
+            ChatTurn("user", "010-1234-5678로 알려 주세요"),
+            ChatTurn("assistant", "가나다의원에서 받은 약인가요?"),
+        ],
+    )
+
+    assert json.loads(requests[0].content)["input"] == [
+        {"role": "user", "content": "[연락처]로 알려 주세요"},
+        {"role": "assistant", "content": "[병원]에서 받은 약인가요?"},
+        {"role": "user", "content": "[참고 자료]\n이 약은 두통에 사용합니다."},
+        {"role": "user", "content": "[이름]님 약이 어지러워요"},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (_reply(_text("")), "empty"),
+        (_reply(_text(" \n")), "empty"),
+        (_reply(), "empty"),
+        (_reply({"type": "refusal", "refusal": PROMPT}), "refusal"),
+        (_reply(_text(PROMPT), {"type": "refusal", "refusal": PROMPT}), "refusal"),
+        (
+            _reply(
+                _text(PROMPT),
+                status="incomplete",
+                incomplete_reason="max_output_tokens",
+            ),
+            "incomplete:max_output_tokens",
+        ),
+        (
+            _reply(status="incomplete", incomplete_reason="content_filter"),
+            "incomplete:content_filter",
+        ),
+        (_reply(_text(PROMPT), status="failed"), "failed:None"),
+    ],
+)
+async def test_generate_text_rejects_unusable_response(
+    mock_api, caplog, response: httpx.Response, reason: str
+) -> None:
+    requests = mock_api(lambda _: response)
+
+    with pytest.raises(DependencyUnavailableError):
+        await _generate()
+
+    assert len(requests) == 1
+    assert f"operation=generate_text, reason={reason}" in caplog.text
+    # 모델이 쓴 글은 로그에 남기지 않는다
+    assert PROMPT not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_generate_text_converts_api_error(mock_api, caplog) -> None:
+    mock_api(lambda _: _error(429, "rate_limit_exceeded"))
+
+    with pytest.raises(DependencyUnavailableError):
+        await _generate()
+
+    assert "operation=generate_text" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_generate_text_without_model_does_not_call_api(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text("답변")))
+
+    with pytest.raises(DependencyUnavailableError):
+        await _generate(model=None)
+
+    assert requests == []
+
+
+@pytest.mark.asyncio
+async def test_generate_text_converts_timeout_without_retry(mock_api, caplog) -> None:
+    async def hang(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return _reply(_text("답변"))
+
+    requests = mock_api(hang)
+
+    with pytest.raises(DependencyUnavailableError):
+        await _generate(timeout=0.05)
+
+    assert len(requests) == 1
+    assert "operation=generate_text, type=TimeoutError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [_reply(_text("비밀 응답")), _error(400, "invalid_request")],
+    ids=["success", "failure"],
+)
+async def test_generate_text_never_logs_content(
+    mock_api, caplog, response: httpx.Response
+) -> None:
+    mock_api(lambda _: response)
+
+    with caplog.at_level(logging.DEBUG):
+        try:
+            await _generate(
+                instructions="비밀 프롬프트",
+                user_input="비밀 질문 010-1234-5678",
+                context="비밀 자료",
+                history=[ChatTurn("user", "비밀 대화")],
+            )
+        except DependencyUnavailableError:
+            pass
+
+    assert "비밀" not in caplog.text
+    assert "010-1234-5678" not in caplog.text
+    assert FAKE_KEY not in caplog.text
+
+
+# ---------- context 안전망 ----------
+
+
+async def _sent_context(mock_api, context: str) -> str:
+    requests = mock_api(lambda _: _reply(_text("답변")))
+    await _generate(context=context)
+    content = json.loads(requests[0].content)["input"][0]["content"]
+    return content.removeprefix("[참고 자료]\n")
+
+
+@pytest.mark.asyncio
+async def test_context_guard_masks_and_logs_types_only(mock_api, caplog) -> None:
+    sent = await _sent_context(
+        mock_api,
+        "환자 900101-1234567, 전화 010-1234-5678 또는 02-123-4567, 오늘 ○○정 1정",
+    )
+
+    assert sent == "환자 [주민번호], 전화 [연락처] 또는 [연락처], 오늘 ○○정 1정"
+    assert "operation=generate_text, types=RESIDENT_ID:1, CONTACT:2" in caplog.text
+    for secret in ("900101", "1234567", "5678", "123-4567"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "context",
+    [
+        # 약 이름·용량·날짜·기간
+        "오늘 노바스크정5밀리그람(암로디핀베실산염) 1정 복용 기록이 있어요.",
+        "우루사정100밀리그램 1회 1정, 1일 3회 식후 30분",
+        "조제일 2026-12-15, 복용 기간 2026-12-15 ~ 2026-12-21 (7일분)",
+        "조제일 20261215, 품목기준코드 200000001",
+        # 공공 의약품 문서에 나오는 숫자 표기
+        "1일 최대 4,000mg, 1회 0.5-1.0mL",
+        "1일 1600-1800mg을 초과하지 않는다.",
+        "비타민 D 1600-1800 IU, 헤파린 1800-1855단위, 1600-1899㎎",
+        "만 12세 이상 1회 1-2정, 4-6시간 간격",
+        "CYP3A4 억제제와 병용 시 AUC 1.5-2.0배 증가 (n=120-150)",
+        "이상반응이 계속되면 의사 또는 약사와 상담하고 119에 연락하십시오.",
+        # 이름·병원명은 안전망 대상이 아니다. 부르는 쪽에서 먼저 가려야 한다
+        "행복한내과에서 홍길동님에게 처방",
+    ],
+)
+async def test_context_guard_keeps_other_text(mock_api, caplog, context: str) -> None:
+    assert await _sent_context(mock_api, context) == context
+    assert "개인정보를 가림" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_context_guard_types_can_be_extended(mock_api, monkeypatch) -> None:
+    monkeypatch.setattr(openai_client, "CONTEXT_GUARD_TYPES", frozenset(PiiType))
+
+    sent = await _sent_context(mock_api, "행복한내과에서 홍길동님에게 처방")
+
+    assert sent == "[병원]에서 [이름]님에게 처방"

@@ -10,6 +10,7 @@ from app.clients.masking import (
     RegexDetector,
     RegexMasker,
     mask_text,
+    mask_types,
 )
 from app.graph.adapters.base import Masker
 
@@ -88,6 +89,8 @@ MUST_KEEP = [
     "1500-2000mg",
     "1600-1800mg 먹어도 돼?",
     "1800-2000kcal",
+    "헤파린 1800-1855단위",
+    "1600-1899㎎",
     "홍화씨 먹어도 돼?",
     "호박씨",
     # 날짜·숫자
@@ -239,3 +242,16 @@ async def test_regex_masker_matches_graph_protocol() -> None:
     masker: Masker = RegexMasker()
 
     assert await masker.mask("010-1234-5678 머리 아파") == "[연락처] 머리 아파"
+
+
+def test_mask_types_masks_only_chosen_types_and_counts() -> None:
+    text = "홍길동님 010-1234-5678, 02-123-4567, 900101-1234567"
+
+    masked, counts = mask_types(text, {PiiType.CONTACT})
+
+    assert masked == "홍길동님 [연락처], [연락처], 900101-1234567"
+    assert counts == {PiiType.CONTACT: 2}
+
+
+def test_mask_types_without_match_returns_empty_counts() -> None:
+    assert mask_types("타이레놀정500mg", PiiType) == ("타이레놀정500mg", {})

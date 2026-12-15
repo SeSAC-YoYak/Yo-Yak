@@ -3,6 +3,11 @@
 - 자동 재시도는 하지 않는다. 재시도와 대체 동작은 부르는 서비스가 정한다.
 - 제한 시간은 호출마다 받는다. 연결부터 응답을 다 읽을 때까지의 전체 시간이다.
 - 실패는 모두 DependencyUnavailableError("openai")로 바꾼다 (503 AI_UNAVAILABLE).
+- 사용자가 쓴 글(user_input, history)은 보내기 전에 마스킹한다.
+- context에는 필요한 정보만 골라 개인정보 보호 처리를 끝낸 자료만 넣는다. 여기서 주민번호·
+  연락처를 한 번 더 가리지만, 부르는 쪽이 빠뜨렸을 때를 위한 안전망일 뿐이다.
+- 마스킹이 모든 개인정보를 지우지는 못한다 (한계는 clients/masking.py).
+- 응답은 OpenAI에 저장하지 않는다 (store=False).
 - 로그에는 실패 종류만 남긴다. 예외 메시지에는 입력 내용이나 키 일부가 섞일 수 있어
   남기지 않는다 (코드 컨벤션 8번).
 """
@@ -10,17 +15,32 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
+from typing import Literal
 
-from openai import APIStatusError, AsyncOpenAI, OpenAIError
+from openai import APIStatusError, AsyncOpenAI, OpenAIError, omit
+from openai.types.responses import EasyInputMessageParam, Response
 
+from app.clients.masking import PiiType, mask_text, mask_types
 from app.core.config import get_settings
 from app.core.exceptions import DependencyUnavailableError
 
 logger = logging.getLogger(__name__)
 
 DEPENDENCY = "openai"
+
+# context 안전망이 가리는 유형. 이름·병원명은 공공 의약품 문서를 잘못 바꿀 수 있어 넣지 않는다.
+CONTEXT_GUARD_TYPES = frozenset({PiiType.RESIDENT_ID, PiiType.CONTACT})
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """이전 대화 한 마디. 상담의 HistoryItem은 어댑터에서 이 타입으로 바꿔 넘긴다."""
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 @lru_cache
@@ -89,3 +109,90 @@ def _log_failure(operation: str, exc: Exception, elapsed: float) -> None:
         request_id,
         elapsed * 1000,
     )
+
+
+def _guard_context(operation: str, context: str) -> str:
+    """context에 남은 주민번호·연락처를 가리고, 가린 일이 있으면 유형과 개수만 로그에 남긴다."""
+    guarded, counts = mask_types(context, CONTEXT_GUARD_TYPES)
+    if counts:
+        logger.warning(
+            "context에서 개인정보를 가림: operation=%s, types=%s",
+            operation,
+            ", ".join(f"{t.name}:{n}" for t, n in counts.items()),
+        )
+    return guarded
+
+
+def _build_input(
+    operation: str, user_input: str, context: str | None, history: Sequence[ChatTurn]
+) -> list[EasyInputMessageParam]:
+    """이전 대화 → 참고 자료 → 이번 질문 순서로 만든다."""
+    messages: list[EasyInputMessageParam] = [
+        {"role": turn.role, "content": mask_text(turn.content)} for turn in history
+    ]
+    if context:
+        guarded = _guard_context(operation, context)
+        messages.append({"role": "user", "content": f"[참고 자료]\n{guarded}"})
+    messages.append({"role": "user", "content": mask_text(user_input)})
+    return messages
+
+
+def _unusable_reason(response: Response) -> str | None:
+    """끝까지 만들어진 답변이 아니면 이유를 돌려준다. 거절 문구 같은 응답 내용은 담지 않는다."""
+    if response.status != "completed":
+        details = response.incomplete_details
+        return f"{response.status}:{details.reason if details else None}"
+    for item in response.output:
+        if item.type == "message" and any(c.type == "refusal" for c in item.content):
+            return "refusal"
+    return None
+
+
+def _reject_response(operation: str, reason: str) -> DependencyUnavailableError:
+    logger.warning("OpenAI 응답 사용 불가: operation=%s, reason=%s", operation, reason)
+    return DependencyUnavailableError(DEPENDENCY)
+
+
+async def generate_text(
+    *,
+    instructions: str,
+    user_input: str,
+    timeout: float,
+    context: str | None = None,
+    history: Sequence[ChatTurn] = (),
+    model: str | None = None,
+    temperature: float | None = None,
+    max_output_tokens: int | None = None,
+) -> str:
+    """글을 생성한다. 빈 응답·잘린 응답·답변 거절도 DependencyUnavailableError로 바꾼다.
+
+    instructions: 프롬프트. 사용자가 쓴 글을 섞지 않는다 (마스킹하지 않음).
+    user_input, history: 자동으로 마스킹한다.
+    context: 근거 문서. 주민번호·연락처만 안전망으로 가린다. 사용자가 직접 쓴 처방 이름이나
+        복용 기록으로 만든 글은 부르는 쪽에서 필요한 것만 골라 mask_text를 적용해 넣는다.
+    timeout: 이 호출의 전체 제한 시간(초).
+    model: 비우면 OPENAI_MODEL.
+    temperature, max_output_tokens: 비우면 보내지 않는다 (모델 기본값 적용).
+    """
+    operation = "generate_text"
+    resolved_model = _resolve_model(model)
+    messages = _build_input(operation, user_input, context, history)
+
+    async def send(client: AsyncOpenAI) -> Response:
+        return await client.responses.create(
+            model=resolved_model,
+            instructions=instructions,
+            input=messages,
+            # None을 그대로 넘기면 null로 전송되므로 omit으로 뺀다
+            temperature=omit if temperature is None else temperature,
+            max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
+            store=False,
+        )
+
+    response = await _request(operation, timeout, send)
+    if reason := _unusable_reason(response):
+        raise _reject_response(operation, reason)
+    text = response.output_text.strip()
+    if not text:
+        raise _reject_response(operation, "empty")
+    return text
