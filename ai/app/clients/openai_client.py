@@ -7,21 +7,35 @@
 - context에는 필요한 정보만 골라 개인정보 보호 처리를 끝낸 자료만 넣는다. 여기서 주민번호·
   연락처를 한 번 더 가리지만, 부르는 쪽이 빠뜨렸을 때를 위한 안전망일 뿐이다.
 - 마스킹이 모든 개인정보를 지우지는 못한다 (한계는 clients/masking.py).
+- 사진 속 개인정보는 여기서 가리지 못한다. 개인정보를 제거한 사진만 넘긴다.
 - 응답은 OpenAI에 저장하지 않는다 (store=False).
 - 로그에는 실패 종류만 남긴다. 예외 메시지에는 입력 내용이나 키 일부가 섞일 수 있어
   남기지 않는다 (코드 컨벤션 8번).
 """
 
 import asyncio
+import base64
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, get_args
 
-from openai import APIStatusError, AsyncOpenAI, OpenAIError, omit
-from openai.types.responses import EasyInputMessageParam, Response
+from openai import (
+    APIStatusError,
+    AsyncOpenAI,
+    OpenAIError,
+    omit,
+    pydantic_function_tool,
+)
+from openai.types.responses import (
+    EasyInputMessageParam,
+    Response,
+    ResponseFormatTextJSONSchemaConfigParam,
+    ResponseInputMessageContentListParam,
+)
+from pydantic import BaseModel, ValidationError
 
 from app.clients.masking import PiiType, mask_text, mask_types
 from app.core.config import get_settings
@@ -33,6 +47,8 @@ DEPENDENCY = "openai"
 
 # context 안전망이 가리는 유형. 이름·병원명은 공공 의약품 문서를 잘못 바꿀 수 있어 넣지 않는다.
 CONTEXT_GUARD_TYPES = frozenset({PiiType.RESIDENT_ID, PiiType.CONTACT})
+
+ImageMediaType = Literal["image/jpeg", "image/png"]
 
 
 @dataclass(frozen=True)
@@ -124,16 +140,29 @@ def _guard_context(operation: str, context: str) -> str:
 
 
 def _build_input(
-    operation: str, user_input: str, context: str | None, history: Sequence[ChatTurn]
+    operation: str,
+    user_input: str | None,
+    context: str | None,
+    history: Sequence[ChatTurn],
+    image_url: str | None = None,
 ) -> list[EasyInputMessageParam]:
-    """이전 대화 → 참고 자료 → 이번 질문 순서로 만든다."""
+    """이전 대화 → 참고 자료 → 이번 질문(글, 사진) 순서로 만든다."""
     messages: list[EasyInputMessageParam] = [
         {"role": turn.role, "content": mask_text(turn.content)} for turn in history
     ]
     if context:
         guarded = _guard_context(operation, context)
         messages.append({"role": "user", "content": f"[참고 자료]\n{guarded}"})
-    messages.append({"role": "user", "content": mask_text(user_input)})
+    masked_input = mask_text(user_input or "")
+    if image_url is None:
+        messages.append({"role": "user", "content": masked_input})
+        return messages
+
+    content: ResponseInputMessageContentListParam = []
+    if masked_input.strip():
+        content.append({"type": "input_text", "text": masked_input})
+    content.append({"type": "input_image", "image_url": image_url, "detail": "auto"})
+    messages.append({"role": "user", "content": content})
     return messages
 
 
@@ -146,6 +175,17 @@ def _unusable_reason(response: Response) -> str | None:
         if item.type == "message" and any(c.type == "refusal" for c in item.content):
             return "refusal"
     return None
+
+
+def _final_text(response: Response) -> str:
+    """최종 답변만 모은다. 모델이 중간에 쓴 설명(commentary)은 뺀다."""
+    return "".join(
+        content.text
+        for item in response.output
+        if item.type == "message" and item.phase in (None, "final_answer")
+        for content in item.content
+        if content.type == "output_text"
+    ).strip()
 
 
 def _reject_response(operation: str, reason: str) -> DependencyUnavailableError:
@@ -192,7 +232,91 @@ async def generate_text(
     response = await _request(operation, timeout, send)
     if reason := _unusable_reason(response):
         raise _reject_response(operation, reason)
-    text = response.output_text.strip()
+    text = _final_text(response)
     if not text:
         raise _reject_response(operation, "empty")
     return text
+
+
+def _to_image_url(image: bytes | None, media_type: ImageMediaType | None) -> str | None:
+    if image is None:
+        if media_type is not None:
+            raise ValueError("image_media_type은 image와 함께 넘겨야 한다")
+        return None
+    if not image:
+        raise ValueError("image가 비어 있다")
+    if media_type not in get_args(ImageMediaType):
+        raise ValueError("image_media_type은 image/jpeg 또는 image/png여야 한다")
+    return f"data:{media_type};base64,{base64.b64encode(image).decode()}"
+
+
+def _to_output_format(
+    schema: type[BaseModel],
+) -> ResponseFormatTextJSONSchemaConfigParam:
+    """schema를 Structured Outputs(strict) 형식으로 바꾼다. 변환은 SDK의 공개 함수를 쓴다."""
+    function = pydantic_function_tool(schema)["function"]
+    return {
+        "type": "json_schema",
+        "name": function["name"],
+        "schema": function["parameters"],
+        "strict": True,
+    }
+
+
+async def parse_structured[T: BaseModel](
+    *,
+    instructions: str,
+    schema: type[T],
+    timeout: float,
+    user_input: str | None = None,
+    image: bytes | None = None,
+    image_media_type: ImageMediaType | None = None,
+    context: str | None = None,
+    history: Sequence[ChatTurn] = (),
+    model: str | None = None,
+    temperature: float | None = None,
+    max_output_tokens: int | None = None,
+) -> T:
+    """글이나 사진을 읽어 schema 객체로 돌려준다.
+
+    형식이 맞지 않거나 잘린 응답, 답변 거절은 DependencyUnavailableError로 바꾼다.
+    입력을 잘못 넘긴 것은 부르는 코드의 실수이므로 OpenAI를 부르지 않고 ValueError를 낸다.
+
+    schema: 모든 칸을 필수로 두고, 없을 수 있는 값은 None을 허용하는 타입으로 표시한다.
+    user_input, image: 둘 중 하나는 필수.
+    image: 개인정보를 제거한 사진만 넘긴다. image_media_type을 함께 넘긴다.
+    나머지는 generate_text와 같다.
+    """
+    operation = "parse_structured"
+    image_url = _to_image_url(image, image_media_type)
+    if image_url is None and not (user_input and user_input.strip()):
+        raise ValueError("user_input과 image 중 하나는 있어야 한다")
+    resolved_model = _resolve_model(model)
+    messages = _build_input(operation, user_input, context, history, image_url)
+    output_format = _to_output_format(schema)
+
+    async def send(client: AsyncOpenAI) -> Response:
+        # responses.parse는 응답을 바로 schema로 바꿔, 잘린 응답이 형식 오류로만 보인다.
+        # create로 받아 잘림·거절을 먼저 확인하고 아래에서 검증한다.
+        return await client.responses.create(
+            model=resolved_model,
+            instructions=instructions,
+            input=messages,
+            text={"format": output_format},
+            temperature=omit if temperature is None else temperature,
+            max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
+            store=False,
+        )
+
+    response = await _request(operation, timeout, send)
+    if reason := _unusable_reason(response):
+        raise _reject_response(operation, reason)
+    text = _final_text(response)
+    if not text:
+        raise _reject_response(operation, "empty")
+    try:
+        return schema.model_validate_json(text)
+    except ValidationError as exc:
+        # 오류 메시지에는 응답 내용이 들어 있어 오류 종류만 남긴다
+        kinds = ",".join(sorted({error["type"] for error in exc.errors()}))
+        raise _reject_response(operation, f"invalid_format:{kinds}") from None

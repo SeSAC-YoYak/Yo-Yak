@@ -1,20 +1,23 @@
-"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그, 글 생성.
+"""OpenAI 공통 호출 모듈: 클라이언트, 설정, 제한 시간, 오류 변환, 로그, 글 생성, 구조화 응답.
 
 실제 OpenAI를 부르지 않는다. MockTransport가 네트워크 대신 응답한다.
 """
 
 import asyncio
+import base64
 import json
 import logging
 from collections.abc import Callable
+from enum import StrEnum
 
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from pydantic import BaseModel
 
 from app.clients import openai_client
 from app.clients.masking import PiiType
-from app.clients.openai_client import ChatTurn, generate_text
+from app.clients.openai_client import ChatTurn, generate_text, parse_structured
 from app.core.exceptions import DependencyUnavailableError
 from tests.conftest import make_settings
 
@@ -261,6 +264,7 @@ def _reply(
     *content: dict[str, object],
     status: str = "completed",
     incomplete_reason: str | None = None,
+    commentary: str | None = None,
 ) -> httpx.Response:
     return httpx.Response(
         200,
@@ -272,13 +276,27 @@ def _reply(
                 {"reason": incomplete_reason} if incomplete_reason else None
             ),
             "output": [
+                *(
+                    [
+                        {
+                            "id": "msg_commentary",
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "phase": "commentary",
+                            "content": [_text(commentary)],
+                        }
+                    ]
+                    if commentary
+                    else []
+                ),
                 {
                     "id": "msg_test",
                     "type": "message",
                     "role": "assistant",
                     "status": status,
                     "content": list(content),
-                }
+                },
             ],
         },
     )
@@ -502,3 +520,245 @@ async def test_context_guard_types_can_be_extended(mock_api, monkeypatch) -> Non
     sent = await _sent_context(mock_api, "행복한내과에서 홍길동님에게 처방")
 
     assert sent == "[병원]에서 [이름]님에게 처방"
+
+
+# ---------- 구조화 응답 ----------
+
+
+class SampleIntent(StrEnum):
+    SYMPTOM = "SYMPTOM"
+    RECORD = "RECORD"
+
+
+class IntentResult(BaseModel):
+    intent: SampleIntent
+
+
+class SampleMedicine(BaseModel):
+    name: str
+    daily_frequency: int | None
+
+
+class SampleEnvelope(BaseModel):
+    medicines: list[SampleMedicine]
+
+
+INTENT_JSON = '{"intent": "SYMPTOM"}'
+# 실제 사진이 아니다
+FAKE_IMAGE = b"fake-image-bytes"
+FAKE_IMAGE_BASE64 = base64.b64encode(FAKE_IMAGE).decode()
+
+
+async def _parse(**overrides: object) -> BaseModel:
+    arguments: dict[str, object] = {
+        "instructions": "테스트 프롬프트",
+        "schema": IntentResult,
+        "user_input": "머리가 아파요",
+        "timeout": 1,
+        "model": "test-model",
+    }
+    return await parse_structured(**(arguments | overrides))
+
+
+@pytest.mark.asyncio
+async def test_parse_structured_classifies_text(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text(INTENT_JSON)))
+
+    assert await _parse() == IntentResult(intent=SampleIntent.SYMPTOM)
+
+    body = json.loads(requests[0].content)
+    output_format = body.pop("text")["format"]
+    assert output_format["type"] == "json_schema"
+    assert output_format["strict"] is True
+    assert output_format["schema"]["required"] == ["intent"]
+    # 정하지 않은 temperature·max_output_tokens는 null로도 보내지 않는다
+    assert body == {
+        "model": "test-model",
+        "instructions": "테스트 프롬프트",
+        "input": [{"role": "user", "content": "머리가 아파요"}],
+        "store": False,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("media_type", ["image/jpeg", "image/png"])
+async def test_parse_structured_reads_image(mock_api, media_type: str) -> None:
+    reply = {
+        "medicines": [
+            {"name": "가나다정", "daily_frequency": 3},
+            {"name": "라마바정", "daily_frequency": None},
+        ]
+    }
+    requests = mock_api(lambda _: _reply(_text(json.dumps(reply, ensure_ascii=False))))
+
+    result = await _parse(
+        schema=SampleEnvelope,
+        user_input=None,
+        image=FAKE_IMAGE,
+        image_media_type=media_type,
+    )
+
+    assert isinstance(result, SampleEnvelope)
+    assert result.model_dump() == reply
+    assert json.loads(requests[0].content)["input"] == [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{media_type};base64,{FAKE_IMAGE_BASE64}",
+                    "detail": "auto",
+                }
+            ],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_parse_structured_masks_and_guards_with_image(mock_api, caplog) -> None:
+    requests = mock_api(lambda _: _reply(_text(INTENT_JSON)))
+
+    await _parse(
+        user_input="홍길동님 약이에요",
+        image=FAKE_IMAGE,
+        image_media_type="image/png",
+        context="문의 010-1234-5678",
+        history=[ChatTurn("user", "가나다의원에서 받았어요")],
+        temperature=0,
+        max_output_tokens=200,
+    )
+
+    body = json.loads(requests[0].content)
+    assert body["temperature"] == 0
+    assert body["max_output_tokens"] == 200
+    history, context, question = body["input"]
+    assert history == {"role": "user", "content": "[병원]에서 받았어요"}
+    assert context == {"role": "user", "content": "[참고 자료]\n문의 [연락처]"}
+    assert question["content"][0] == {
+        "type": "input_text",
+        "text": "[이름]님 약이에요",
+    }
+    assert question["content"][1]["type"] == "input_image"
+    assert "operation=parse_structured, types=CONTACT:1" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"user_input": None},
+        {"user_input": "  "},
+        {"image": FAKE_IMAGE},
+        {"image": FAKE_IMAGE, "image_media_type": "image/gif"},
+        {"image": b"", "image_media_type": "image/png"},
+        {"image_media_type": "image/png"},
+    ],
+    ids=[
+        "no-input",
+        "blank-input",
+        "no-media-type",
+        "unsupported-media-type",
+        "empty-image",
+        "media-type-only",
+    ],
+)
+async def test_parse_structured_wrong_argument_is_value_error(
+    mock_api, arguments: dict[str, object]
+) -> None:
+    requests = mock_api(lambda _: _reply(_text(INTENT_JSON)))
+
+    # 외부 장애(DependencyUnavailableError)와 구분한다
+    with pytest.raises(ValueError):
+        await _parse(**arguments)
+
+    assert requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (_reply(_text('{"intent": "비밀"}')), "invalid_format:enum"),
+        (_reply(_text('{"other": "비밀"}')), "invalid_format:missing"),
+        (_reply(_text("비밀 글")), "invalid_format:json_invalid"),
+        (_reply(_text("")), "empty"),
+        (_reply({"type": "refusal", "refusal": "비밀"}), "refusal"),
+        # 잘린 JSON은 형식 오류가 아니라 잘린 이유로 남는다
+        (
+            _reply(
+                _text('{"intent": "비'),
+                status="incomplete",
+                incomplete_reason="max_output_tokens",
+            ),
+            "incomplete:max_output_tokens",
+        ),
+        # 형식이 맞아도 끝까지 만들어지지 않은 응답은 쓰지 않는다
+        (
+            _reply(
+                _text(INTENT_JSON),
+                status="incomplete",
+                incomplete_reason="content_filter",
+            ),
+            "incomplete:content_filter",
+        ),
+    ],
+)
+async def test_parse_structured_rejects_unusable_response(
+    mock_api, caplog, response: httpx.Response, reason: str
+) -> None:
+    requests = mock_api(lambda _: response)
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(DependencyUnavailableError) as error,
+    ):
+        await _parse()
+
+    assert len(requests) == 1
+    assert error.value.__cause__ is None
+    assert f"operation=parse_structured, reason={reason}" in caplog.text
+    assert "비밀" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 429, 500])
+async def test_parse_structured_converts_api_error_without_logging_input(
+    mock_api, caplog, status: int
+) -> None:
+    requests = mock_api(lambda _: _error(status, "test_error"))
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        pytest.raises(DependencyUnavailableError),
+    ):
+        await _parse(user_input=PROMPT, image=FAKE_IMAGE, image_media_type="image/png")
+
+    assert len(requests) == 1
+    assert "operation=parse_structured, type=" in caplog.text
+    for secret in (PROMPT, FAKE_KEY, FAKE_IMAGE_BASE64, "테스트 프롬프트"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_parse_structured_converts_timeout_without_retry(
+    mock_api, caplog
+) -> None:
+    async def hang(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return _reply(_text(INTENT_JSON))
+
+    requests = mock_api(hang)
+
+    with pytest.raises(DependencyUnavailableError):
+        await _parse(timeout=0.05)
+
+    assert len(requests) == 1
+    assert "operation=parse_structured, type=TimeoutError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_commentary_is_not_part_of_answer(mock_api) -> None:
+    mock_api(lambda _: _reply(_text(INTENT_JSON), commentary="확인해 볼게요."))
+
+    assert await _parse() == IntentResult(intent=SampleIntent.SYMPTOM)
+    assert await _generate() == INTENT_JSON
