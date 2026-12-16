@@ -45,6 +45,7 @@ from config import DATABASE_URL, RAW_DIR, ROOT_DIR
 
 # 적재와 검색이 같은 토큰화를 쓰도록 ai 패키지의 모듈을 가져온다 (app/__init__.py는 비어 있어 서버 설정을 읽지 않는다)
 sys.path.insert(0, str(ROOT_DIR / "ai"))
+from app.retrieval.query_expansion import brand_token
 from app.retrieval.tokenizer import USER_WORDS_SQL, KoreanTokenizer
 
 log = logging.getLogger(__name__)
@@ -190,12 +191,18 @@ def tokenize_rows(conn: psycopg.Connection, rows: list[ChunkRow]) -> list[str]:
     """조각마다 접두어(약 이름·성분·항목) + 본문을 토큰화해 공백으로 이은 글을 만든다.
 
     접두어도 넣는 이유: '타이레놀 부작용'처럼 약 이름으로 찾는 검색어가 본문에 이름이 없는 조각도 찾게 하려고.
+    브랜드 토큰('베아제')도 붙인다: Kiwi가 '베아제정'을 한 덩어리로 두는 제품이 있어서다.
+    검색어 쪽은 QueryExpander.find_brands로 같은 브랜드를 찾는다.
     """
+    item_names = dict(conn.execute("SELECT item_seq, item_name FROM drug").fetchall())
     user_words = [name for (name,) in conn.execute(USER_WORDS_SQL)]
     tokenizer = KoreanTokenizer(user_words)
     started = time.perf_counter()
     texts = [f"{r[4]}\n{r[5]}" for r in rows]
-    tsv_texts = [" ".join(tokens) for tokens in tokenizer.tokenize_documents(texts)]
+    tsv_texts = []
+    for row, tokens in zip(rows, tokenizer.tokenize_documents(texts), strict=True):
+        brand = brand_token(item_names[row[0]])
+        tsv_texts.append(" ".join([*tokens, brand] if brand else tokens))
     log.info(
         "토큰화 %d개 (사용자 사전 %d개) %.0f초, 조각당 평균 토큰 %d개",
         len(tsv_texts), len(user_words), time.perf_counter() - started,

@@ -77,7 +77,7 @@ python -m pytest tests -q                    # 이름 정규화 규칙·허가�
 - `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
 - 허가정보 문서 XML(`EE_DOC_DATA` 효능효과 · `UD_DOC_DATA` 용법용량 · `NB_DOC_DATA` 사용상의주의사항)은 `load/permit_doc.py`가 글로 풀어 `drug.efficacy_doc` · `usage_doc` · `caution_doc`에 넣는다 (12/15, 하이브리드 검색 #15의 문서 조각 원본). 글 모양: 제목·문단은 한 줄씩, ARTICLE 사이는 빈 줄, 표는 행마다 한 줄(칸은 ` | `, 칸 안 문단은 ` / `), 그림은 뺀다. 원본에 두 번 이스케이프된 `<sup>` 같은 태그는 지우고, 본문의 `<QTc- 연장 의약품>` 같은 꺾쇠 글자는 남긴다.
 - 문서 조각(`doc_chunk`, 12/15, #15): `load/load_doc_chunk.py`가 e약은요 전체 + 일반의약품 허가정보 + 시드 약(`seed_test_prereq.sql`) 허가정보를 항목(효능·용법·주의·상호작용·부작용)별 1,000자 이하 조각으로 나눈다 (`load/chunking.py`). 허가정보 주의사항은 블록 제목으로 상호작용·이상반응을 떼어 낸다. 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 빼는데, `drug`에 허가 상태 칸이 없어 지금은 원본 `data/raw/permit_detail`의 `CANCEL_NAME`을 읽는다 (칸 추가는 협의 중). 맥락 접두어는 `[약 이름 · 성분 · 항목]`만 붙이고, `embedding`은 아직 비워 둔다. 12/15 결과: 조각 66,949개, 약 8,590개 (`verify.sql` 3-2).
-- 키워드 색인(`doc_chunk.content_tsv`, 12/16, #15): 접두어 + 본문을 `ai/app/retrieval/tokenizer.py`(Kiwi 형태소 분석)로 나눠 `to_tsvector('simple', ...)`로 저장한다. 검색어도 같은 모듈로 나눠야 맞으므로 적재 스크립트가 ai 패키지의 모듈을 그대로 가져다 쓴다. 성분명(`drug_ingredient`)은 사용자 사전에 넣어 한 덩어리로 두고, 쪼갠 조각(`산화마그네슘` → `산화`·`마그네슘`)도 함께 색인한다. 토큰화에 4분 정도 걸린다 (`verify.sql` 3-3).
+- 키워드 색인(`doc_chunk.content_tsv`, 12/16, #15): 접두어 + 본문을 `ai/app/retrieval/tokenizer.py`(Kiwi 형태소 분석)로 나눠 `to_tsvector('simple', ...)`로 저장한다. 검색어도 같은 모듈로 나눠야 맞으므로 적재 스크립트가 ai 패키지의 모듈을 그대로 가져다 쓴다. 성분명(`drug_ingredient`)은 사용자 사전에 넣어 한 덩어리로 두고, 쪼갠 조각(`산화마그네슘` → `산화`·`마그네슘`)도 함께 색인한다. 조각마다 제품 브랜드 토큰(`베아제정` → `베아제`)도 붙인다: Kiwi가 제품명을 제형과 한 덩어리로 두는 경우가 있어서다. 토큰화에 7분 정도 걸린다 (`verify.sql` 3-3).
 - 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
 
 ### 12/14 적재 결과
