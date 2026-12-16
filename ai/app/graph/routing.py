@@ -27,6 +27,17 @@ TOPIC_INTENTS: dict[Topic, frozenset[Intent]] = {
 # 어느 주제에서든 같은 처리 (되묻기, 추천 거절)
 ALWAYS_ALLOWED_INTENTS = frozenset({Intent.UNKNOWN, Intent.RECOMMENDATION})
 
+# 의도 분류가 실패했을 때 고른 주제만으로 정하는 의도
+# 약 관리(MANAGE_MED)는 종류가 여럿이라 되묻는다
+TOPIC_DEFAULT_INTENT: dict[Topic, Intent] = {
+    Topic.MANAGE_MED: Intent.UNKNOWN,
+    Topic.RECORD_DOSE: Intent.RECORD_DOSE,
+    Topic.COMBINATION: Intent.COMBINATION_CHECK,
+    Topic.EXTRA_DOSE: Intent.EXTRA_DOSE_CHECK,
+    Topic.SYMPTOM: Intent.SYMPTOM_INQUIRY,
+    Topic.OTHER: Intent.GENERAL,
+}
+
 # 확인 카드로 돌려주는 의도
 ACTION_INTENTS = frozenset(
     {
