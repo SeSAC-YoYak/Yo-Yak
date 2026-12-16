@@ -46,26 +46,37 @@ class ChatService:
             state = await self._run_graph(request, has_image)
             return to_response_data(state)
 
+        # 마스킹이 필요 없는 값은 먼저 남겨, 실패한 요청도 어떤 상담이었는지 구분한다
+        trace_input: dict[str, Any] = {
+            "topic": request.topic.value,
+            "hasImage": has_image,
+        }
+        failure: Exception | None = None
         with (
             propagate_attributes(session_id=str(request.session_id)),
             self.langfuse.start_as_current_observation(
-                name="chat_reply", as_type="chain"
+                name="chat_reply", as_type="chain", input=trace_input
             ) as span,
         ):
-            state = await self._run_graph(request, has_image)
-            data = to_response_data(state, trace_id=span.trace_id)
-            # 원문·건강 정보(request.context)는 넘기지 않고 마스킹한 문장만 남긴다 (CHT-06, 코드 컨벤션 8번)
-            span.update(
-                input={
-                    "maskedContent": data.masked_content,
-                    "topic": request.topic.value,
-                    "hasImage": has_image,
-                },
-                output=data.model_dump(
-                    mode="json", by_alias=True, include=TRACE_OUTPUT_FIELDS
-                ),
-            )
-            return data
+            try:
+                state = await self._run_graph(request, has_image)
+            except Exception as exc:  # noqa: BLE001 - 기록만 남기고 아래에서 그대로 다시 올린다
+                # 예외가 기록 밖으로 그대로 나가면 메시지(원문이 섞일 수 있음)가 Langfuse에 남는다.
+                # 타입 이름만 남기고, 기록을 닫은 뒤 다시 올린다 (코드 컨벤션 8번)
+                span.update(level="ERROR", status_message=type(exc).__name__)
+                failure = exc
+            else:
+                data = to_response_data(state, trace_id=span.trace_id)
+                # 원문·건강 정보(request.context)는 넘기지 않고 마스킹한 문장만 남긴다 (CHT-06, 코드 컨벤션 8번)
+                span.update(
+                    input={**trace_input, "maskedContent": data.masked_content},
+                    output=data.model_dump(
+                        mode="json", by_alias=True, include=TRACE_OUTPUT_FIELDS
+                    ),
+                )
+        if failure is not None:
+            raise failure
+        return data
 
     async def _run_graph(self, request: ChatRequest, has_image: bool) -> dict[str, Any]:
         timeout = self.image_timeout_seconds if has_image else self.timeout_seconds
