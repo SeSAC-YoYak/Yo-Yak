@@ -146,7 +146,8 @@ def test_missing_model_is_unavailable(caplog) -> None:
 async def test_success_returns_result(mock_api) -> None:
     requests = mock_api(lambda _: httpx.Response(200, json={"id": "resp_test"}))
 
-    response = await openai_client._request("test", 1, _send)
+    # SDK는 첫 호출 때 내부 모듈을 불러온다. 느린 환경에서 그 시간만으로 실패하지 않게 넉넉히 둔다
+    response = await openai_client._request("test", 10, _send)
 
     assert response.id == "resp_test"
     assert len(requests) == 1
