@@ -15,6 +15,7 @@ spring:
 app:
   ai-server-url: ${AI_SERVER_URL:http://localhost:8000}
   internal-api-key: ${INTERNAL_API_KEY:}
+  # 정책정의서 9번: 알림 확인 주기 30초, 다시 알림 15·30·60분, 보호자 알림 30분, 마지막 알림 후 15분에 미복용
   alarm:
     poll-seconds: 30
     reminder-minutes: 15,30,60

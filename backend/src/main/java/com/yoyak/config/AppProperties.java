@@ -11,14 +11,12 @@ public record AppProperties(
     String internalApiKey,
     Alarm alarm
 ) {
-
-    public record  Alarm(
+    public record Alarm(
         int pollSeconds,
         List<Integer> reminderMinutes,
         int guardianNotifyMinutes,
         int missedAfterLastMinutes
-    ){
-
+    ) {
     }
 
 }
