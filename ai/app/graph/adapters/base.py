@@ -14,6 +14,7 @@
 | AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
 | Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
 | ActionPlanner | 확인 카드 payload (CHT-04와 맞춤) | 김규리 | 5주차 말로 복용 체크 |
+| QueryPlanner | 질문 분해·경로 선택 (에이전트형 RAG) | 김규리 | 12/15 |
 """
 
 from dataclasses import dataclass
@@ -135,3 +136,15 @@ class ActionPlanner(Protocol):
     async def plan(
         self, intent: Intent, request: ChatRequest, masked_content: str
     ) -> ActionCard | None: ...
+
+
+class QueryPlanner(Protocol):
+    """복합 질문을 하위 질문으로 나눈다
+    단일 질문이거나 판단이 어려우면 빈 리스트
+
+    돌려준 하위 질문은 그래프가 규칙(허용 경로, OTC, 먹는 약)으로 다시 거른다
+    """
+
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]: ...
