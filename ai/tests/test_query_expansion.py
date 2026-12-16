@@ -27,7 +27,7 @@ def test_extract_brand(item_name: str, brand: str | None) -> None:
     assert extract_brand(item_name) == brand
 
 
-def test_brand_map_merges_products_and_skips_combos() -> None:
+def test_brand_map_merges_products() -> None:
     rows = [
         ("타이레놀정500밀리그람(아세트아미노펜)", "아세트아미노펜"),
         ("타이레놀8시간이알서방정(아세트아미노펜)", "아세트아미노펜"),
@@ -35,12 +35,20 @@ def test_brand_map_merges_products_and_skips_combos() -> None:
         ("종합감기정", "가"), ("종합감기정", "나"), ("종합감기정", "다"), ("종합감기정", "라"),
         ("아스피린장용정", "아스피린"),               # 브랜드가 성분명 자체면 덧붙일 게 없다
     ]
-    assert build_brand_map(rows) == {"타이레놀": ("아세트아미노펜",)}
+    assert build_brand_map(rows) == {
+        "타이레놀": ("아세트아미노펜",),
+        "종합감기": ("가", "나", "다", "라"),
+        "아스피린": ("아스피린",),
+    }
 
 
 @pytest.fixture(scope="module")
 def expander() -> QueryExpander:
-    brand_map = {"타이레놀": ("아세트아미노펜",), "노바스크": ("암로디핀베실산염",)}
+    brand_map = {
+        "타이레놀": ("아세트아미노펜",),
+        "노바스크": ("암로디핀베실산염",),
+        "베아제": ("판크레아틴", "시메티콘", "우르소데옥시콜산", "셀룰라제AP3"),
+    }
     return QueryExpander(brand_map, load_symptom_map(SYMPTOM_CSV))
 
 
@@ -62,3 +70,26 @@ def test_skips_terms_already_in_query(expander: QueryExpander) -> None:
 
 def test_no_expansion(expander: QueryExpander) -> None:
     assert expander.expand("보관 방법") == []
+
+
+def test_finds_brand_with_particle(expander: QueryExpander) -> None:
+    assert expander.find_brands("베아제를 타이레놀이랑") == ["베아제", "타이레놀"]
+
+
+def test_skips_ingredients_of_combo_brand(expander: QueryExpander) -> None:
+    # 성분이 3개를 넘으면 성분명은 덧붙이지 않는다 (브랜드 토큰만 쓴다)
+    assert expander.expand("베아제 부작용") == []
+
+
+def test_same_brand_ingredient_not_added(expander: QueryExpander) -> None:
+    assert expander.expand("아스피린 부작용") == []
+
+
+def test_brand_must_be_followed_by_particle_or_form() -> None:
+    expander = QueryExpander({"아스피": ("가",), "타이레놀": ("아세트아미노펜",)}, {})
+    assert expander.find_brands("아스피린 타이레놀정") == ["타이레놀"]
+
+
+def test_brand_map_drops_common_words() -> None:
+    rows = [("진정정", "가"), ("베아제정", "나")]
+    assert build_brand_map(rows) == {"베아제": ("나",)}

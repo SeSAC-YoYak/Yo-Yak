@@ -31,6 +31,17 @@ DOSAGE_FORMS = sorted(
 BRACKETS = re.compile(r"\([^()]*\)")
 FIRST_DIGIT = re.compile(r"\d")
 MIN_BRAND_LEN = 2
+# 검색어에서 브랜드 뒤에 올 수 있는 말: 조사 + 제형. 이 밖이면 다른 낱말의 앞부분으로 본다
+# ('아스피린'의 '아스피', '마그네슘'의 '마그네'를 브랜드로 잡지 않게)
+BRAND_SUFFIXES = frozenset({
+    "", "이", "가", "을", "를", "은", "는", "과", "와", "랑", "이랑", "하고", "도", "만", "의", "에",
+    "이나", "나", "이랑은", "하고는", "이에요", "예요", "인데", "이요", "요", "처럼", "까지", "부터",
+}) | frozenset(DOSAGE_FORMS)
+# 일반 단어와 같은 브랜드: 문서 일반명사 3,603개와 겹친 것 (12/16 확인). '진정 효과'가 제품 질문이 되지 않게 뺀다
+COMMON_WORD_BRANDS = frozenset({
+    "무통", "베타", "변통", "사포", "소요", "안정", "장비", "진정", "추천", "프로",
+    "알레르겐", "폴리엔", "레이온", "스테리",
+})
 # 성분이 이보다 많은 브랜드(종합감기약·종합비타민 등)는 덧붙이지 않는다: 단어가 너무 많아져 검색이 흐려진다
 MAX_BRAND_INGREDIENTS = 3
 
@@ -53,8 +64,17 @@ def extract_brand(item_name: str) -> str | None:
     return name if len(name) >= MIN_BRAND_LEN and re.fullmatch(r"[가-힣A-Za-z]+", name) else None
 
 
+def brand_token(item_name: str) -> str | None:
+    """문서 조각에 붙일 브랜드 토큰. 검색어 쪽 find_brands와 같은 규칙으로 고른다."""
+    brand = extract_brand(item_name)
+    return brand if brand and brand not in COMMON_WORD_BRANDS else None
+
+
 def build_brand_map(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
-    """(제품명, 성분명) 행 → 브랜드 → 성분명. 같은 브랜드의 제품끼리 성분을 합친다."""
+    """(제품명, 성분명) 행 → 브랜드 → 성분명. 같은 브랜드의 제품끼리 성분을 합친다.
+
+    성분이 많은 브랜드(베아제 등)도 남긴다: 브랜드 이름 자체는 검색어 토큰으로 쓴다 (find_brands).
+    """
     brands: dict[str, dict[str, None]] = {}
     for item_name, ingredient in rows:
         brand = extract_brand(item_name)
@@ -62,11 +82,7 @@ def build_brand_map(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...
         if brand and words:
             # '아세트아미노펜 과립'처럼 원료 형태가 붙은 이름은 성분명(첫 낱말)만 쓴다
             brands.setdefault(brand, {})[words[0]] = None
-    return {
-        brand: tuple(ingredients)
-        for brand, ingredients in brands.items()
-        if len(ingredients) <= MAX_BRAND_INGREDIENTS and brand not in ingredients
-    }
+    return {brand: tuple(ingredients) for brand, ingredients in brands.items() if brand not in COMMON_WORD_BRANDS}
 
 
 def load_symptom_map(path: Path) -> dict[str, tuple[str, ...]]:
@@ -86,21 +102,30 @@ class QueryExpander:
         self._brand_map = brand_map
         self._symptom_map = symptom_map
 
+    def find_brands(self, query: str) -> list[str]:
+        """검색어에 든 브랜드 이름. '베아제를' → '베아제'.
+
+        Kiwi가 모르는 제품명은 조사와 함께 한 덩어리로 남을 수 있어, 토큰화와 별도로 찾아 토큰으로 넣는다.
+        적재 쪽도 조각마다 브랜드 토큰을 붙인다 (data/load/load_doc_chunk.py).
+        """
+        found = (self._longest_brand_prefix(word) for word in query.split())
+        return list(dict.fromkeys(brand for brand in found if brand))
+
     def expand(self, query: str) -> list[str]:
         """덧붙일 단어만 돌려준다 (원래 검색어는 빼고, 중복 없이)."""
         added: dict[str, None] = {}
-        for word in query.split():
-            brand = self._longest_brand_prefix(word)
-            if brand:
-                added.update(dict.fromkeys(self._brand_map[brand]))
+        for brand in self.find_brands(query):
+            ingredients = self._brand_map[brand]
+            if len(ingredients) <= MAX_BRAND_INGREDIENTS:
+                added.update(dict.fromkeys(ingredients))
         for expression, keywords in self._symptom_map.items():
             if expression in query:
                 added.update(dict.fromkeys(keywords))
         return [term for term in added if term not in query]
 
     def _longest_brand_prefix(self, word: str) -> str | None:
-        """'타이레놀이랑' → '타이레놀'. 띄어쓴 낱말의 앞부분만 본다 (낱말 중간에 우연히 든 브랜드는 무시)."""
+        """'타이레놀이랑' → '타이레놀'. 띄어쓴 낱말의 앞부분이 브랜드이고 나머지가 조사·제형일 때만."""
         for end in range(len(word), MIN_BRAND_LEN - 1, -1):
-            if word[:end] in self._brand_map:
+            if word[:end] in self._brand_map and word[end:] in BRAND_SUFFIXES:
                 return word[:end]
         return None
