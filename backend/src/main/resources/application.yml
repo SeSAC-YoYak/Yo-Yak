@@ -1,0 +1,23 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/yoyak}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+    open-in-view: false
+
+app:
+  ai-server-url: ${AI_SERVER_URL:http://localhost:8000}
+  internal-api-key: ${INTERNAL_API_KEY:}
+  # 정책정의서 9번: 알림 확인 주기 30초, 다시 알림 15·30·60분, 보호자 알림 30분, 마지막 알림 후 15분에 미복용
+  alarm:
+    poll-seconds: 30
+    reminder-minutes: 15,30,60
+    guardian-notify-minutes: 30
+    missed-after-last-minutes: 15
