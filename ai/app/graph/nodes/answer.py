@@ -1,11 +1,13 @@
 """CHT-06 ④~⑥ 질문 분해·경로 선택 → 근거 찾기 → 답변 생성 → 문장별 근거 검증."""
 
 import asyncio
+import logging
 from dataclasses import replace
 from typing import Any
 
 from langgraph.runtime import Runtime
 
+from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters.base import SafetyCheckOutcome
 from app.graph.deps import ChatDeps
 from app.graph.messages import CLOSING_NOTICE, NO_EVIDENCE_REPLY
@@ -20,6 +22,8 @@ from app.schemas.chat import (
     ResponseType,
     Source,
 )
+
+logger = logging.getLogger(__name__)
 
 # SAF-01: 상담 병용 확인은 이 두 가지만 본다
 COMBINATION_CHECKS = ("CONTRAINDICATION", "DUPLICATE_INGREDIENT")
@@ -168,7 +172,7 @@ def apply_route_rules(
         )
         if fixed not in checked:
             checked.append(fixed)
-    return checked[:MAX_SUB_QUESTIONS]
+    return checked
 
 
 def merge_with_default(
@@ -192,11 +196,22 @@ async def plan_retrieval(
     text = state["masked_content"]
     request = state["request"]
     default = plan_sub_questions(intent, text, request)
-    planned = await runtime.context.query_planner.plan(text, intent, request)
+    try:
+        planned = await runtime.context.query_planner.plan(text, intent, request)
+    except DependencyUnavailableError:
+        # 질문 분해가 없어도 기본 경로로 답할 수 있으니 상담 전체를 503으로 끝내지 않는다
+        logger.warning(
+            "질문 분해 실패, 기본 경로 사용: sessionId=%s, intent=%s",
+            request.session_id,
+            intent.value,
+        )
+        return {"sub_questions": default}
     checked = apply_route_rules(planned, intent, request)
     if not checked:
         return {"sub_questions": default}
-    return {"sub_questions": merge_with_default(checked, default)}
+    # 필수 경로를 앞에 붙인 뒤에 자르므로 필수 경로는 잘리지 않는다
+    merged = merge_with_default(checked, default)
+    return {"sub_questions": merged[:MAX_SUB_QUESTIONS]}
 
 
 def _format_amount(amount: float) -> str:
