@@ -192,3 +192,32 @@ class BrokenSearcher:
 
 def make_deps(**overrides: Any) -> ChatDeps:
     return replace(ChatDeps(), **overrides)
+
+
+class FakeQueryPlanner:
+    def __init__(self, sub_questions: list[SubQuestion] | None = None) -> None:
+        self.sub_questions = sub_questions or []
+
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]:
+        return self.sub_questions
+
+
+class BrokenQueryPlanner:
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]:
+        raise DependencyUnavailableError("openai")
+
+
+class FakeLlm:
+    """clients/openai_client.parse_structured 대신 쓴다. 넘긴 인자를 그대로 남긴다."""
+
+    def __init__(self, result: Any = None) -> None:
+        self.result = result
+        self.calls: list[dict[str, Any]] = []
+
+    async def parse_structured(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        return self.result

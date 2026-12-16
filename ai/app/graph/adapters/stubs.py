@@ -136,3 +136,12 @@ class NoActionPlanner:
         self, intent: Intent, request: ChatRequest, masked_content: str
     ) -> ActionCard | None:
         return None
+
+
+class NoQueryPlanner:
+    """나누지 않는다. 그래프가 의도별 기본 경로(규칙)를 쓴다."""
+
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]:
+        return []

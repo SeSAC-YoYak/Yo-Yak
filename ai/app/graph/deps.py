@@ -15,6 +15,7 @@ from app.graph.adapters.base import (
     Guardrail,
     IntentClassifier,
     Masker,
+    QueryPlanner,
     SafetyChecker,
     Verifier,
 )
@@ -24,6 +25,7 @@ from app.graph.adapters.stubs import (
     EmptySafetyChecker,
     EvidenceEchoAnswerWriter,
     NoActionPlanner,
+    NoQueryPlanner,
     PassGuardrail,
     PassThroughMasker,
     SubstringVerifier,
@@ -46,3 +48,4 @@ class ChatDeps:
     answer_writer: AnswerWriter = field(default_factory=EvidenceEchoAnswerWriter)
     verifier: Verifier = field(default_factory=SubstringVerifier)
     action_planner: ActionPlanner = field(default_factory=NoActionPlanner)
+    query_planner: QueryPlanner = field(default_factory=NoQueryPlanner)
