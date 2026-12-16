@@ -10,9 +10,10 @@ data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸�
 - 시드 약(seed_test_prereq.sql)은 전문의약품이어도 허가정보 포함 (시연 시나리오)
 - 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다
 
-이 스크립트는 조각과 맥락 접두어만 만든다. embedding과 content_tsv는 비워 둔다:
+조각·맥락 접두어·키워드 색인(content_tsv)을 넣고, embedding은 비워 둔다:
+- 키워드 색인: ai/app/retrieval/tokenizer.py(Kiwi 형태소 분석)로 나눈 토큰을 to_tsvector('simple', ...)로 저장.
+  검색어도 같은 모듈로 나눠야 하므로 ai 패키지의 모듈을 그대로 가져다 쓴다 (12/16). 토큰화에 4분 정도 걸린다
 - 임베딩: 검색 코드의 Embedder 인터페이스로 분리하기로 함 (12/15 유지수님 합의). 적재 쪽 호출 방식은 협의 후 별도 단계
-- 키워드 색인: 한국어 토큰화 방식 결정 후 채움
 매번 doc_chunk를 지우고 다시 넣는다 (한 트랜잭션). 조각 수가 줄어든 문서의 옛 조각이 남지 않게 하기 위해서다.
 임베딩을 채우기 시작하면 다시 넣을 때 임베딩도 지워지므로, 그때는 바뀐 조각만 다시 임베딩하는 방식으로 바꾼다.
 """
@@ -21,6 +22,8 @@ import json
 import logging
 import os
 import re
+import sys
+import time
 from collections import Counter
 from collections.abc import Iterator
 
@@ -39,6 +42,10 @@ from chunking import (
     split_nb_by_section,
 )
 from config import DATABASE_URL, RAW_DIR, ROOT_DIR
+
+# 적재와 검색이 같은 토큰화를 쓰도록 ai 패키지의 모듈을 가져온다 (app/__init__.py는 비어 있어 서버 설정을 읽지 않는다)
+sys.path.insert(0, str(ROOT_DIR / "ai"))
+from app.retrieval.tokenizer import USER_WORDS_SQL, KoreanTokenizer
 
 log = logging.getLogger(__name__)
 
@@ -179,9 +186,38 @@ def summarize(rows: list[ChunkRow]) -> None:
         )
 
 
-COPY_SQL = """
-COPY doc_chunk (item_seq, source_type, section, chunk_index, context_prefix, content, embedding_model)
-FROM STDIN
+def tokenize_rows(conn: psycopg.Connection, rows: list[ChunkRow]) -> list[str]:
+    """조각마다 접두어(약 이름·성분·항목) + 본문을 토큰화해 공백으로 이은 글을 만든다.
+
+    접두어도 넣는 이유: '타이레놀 부작용'처럼 약 이름으로 찾는 검색어가 본문에 이름이 없는 조각도 찾게 하려고.
+    """
+    user_words = [name for (name,) in conn.execute(USER_WORDS_SQL)]
+    tokenizer = KoreanTokenizer(user_words)
+    started = time.perf_counter()
+    texts = [f"{r[4]}\n{r[5]}" for r in rows]
+    tsv_texts = [" ".join(tokens) for tokens in tokenizer.tokenize_documents(texts)]
+    log.info(
+        "토큰화 %d개 (사용자 사전 %d개) %.0f초, 조각당 평균 토큰 %d개",
+        len(tsv_texts), len(user_words), time.perf_counter() - started,
+        sum(t.count(" ") + 1 for t in tsv_texts if t) // max(len(tsv_texts), 1),
+    )
+    return tsv_texts
+
+
+# to_tsvector는 COPY 안에서 부를 수 없어 임시 테이블에 받은 뒤 옮긴다
+STAGE_SQL = """
+CREATE TEMP TABLE doc_chunk_stage (
+    item_seq TEXT, source_type TEXT, section TEXT, chunk_index SMALLINT,
+    context_prefix TEXT, content TEXT, embedding_model TEXT, tsv_text TEXT
+) ON COMMIT DROP
+"""
+COPY_SQL = "COPY doc_chunk_stage FROM STDIN"
+INSERT_SQL = """
+INSERT INTO doc_chunk (item_seq, source_type, section, chunk_index, context_prefix, content,
+                       embedding_model, content_tsv)
+SELECT item_seq, source_type, section, chunk_index, context_prefix, content,
+       embedding_model, to_tsvector('simple', tsv_text)
+FROM doc_chunk_stage
 """
 
 
@@ -191,11 +227,14 @@ def load(dry_run: bool) -> None:
         summarize(rows)
         if dry_run:
             return
+        tsv_texts = tokenize_rows(conn, rows)
         with conn.transaction(), conn.cursor() as cur:
-            cur.execute("DELETE FROM doc_chunk")
+            cur.execute(STAGE_SQL)
             with cur.copy(COPY_SQL) as copy:
-                for row in rows:
-                    copy.write_row(row)
+                for row, tsv_text in zip(rows, tsv_texts, strict=True):
+                    copy.write_row((*row, tsv_text))
+            cur.execute("DELETE FROM doc_chunk")
+            cur.execute(INSERT_SQL)
         log.info("doc_chunk %d개 적재", len(rows))
 
 

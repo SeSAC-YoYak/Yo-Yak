@@ -69,7 +69,7 @@ ORDER BY item_seq;
 
 \echo '== 3-2. 문서 조각 doc_chunk (load_doc_chunk.py, 12/15) =='
 -- 범위: e약은요 전체 + 일반의약품 허가정보 + 시드 약 허가정보, 허가가 끝난 약 제외
--- 12/15 적재 기준 66,949개 · 약 8,590개. embedding·content_tsv는 아직 비어 있음 (#15 다음 단계)
+-- 12/15 적재 기준 66,949개 · 약 8,590개. embedding은 아직 비어 있음 (#15 다음 단계)
 SELECT '조각 수' AS check_name, count(*) AS cnt, count(*) BETWEEN 60000 AND 75000 AS ok FROM doc_chunk
 UNION ALL
 SELECT '조각이 있는 약', count(DISTINCT item_seq), count(DISTINCT item_seq) BETWEEN 8000 AND 9500 FROM doc_chunk
@@ -101,6 +101,32 @@ FROM doc_chunk
 WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
 GROUP BY item_seq
 ORDER BY item_seq;
+
+\echo '== 3-3. 키워드 색인 content_tsv (Kiwi 토큰화, 12/16) =='
+-- ai/app/retrieval/tokenizer.py로 조사를 떼고 성분명은 사용자 사전으로 한 덩어리로 둔다
+SELECT 'content_tsv 빈 칸' AS check_name, count(*) AS cnt, count(*) = 0 AS ok FROM doc_chunk WHERE content_tsv IS NULL
+UNION ALL
+SELECT '토큰 0개 조각', count(*), count(*) = 0 FROM doc_chunk WHERE length(content_tsv) = 0
+UNION ALL
+-- 'simple'만 쓰면 '아세트아미노펜을'이 한 덩어리라 0건이던 검색
+SELECT '아세트아미노펜 검색', count(*), count(*) > 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '아세트아미노펜')
+UNION ALL
+-- 사전 단어 '산화마그네슘'을 쪼갠 조각도 색인해 '마그네슘'만으로 찾는다
+SELECT '마그네슘으로 산화마그네슘 조각 검색', count(*), count(*) > 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '마그네슘') AND content LIKE '%산화마그네슘%'
+UNION ALL
+-- 조사가 남은 토큰이 없어야 한다 (대표 예)
+SELECT '조사가 붙은 토큰', count(*), count(*) = 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '아세트아미노펜을 | 복용하면');
+
+-- 시드 약 타이레놀: 본문에 이름이 없어도 접두어 토큰으로 찾는다 (상위 3개)
+SELECT item_seq, section, left(content, 40) AS content_head,
+       round(ts_rank_cd(content_tsv, q)::numeric, 3) AS rank
+FROM doc_chunk, to_tsquery('simple', '타이레놀 & 부작용') AS q
+WHERE content_tsv @@ q AND item_seq = '202106092'
+ORDER BY rank DESC
+LIMIT 3;
 
 \echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
 -- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
