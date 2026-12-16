@@ -1,10 +1,11 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.clients import openai_client
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException, ErrorCode
 from app.core.security import InternalApiKey
@@ -53,6 +54,17 @@ def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_openai(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # 개발자 PC의 ai/.env에 실제 키가 있어도 테스트가 그 키로 OpenAI를 부르지 않게 한다
+    monkeypatch.setattr(openai_client, "get_settings", make_settings)
+    # 테스트가 get_openai_client를 바꿔 끼워도 원래 함수의 캐시를 비운다
+    clear_client = openai_client.get_openai_client.cache_clear
+    clear_client()
+    yield
+    clear_client()
 
 
 @pytest.fixture
