@@ -204,16 +204,20 @@ class FakeQueryPlanner:
         return self.sub_questions
 
 
+class BrokenQueryPlanner:
+    async def plan(
+        self, text: str, intent: Intent, request: ChatRequest
+    ) -> list[SubQuestion]:
+        raise DependencyUnavailableError("openai")
+
+
 class FakeLlm:
-    def __init__(self, parsed: Any = None, text: str = "") -> None:
-        self.parsed = parsed
-        self.text = text
-        self.users: list[str] = []
+    """clients/openai_client.parse_structured 대신 쓴다. 넘긴 인자를 그대로 남긴다."""
 
-    async def parse(self, *, system: str, user: str, output_type: type) -> Any:
-        self.users.append(user)
-        return self.parsed
+    def __init__(self, result: Any = None) -> None:
+        self.result = result
+        self.calls: list[dict[str, Any]] = []
 
-    async def complete(self, *, system: str, user: str) -> str:
-        self.users.append(user)
-        return self.text
+    async def parse_structured(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        return self.result

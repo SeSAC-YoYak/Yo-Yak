@@ -4,12 +4,24 @@ from typing import Any
 
 import pytest
 
-from app.graph.adapters.llm import LlmQueryPlanner, PlannedSubQuestion, RetrievalPlan
+from app.clients.openai_client import ChatTurn
+from app.graph.adapters import llm
+from app.graph.adapters.llm import (
+    ANSWER_TIMEOUT_SECONDS,
+    PLAN_TIMEOUT_SECONDS,
+    AnswerDraft,
+    LlmAnswerWriter,
+    LlmQueryPlanner,
+    PlannedSubQuestion,
+    RetrievalPlan,
+)
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
+from app.graph.nodes.answer import MAX_SUB_QUESTIONS
 from app.graph.state import Evidence, RetrievalRoute, SubQuestion
-from app.schemas.chat import ChatRequest, Intent, Topic
+from app.schemas.chat import ChatRequest, HistoryItem, Intent, Topic
 from tests.chat_fake import (
+    BrokenQueryPlanner,
     FakeAlcoholFinder,
     FakeClassifier,
     FakeLlm,
@@ -28,6 +40,14 @@ EVIDENCE = Evidence(
 
 async def run(request: ChatRequest, deps: ChatDeps) -> dict[str, Any]:
     return await GRAPH.ainvoke({"request": request, "has_image": False}, context=deps)
+
+
+@pytest.fixture
+def fake_llm(monkeypatch: pytest.MonkeyPatch) -> FakeLlm:
+    """OpenAI 대신 넘긴 인자만 남기는 가짜 parse_structured"""
+    fake = FakeLlm()
+    monkeypatch.setattr(llm, "parse_structured", fake.parse_structured)
+    return fake
 
 
 @pytest.mark.asyncio
@@ -119,9 +139,46 @@ async def test_required_route_is_kept_when_planner_misses_it() -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_planner_maps_medication_ids_and_skips_single_question() -> None:
+async def test_sub_questions_are_capped_after_required_route_is_added() -> None:
+    planner = FakeQueryPlanner(
+        [
+            SubQuestion(f"질문 {i}", RetrievalRoute.DOCUMENT_SEARCH, sections=("용법",))
+            for i in range(MAX_SUB_QUESTIONS)
+        ]
+    )
+    deps = make_deps(
+        intent_classifier=FakeClassifier(Intent.EXTRA_DOSE_CHECK),
+        query_planner=planner,
+    )
+    state = await run(make_request(Topic.EXTRA_DOSE, "감기약 하나 더 먹어도 돼?"), deps)
+
+    routes = [q.route for q in state["sub_questions"]]
+    assert len(routes) == MAX_SUB_QUESTIONS
+    assert routes[0] == RetrievalRoute.MY_RECORD
+
+
+@pytest.mark.asyncio
+async def test_planner_failure_falls_back_to_rule_plan() -> None:
+    searcher = FakeSearcher([EVIDENCE])
+    deps = make_deps(
+        intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
+        document_searcher=searcher,
+        query_planner=BrokenQueryPlanner(),
+    )
+    state = await run(make_request(Topic.SYMPTOM, "머리가 아파요"), deps)
+
+    (q,) = state["sub_questions"]
+    assert q.search_type == "SYMPTOM"
+    assert q.etc_otc == "OTC"
+    assert len(searcher.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_llm_planner_maps_medication_ids_and_skips_single_question(
+    fake_llm: FakeLlm,
+) -> None:
     request = make_request(Topic.SYMPTOM, "감기약 먹는 중인데 두통약 뭐 있어?")
-    plan = RetrievalPlan(
+    fake_llm.result = RetrievalPlan(
         is_multi_step=True,
         sub_questions=[
             PlannedSubQuestion(
@@ -133,15 +190,80 @@ async def test_llm_planner_maps_medication_ids_and_skips_single_question() -> No
             )
         ],
     )
-    (q,) = await LlmQueryPlanner(FakeLlm(parsed=plan)).plan(
+    (q,) = await LlmQueryPlanner().plan(
         request.content, Intent.SYMPTOM_INQUIRY, request
     )
     assert q.item_seqs == ("200000001",)
 
-    single = RetrievalPlan(is_multi_step=False, sub_questions=[])
+    fake_llm.result = RetrievalPlan(is_multi_step=False, sub_questions=[])
     assert (
-        await LlmQueryPlanner(FakeLlm(parsed=single)).plan(
-            request.content, Intent.SYMPTOM_INQUIRY, request
-        )
+        await LlmQueryPlanner().plan(request.content, Intent.SYMPTOM_INQUIRY, request)
         == []
     )
+
+
+@pytest.mark.asyncio
+async def test_llm_planner_sends_question_history_and_medications_apart(
+    fake_llm: FakeLlm,
+) -> None:
+    request = make_request(Topic.SYMPTOM, "두통약 뭐 있어?")
+    med = request.context.medications[0].model_copy(
+        update={"prescription_name": "가나다의원 감기약"}
+    )
+    request = request.model_copy(
+        update={
+            "history": [
+                HistoryItem(role="ASSISTANT", content="어떤 약을 드시나요?"),
+                HistoryItem(role="USER", content="감기약이요"),
+            ],
+            "context": request.context.model_copy(update={"medications": [med]}),
+        }
+    )
+    fake_llm.result = RetrievalPlan(is_multi_step=False, sub_questions=[])
+
+    await LlmQueryPlanner().plan(request.content, Intent.SYMPTOM_INQUIRY, request)
+
+    (call,) = fake_llm.calls
+    assert call["user_input"] == "두통약 뭐 있어?"
+    assert call["history"] == [
+        ChatTurn("assistant", "어떤 약을 드시나요?"),
+        ChatTurn("user", "감기약이요"),
+    ]
+    assert "medicationId=31" in call["context"]
+    # 사용자가 쓴 처방 이름은 마스킹해서 넣는다
+    assert "처방 이름=[병원] 감기약" in call["context"]
+    assert call["timeout"] == PLAN_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_llm_answer_writer_puts_evidence_in_context(fake_llm: FakeLlm) -> None:
+    evidence = [
+        Evidence(
+            "SRC:1", "서울대학교병원 임상시험 결과 두통에 사용합니다.", make_source()
+        )
+    ]
+    fake_llm.result = AnswerDraft(has_answer=True, answer=" 두통에 사용해요. ")
+
+    answer = await LlmAnswerWriter().write(
+        "두통약 뭐 있어?", Intent.SYMPTOM_INQUIRY, evidence
+    )
+
+    assert answer == "두통에 사용해요."
+    (call,) = fake_llm.calls
+    # 근거 원문은 마스킹되는 user_input이 아니라 context로 넘긴다
+    assert call["user_input"] == "두통약 뭐 있어?"
+    assert "서울대학교병원 임상시험 결과" in call["context"]
+    assert call["timeout"] == ANSWER_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_llm_answer_writer_returns_empty_when_evidence_cannot_answer(
+    fake_llm: FakeLlm,
+) -> None:
+    fake_llm.result = AnswerDraft(has_answer=False, answer="")
+
+    answer = await LlmAnswerWriter().write(
+        "두통약 뭐 있어?", Intent.SYMPTOM_INQUIRY, [EVIDENCE]
+    )
+
+    assert answer == ""
