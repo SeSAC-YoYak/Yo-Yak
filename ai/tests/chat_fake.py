@@ -115,6 +115,13 @@ class FakeClassifier:
         return self.intent
 
 
+class BrokenClassifier:
+    async def classify(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> Intent:
+        raise DependencyUnavailableError("openai")
+
+
 class FakeSearcher:
     def __init__(self, evidence: list[Evidence] | None = None) -> None:
         self.evidence = evidence or []
