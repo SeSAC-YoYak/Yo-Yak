@@ -16,7 +16,8 @@ public enum ErrorCode {
     AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요."),
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력 값을 확인해 주세요."),
     INVALID_IMAGE(HttpStatus.BAD_REQUEST, "사진 파일(JPG, PNG)만 올릴 수 있어요."),
-    ONBOARDING_STEP_INVALID(HttpStatus.CONFLICT, "처음부터 다시 시작해 주세요.");
+    ONBOARDING_STEP_INVALID(HttpStatus.CONFLICT, "처음부터 다시 시작해 주세요."),
+    CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "필수 항목에 동의해 주세요.");
 
     private final HttpStatus status;
     private final String message;
