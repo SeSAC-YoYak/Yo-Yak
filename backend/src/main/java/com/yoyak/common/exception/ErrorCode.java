@@ -17,7 +17,11 @@ public enum ErrorCode {
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력 값을 확인해 주세요."),
     INVALID_IMAGE(HttpStatus.BAD_REQUEST, "사진 파일(JPG, PNG)만 올릴 수 있어요."),
     ONBOARDING_STEP_INVALID(HttpStatus.CONFLICT, "처음부터 다시 시작해 주세요."),
-    CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "필수 항목에 동의해 주세요.");
+    CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "필수 항목에 동의해 주세요."),
+    DRUG_NOT_CONFIRMED(HttpStatus.BAD_REQUEST, "의약품 정보에서 찾지 못했어요. 약사에게 확인해 주세요."),
+    DRUG_TYPE_MISMATCH(HttpStatus.BAD_REQUEST, "일반의약품만 이름으로 등록할 수 있어요."),
+    SAFETY_CHECK_REQUIRED(HttpStatus.BAD_REQUEST, "등록 전 확인을 다시 해 주세요."),
+    DOSAGE_LIMIT_UNAVAILABLE(HttpStatus.BAD_REQUEST, "허가 용법을 확인하지 못해 등록할 수 없어요. 약사에게 확인해 주세요.");
 
     private final HttpStatus status;
     private final String message;
