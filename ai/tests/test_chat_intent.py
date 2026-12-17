@@ -15,7 +15,7 @@ from app.graph.adapters.llm import (
 )
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
-from app.graph.messages import CLARIFY_REPLY
+from app.graph.messages import CLARIFY_REPLIES
 from app.graph.routing import TOPIC_DEFAULT_INTENT, is_intent_allowed
 from app.schemas.chat import ChatRequest, HistoryItem, Intent, ResponseType, Topic
 from tests.chat_fake import BrokenClassifier, FakeLlm, make_deps, make_request
@@ -119,4 +119,4 @@ async def test_classifier_failure_in_manage_med_asks_again() -> None:
 
     assert state["intent"] == Intent.UNKNOWN
     assert state["response_type"] == ResponseType.ANSWER
-    assert state["content"] == CLARIFY_REPLY
+    assert state["content"] == CLARIFY_REPLIES[Topic.MANAGE_MED]

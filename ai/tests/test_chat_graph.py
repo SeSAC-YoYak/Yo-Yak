@@ -19,7 +19,6 @@ from app.graph.nodes.answer import retrieve_evidence
 from app.graph.routing import (
     ACTION_INTENTS,
     ALWAYS_ALLOWED_INTENTS,
-    GUIDE_INTENTS,
     TOPIC_INTENTS,
 )
 from app.graph.state import (
@@ -77,7 +76,6 @@ def test_every_intent_belongs_to_one_topic_or_is_always_allowed() -> None:
 def test_action_intents_match_action_types() -> None:
     # 12/14 회의 2: 카드는 상위 4개. 의도 값과 actionType 값이 같아야 메인 서버가 그대로 저장한다
     assert {i.value for i in ACTION_INTENTS} <= {a.value for a in ActionType}
-    assert not ACTION_INTENTS & GUIDE_INTENTS
 
 
 # ---------- ① 마스킹 ----------
