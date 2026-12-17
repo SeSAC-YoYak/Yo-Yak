@@ -542,11 +542,13 @@ from typing import Annotated
 from fastapi import Depends
 from app.core.config import Settings, get_settings
 
+
 def get_my_service(settings: Annotated[Settings, Depends(get_settings)]) -> "MyService":
     return MyService(settings)
 
+
 # 키는 SecretStr입니다. 실제 값이 필요할 때만 꺼내고, 로그·응답에 넣지 않습니다.
-settings.openai_api_key            # None이면 설정 안 됨
+settings.openai_api_key  # None이면 설정 안 됨
 settings.openai_api_key.get_secret_value()
 ```
 
@@ -558,11 +560,15 @@ settings.openai_api_key.get_secret_value()
 from app.schemas.common import ApiResponse, CamelModel
 from app.core.exceptions import AppException, ErrorCode
 
-class DrugItem(CamelModel):        # CamelModel: 파이썬 item_seq → JSON itemSeq
+
+class DrugItem(CamelModel):  # CamelModel: 파이썬 item_seq → JSON itemSeq
     item_seq: str
 
-return ApiResponse.ok(data, "조회했어요.")      # 성공: {"success": true, "data": ..., "message": ...}
-raise AppException(ErrorCode.INVALID_INPUT)    # 실패: 400 {"success": false, "data": null, "message": "입력 값을 확인해 주세요.", "errorCode": "INVALID_INPUT"}
+
+# 성공: {"success": true, "data": ..., "message": ...}
+return ApiResponse.ok(data, "조회했어요.")
+# 실패: 400 {"success": false, "data": null, "message": "입력 값을 확인해 주세요.", "errorCode": "INVALID_INPUT"}
+raise AppException(ErrorCode.INVALID_INPUT)
 ```
 
 - 입력 검증 실패(쿼리·본문 타입 오류 등)는 자동으로 400 `INVALID_INPUT`이 됩니다.
@@ -594,6 +600,7 @@ router = APIRouter(prefix="/ai/v1", tags=["..."], dependencies=[InternalApiKey])
 # app/schemas/drug_example.py
 from app.schemas.common import CamelModel
 
+
 class DrugItem(CamelModel):
     item_seq: str
     item_name: str
@@ -604,6 +611,7 @@ class DrugItem(CamelModel):
 from app.core.config import Settings
 from app.core.exceptions import AppException, ErrorCode
 from app.schemas.drug_example import DrugItem
+
 
 class DrugExampleService:
     def __init__(self, settings: Settings) -> None:
@@ -665,19 +673,23 @@ from app.main import create_app
 from app.routers.drug_example import router
 from tests.conftest import make_settings
 
-TEST_KEY = "test-internal-key"   # 테스트 전용 가짜 키
+TEST_KEY = "test-internal-key"  # 테스트 전용 가짜 키
 
 
 def make_client() -> TestClient:
     app = create_app()
-    app.include_router(router)   # main.py에 이미 붙였다면 이 줄은 필요 없음
+    app.include_router(router)  # main.py에 이미 붙였다면 이 줄은 필요 없음
     # 내 PC의 ai/.env 대신 테스트용 설정을 쓴다
-    app.dependency_overrides[get_settings] = lambda: make_settings(internal_api_key=TEST_KEY)
+    app.dependency_overrides[get_settings] = lambda: make_settings(
+        internal_api_key=TEST_KEY
+    )
     return TestClient(app)
 
 
 def test_requires_internal_key():
-    response = make_client().get("/ai/v1/examples/drugs", params={"keyword": "타이레놀"})
+    response = make_client().get(
+        "/ai/v1/examples/drugs", params={"keyword": "타이레놀"}
+    )
     assert response.status_code == 401
     assert response.json()["errorCode"] == "INTERNAL_KEY_INVALID"
 
@@ -703,9 +715,10 @@ def test_returns_common_response():
 
 ```python
 import logging
-logger = logging.getLogger(__name__)      # app.* 로거는 시간·수준·모듈 형식으로 출력됨
 
-logger.info("검색 완료: resultCount=%s", len(items))          # 식별자와 처리 결과만
+logger = logging.getLogger(__name__)  # app.* 로거는 시간·수준·모듈 형식으로 출력됨
+
+logger.info("검색 완료: resultCount=%s", len(items))  # 식별자와 처리 결과만
 logger.warning("외부 호출 실패: component=%s, type=%s", "dur", type(exc).__name__)
 ```
 
@@ -746,7 +759,8 @@ OpenAI는 **반드시 [`app/clients/openai_client.py`](app/clients/openai_client
 from app.clients.masking import mask_text
 from app.clients.openai_client import ChatTurn, generate_text
 
-ANSWER_PROMPT = "참고 자료 안에서만 답하세요."  # 실제 프롬프트는 app/prompts/ 파일에 둡니다
+# 실제 프롬프트는 app/prompts/ 파일에 둡니다
+ANSWER_PROMPT = "참고 자료 안에서만 답하세요."
 ANSWER_TIMEOUT = 8.0  # 초. 예시 값입니다
 
 
