@@ -6,12 +6,15 @@ import com.yoyak.guardian.domain.GuardianLink;
 import com.yoyak.guardian.domain.GuardianLinkStatus;
 import com.yoyak.guardian.domain.InviteCode;
 import com.yoyak.guardian.dto.GuardianLinkCreateResponse;
+import com.yoyak.guardian.dto.InviteCodeCreateResponse;
 import com.yoyak.guardian.dto.GuardianLinkDisconnectResponse;
 import com.yoyak.guardian.dto.InviteCodeResponse;
 import com.yoyak.guardian.dto.MyGuardianLinkResponse;
 import com.yoyak.guardian.repository.GuardianLinkRepository;
 import com.yoyak.guardian.repository.GuardianUserReader;
 import com.yoyak.guardian.repository.InviteCodeRepository;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Locale;
@@ -27,6 +30,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class GuardianLinkService {
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    // GDN-02 새 코드 유효 기간. 명세 "확인 필요"라 응답 예시(7일)를 따른다
+    private static final Duration INVITE_CODE_VALIDITY = Duration.ofDays(7);
+    // 영문 대문자+숫자 8자. 헷갈리는 0·O·1·I는 뺀다 (고령층이 보고 불러 주는 코드)
+    private static final String INVITE_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int INVITE_CODE_LENGTH = 8;
+    private static final int INVITE_CODE_MAX_TRIES = 5;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final InviteCodeRepository inviteCodeRepository;
     private final GuardianLinkRepository guardianLinkRepository;
@@ -40,6 +50,39 @@ public class GuardianLinkService {
             .filter(code -> code.isUsableAt(now()))
             .map(code -> new InviteCodeResponse(code.getCode(), code.isFixed(), toKst(code.getExpiresAt()), canShare))
             .orElseGet(() -> new InviteCodeResponse(null, false, null, canShare));
+    }
+
+    // GDN-02 초대 코드 새로 만들기. 기존 코드(고정 코드 포함)는 폐기한다
+    @Transactional
+    public InviteCodeCreateResponse createInviteCode(Long userId) {
+        OffsetDateTime now = now();
+        inviteCodeRepository.findAllByOwnerIdAndRevokedAtIsNull(userId)
+            .forEach(code -> code.revoke(now));
+
+        InviteCode inviteCode = inviteCodeRepository.save(
+            InviteCode.issue(userId, newUniqueCode(), now, now.plus(INVITE_CODE_VALIDITY)));
+
+        log.info("초대 코드 새로 만듦: inviteCodeId={}", inviteCode.getId());
+        return new InviteCodeCreateResponse(inviteCode.getCode(), inviteCode.isFixed(), toKst(inviteCode.getExpiresAt()));
+    }
+
+    private String newUniqueCode() {
+        for (int i = 0; i < INVITE_CODE_MAX_TRIES; i++) {
+            String code = randomCode();
+            if (!inviteCodeRepository.existsByCode(code)) {
+                return code;
+            }
+        }
+        // 32^8 경우라 겹칠 일이 거의 없다. 계속 겹치면 서버 문제로 본다
+        throw new IllegalStateException("초대 코드를 만들지 못했습니다.");
+    }
+
+    private static String randomCode() {
+        StringBuilder code = new StringBuilder(INVITE_CODE_LENGTH);
+        for (int i = 0; i < INVITE_CODE_LENGTH; i++) {
+            code.append(INVITE_CODE_CHARS.charAt(RANDOM.nextInt(INVITE_CODE_CHARS.length())));
+        }
+        return code.toString();
     }
 
     // GDN-03 초대 코드로 보호자 연결. 요청자(guardianId)가 보호자가 된다

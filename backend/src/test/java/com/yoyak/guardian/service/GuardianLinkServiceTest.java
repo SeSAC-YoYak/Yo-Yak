@@ -12,10 +12,13 @@ import com.yoyak.guardian.domain.GuardianLinkStatus;
 import com.yoyak.guardian.domain.InviteCode;
 import com.yoyak.guardian.dto.GuardianLinkCreateResponse;
 import com.yoyak.guardian.dto.GuardianLinkDisconnectResponse;
+import com.yoyak.guardian.dto.InviteCodeCreateResponse;
 import com.yoyak.guardian.repository.GuardianLinkRepository;
 import com.yoyak.guardian.repository.GuardianUserReader;
 import com.yoyak.guardian.repository.InviteCodeRepository;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -61,6 +64,35 @@ class GuardianLinkServiceTest {
         GuardianLink link = GuardianLink.connect(PATIENT_ID, GUARDIAN_ID, 10L, OffsetDateTime.now());
         ReflectionTestUtils.setField(link, "id", 5L);
         return link;
+    }
+
+    @Test
+    @DisplayName("초대 코드를 새로 만들면 기존 코드(고정 코드 포함)는 폐기하고, 7일 뒤 만료되는 8자 코드를 준다")
+    void createInviteCode() {
+        InviteCode fixed = inviteCode(PATIENT_ID, null, null);
+        ReflectionTestUtils.setField(fixed, "isFixed", true);
+        given(inviteCodeRepository.findAllByOwnerIdAndRevokedAtIsNull(PATIENT_ID)).willReturn(List.of(fixed));
+        given(inviteCodeRepository.existsByCode(any())).willReturn(false);
+        given(inviteCodeRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
+
+        InviteCodeCreateResponse response = service.createInviteCode(PATIENT_ID);
+
+        assertThat(fixed.getRevokedAt()).isNotNull();
+        assertThat(response.code()).matches("^[A-HJ-NP-Z2-9]{8}$");
+        assertThat(response.isFixed()).isFalse();
+        assertThat(Duration.between(OffsetDateTime.now(), response.expiresAt()))
+            .isBetween(Duration.ofDays(7).minusMinutes(1), Duration.ofDays(7));
+        assertThat(response.expiresAt().getOffset().getTotalSeconds()).isEqualTo(9 * 3600);
+    }
+
+    @Test
+    @DisplayName("만든 코드가 이미 있으면 다시 만든다")
+    void createInviteCodeRetriesOnDuplicate() {
+        given(inviteCodeRepository.findAllByOwnerIdAndRevokedAtIsNull(PATIENT_ID)).willReturn(List.of());
+        given(inviteCodeRepository.existsByCode(any())).willReturn(true, false);
+        given(inviteCodeRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
+
+        assertThat(service.createInviteCode(PATIENT_ID).code()).hasSize(8);
     }
 
     @Test
