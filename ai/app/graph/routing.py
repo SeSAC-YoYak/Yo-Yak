@@ -1,9 +1,9 @@
-"""주제/의도 표와 조건 분기 함수
+"""주제/의도/담당 Agent 표와 조건 분기 함수
 
-주제별 담당 의도는 '상담 라우팅 Agent'의 질문 주제 표를 따른다
+주제별 담당 의도와 Agent는 '상담 라우팅 Agent'의 질문 주제 표를 따른다
 """
 
-from app.graph.state import ChatState, GuardVerdict
+from app.graph.state import Agent, ChatState, GuardVerdict
 from app.schemas.chat import Intent, Topic
 
 # 주제마다 그 주제 안에서 답하는 의도
@@ -38,19 +38,47 @@ TOPIC_DEFAULT_INTENT: dict[Topic, Intent] = {
     Topic.OTHER: Intent.GENERAL,
 }
 
-# 확인 카드로 돌려주는 의도
-ACTION_INTENTS = frozenset(
-    {
-        Intent.RECORD_DOSE,
-        Intent.CORRECT_DOSE,
-        Intent.UPDATE_MEDICATION,
-        Intent.STOP_MEDICATION,
-    }
-)
+# 의도마다 담당 Agent ('상담 라우팅 Agent' 질문 주제와 담당 Agent 표)
+INTENT_AGENT: dict[Intent, Agent] = {
+    # 약 등록·바꾸기·그만 먹기
+    Intent.REGISTER_MEDICATION: Agent.GUIDE,  # 정책정의서 4번: [약 추가하기] 안내
+    Intent.UPDATE_MEDICATION: Agent.DOSE_RECORD,
+    Intent.STOP_MEDICATION: Agent.DOSE_RECORD,
+    # 먹었어요 기록
+    Intent.RECORD_DOSE: Agent.DOSE_RECORD,
+    Intent.CORRECT_DOSE: Agent.DOSE_RECORD,
+    # 같이 먹어도 돼요?
+    Intent.COMBINATION_CHECK: Agent.COMBINATION,
+    Intent.ALCOHOL_CHECK: Agent.COMBINATION,
+    # 더 먹어도 돼요?
+    Intent.EXTRA_DOSE_CHECK: Agent.EXTRA_DOSE,
+    # 몸이 안 좋아요
+    Intent.SYMPTOM_INQUIRY: Agent.SYMPTOM,
+    Intent.SIDE_EFFECT_REPORT: Agent.SIDE_EFFECT,
+    # 기타
+    Intent.DRUG_INFO: Agent.INFO_SEARCH,
+    Intent.DISEASE_INFO: Agent.INFO_SEARCH,
+    Intent.GENERAL: Agent.INFO_SEARCH,
+    # 어느 주제에서든
+    Intent.RECOMMENDATION: Agent.GUIDE,
+    Intent.UNKNOWN: Agent.GUIDE,
+}
 
-# 검색 없이 고정 안내로 답하는 의도
-GUIDE_INTENTS = frozenset(
-    {Intent.REGISTER_MEDICATION, Intent.RECOMMENDATION, Intent.UNKNOWN}
+# 담당 Agent마다 처음 들어가는 노드
+# 4주차부터 Agent별 단계(예: 추가 복용의 하루 최대 용량 비교)가 생기면 여기만 바꾼다
+AGENT_ENTRY_NODES: dict[Agent, str] = {
+    Agent.GUIDE: "reply_guide",
+    Agent.DOSE_RECORD: "propose_action",
+    Agent.COMBINATION: "plan_retrieval",
+    Agent.EXTRA_DOSE: "plan_retrieval",
+    Agent.SYMPTOM: "plan_retrieval",
+    Agent.SIDE_EFFECT: "plan_retrieval",
+    Agent.INFO_SEARCH: "plan_retrieval",
+}
+
+# 확인 카드로 돌려주는 의도 = 복약 기록·변경 Agent가 맡는 의도
+ACTION_INTENTS = frozenset(
+    intent for intent, agent in INTENT_AGENT.items() if agent == Agent.DOSE_RECORD
 )
 
 
@@ -74,14 +102,14 @@ def route_after_guard(state: ChatState) -> str:
 
 
 def route_after_topic(state: ChatState) -> str:
-    if state.get("response_type") is not None:  # 주제 이탈 안내
+    # 주제 이탈 안내면 담당 Agent를 고르지 않고 끝낸다
+    if state.get("response_type") is not None:
         return "build_response"
-    intent = state["intent"]
-    if intent in GUIDE_INTENTS:
-        return "reply_guide"
-    if intent in ACTION_INTENTS:
-        return "propose_action"
-    return "plan_retrieval"
+    return "select_agent"
+
+
+def route_to_agent(state: ChatState) -> str:
+    return AGENT_ENTRY_NODES[state["agent"]]
 
 
 def route_after_retrieval(state: ChatState) -> str:

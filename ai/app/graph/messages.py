@@ -39,6 +39,18 @@ TOPIC_LABELS: dict[Topic, str] = {
     Topic.OTHER: "기타",
 }
 
+# [임시] 상담 라우팅 Agent 예외 상황: 의도를 판단하기 어려우면 고른 주제에 맞춰 되묻는다
+CLARIFY_REPLIES: dict[Topic, str] = {
+    Topic.MANAGE_MED: (
+        "새 약 등록, 복용 시간·양 바꾸기, 그만 먹기 중 어떤 건지 말씀해 주세요."
+    ),
+    Topic.RECORD_DOSE: "어떤 약을 언제 드셨는지 말씀해 주세요.",
+    Topic.COMBINATION: "같이 드시려는 약 이름을 알려 주세요.",
+    Topic.EXTRA_DOSE: "더 드시려는 약 이름을 알려 주세요.",
+    Topic.SYMPTOM: "어디가 어떻게 불편하신지 말씀해 주세요.",
+    Topic.OTHER: CLARIFY_REPLY,
+}
+
 
 def off_topic_reply(suggested: Topic) -> str:
     """[임시] 정책정의서 4번: 고른 주제와 다른 질문이면 답하지 않고 맞는 주제로 바꾸도록 안내."""
