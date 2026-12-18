@@ -26,17 +26,17 @@ from app.graph.adapters.stubs import (
     EvidenceEchoAnswerWriter,
     NoActionPlanner,
     NoQueryPlanner,
-    PassGuardrail,
     PassThroughMasker,
     SubstringVerifier,
     TopicDefaultIntentClassifier,
 )
+from app.guardrail.input_guard import RuleGuardrail
 
 
 @dataclass(frozen=True)
 class ChatDeps:
     masker: Masker = field(default_factory=PassThroughMasker)
-    guardrail: Guardrail = field(default_factory=PassGuardrail)
+    guardrail: Guardrail = field(default_factory=RuleGuardrail)
     intent_classifier: IntentClassifier = field(
         default_factory=TopicDefaultIntentClassifier
     )

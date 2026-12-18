@@ -1,0 +1,162 @@
+"""GRD-01 규칙 파일(data/guardrail/*.yaml)을 읽고 문장과 맞춰 본다.
+
+규칙 내용은 YAML에 두고(GRD-01 명세 '위험 증상 목록은 /data의 YAML로 관리'), 여기는 읽기와 비교만 한다.
+- 띄어쓰기를 빼고 비교한다. 70대 사용자는 "죽고싶어", "숨쉬기"처럼 붙여 쓰는 일이 많다.
+- all_of의 묶음마다 단어가 하나씩 있어야 맞는다. window가 있으면 그 단어들이 window 글자 안에 모여 있어야 한다.
+- exclude 단어가 하나라도 있으면 맞지 않는다 (감정·관용 표현).
+"""
+
+import itertools
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+RULES_DIR = Path(__file__).resolve().parents[3] / "data" / "guardrail"
+DANGER_FILE = RULES_DIR / "danger_symptoms.yaml"
+REFUSAL_FILE = RULES_DIR / "refusal_questions.yaml"
+
+# 위험 등급. 한 문장에 여러 개가 걸리면 앞쪽 등급으로 답한다 (A > S > B)
+LEVEL_PRIORITY = ("A", "S", "B")
+REFUSAL_REASONS = ("DIAGNOSIS", "RX_DOSE_CHANGE", "RX_STOP_DECISION")
+
+_SPACES = re.compile(r"\s+")
+
+
+def normalize(text: str) -> str:
+    """띄어쓰기를 빼고, 전각 물음표를 반각으로 바꾼다."""
+    return _SPACES.sub("", text).replace("？", "?").lower()
+
+
+@dataclass(frozen=True)
+class Pattern:
+    groups: tuple[tuple[str, ...], ...]  # 묶음마다 단어 하나씩 있어야 맞는다
+    window: int | None = None
+    exclude: tuple[str, ...] = ()
+    level: str | None = None  # 위험 증상만 쓴다
+
+    def matches(self, text: str) -> bool:
+        """text는 normalize를 거친 문장이다."""
+        if any(word in text for word in self.exclude):
+            return False
+        spans = [_spans(text, group) for group in self.groups]
+        if not all(spans):
+            return False
+        if self.window is None or len(spans) == 1:
+            return True
+        # 묶음마다 하나씩 골라, 처음 단어 시작부터 마지막 단어 끝까지가 window 안이면 맞는다
+        return any(
+            max(end for _, end in combo) - min(start for start, _ in combo)
+            <= self.window
+            for combo in itertools.product(*spans)
+        )
+
+
+@dataclass(frozen=True)
+class DangerSymptom:
+    code: str
+    name: str
+    patterns: tuple[Pattern, ...]
+    exclude: tuple[str, ...] = ()
+
+    def match_level(self, text: str) -> str | None:
+        """맞은 패턴 중 가장 높은 등급. 안 맞으면 None."""
+        if any(word in text for word in self.exclude):
+            return None
+        levels = {p.level for p in self.patterns if p.matches(text)}
+        return next((level for level in LEVEL_PRIORITY if level in levels), None)
+
+
+@dataclass(frozen=True)
+class RefusalRule:
+    reason: str
+    patterns: tuple[Pattern, ...]
+    exclude: tuple[str, ...] = ()
+
+    def matches(self, text: str) -> bool:
+        if any(word in text for word in self.exclude):
+            return False
+        return any(p.matches(text) for p in self.patterns)
+
+
+@dataclass(frozen=True)
+class DangerRules:
+    replies: dict[str, str]  # 등급 → 안내 문구
+    symptoms: tuple[DangerSymptom, ...]
+
+
+@dataclass(frozen=True)
+class RefusalRules:
+    reply: str
+    rules: tuple[RefusalRule, ...]
+
+
+def _spans(text: str, words: tuple[str, ...]) -> list[tuple[int, int]]:
+    return [
+        (match.start(), match.start() + len(word))
+        for word in words
+        for match in re.finditer(re.escape(word), text)
+    ]
+
+
+def _words(raw: Any) -> tuple[str, ...]:
+    return tuple(normalize(str(word)) for word in raw or ())
+
+
+def _pattern(raw: dict[str, Any], *, needs_level: bool) -> Pattern:
+    groups = tuple(_words(group) for group in raw["all_of"])
+    if not groups or not all(groups):
+        raise ValueError(f"all_of가 비었다: {raw}")
+    level = raw.get("level")
+    if needs_level and level not in LEVEL_PRIORITY:
+        raise ValueError(f"알 수 없는 등급: {level}")
+    window = raw.get("window")
+    return Pattern(
+        groups=groups,
+        window=int(window) if window is not None else None,
+        exclude=_words(raw.get("exclude")),
+        level=level,
+    )
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
+@lru_cache
+def load_danger_rules(path: Path = DANGER_FILE) -> DangerRules:
+    raw = _load_yaml(path)
+    replies = {level: str(raw["replies"][level]) for level in LEVEL_PRIORITY}
+    symptoms = tuple(
+        DangerSymptom(
+            code=item["code"],
+            name=item["name"],
+            exclude=_words(item.get("exclude")),
+            patterns=tuple(_pattern(p, needs_level=True) for p in item["patterns"]),
+        )
+        for item in raw["symptoms"]
+    )
+    return DangerRules(replies=replies, symptoms=symptoms)
+
+
+@lru_cache
+def load_refusal_rules(path: Path = REFUSAL_FILE) -> RefusalRules:
+    raw = _load_yaml(path)
+    rules = []
+    for item in raw["rules"]:
+        if item["reason"] not in REFUSAL_REASONS:
+            raise ValueError(f"알 수 없는 거절 사유: {item['reason']}")
+        rules.append(
+            RefusalRule(
+                reason=item["reason"],
+                exclude=_words(item.get("exclude")),
+                patterns=tuple(
+                    _pattern(p, needs_level=False) for p in item["patterns"]
+                ),
+            )
+        )
+    return RefusalRules(reply=str(raw["reply"]), rules=tuple(rules))
