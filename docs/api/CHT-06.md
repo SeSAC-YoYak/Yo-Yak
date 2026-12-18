@@ -96,7 +96,7 @@ URL: /ai/v1/chat
     "sources": [{ "itemSeq": "200000001", "itemName": "○○정", "sourceName": "식약처 DUR 성분정보", "section": "성분" }],
     "cards": [],
     "actionCard": null,
-    "traceId": "lf-8f2c..."
+    "traceId": "8b82c496965aacf3468b183af98d78af"
   }
 }
 ```
@@ -108,7 +108,7 @@ URL: /ai/v1/chat
 | responseType | String | Y | CHT-02와 같은 값 |
 | content / sources / cards | - | Y | CHT-02 reply와 같은 구조 |
 | actionCard | Object | N | 확인 카드 (12/14 회의 결정, 이름 `proposedAction` → `actionCard`). `{ actionType, medicationId, payload, warnings }`. 한 답변에 최대 1장: 요청이 여럿이면 첫 요청만 카드로 내고 나머지는 이어서 묻는다. actionType은 RECORD_DOSE / CORRECT_DOSE / UPDATE_MEDICATION / STOP_MEDICATION (REGISTER_MEDICATION은 Could). `medicationId`는 대상 약이고, 회차·복용 시간 같은 나머지 대상은 `payload`에 넣는다. `payload`는 종류별 구조로 바뀌기 전(`before`)·후(`after`) 값을 담는다(저장값 = 표시값). 카드 문구는 AI가 쓰지 않고 메인 서버가 종류별 문구 틀로 만든다. `warnings`는 카드에 보여줄 주의(예: 하루 최대 용량에 가까움). 메인 서버가 `chat_action`(PENDING)으로 저장하고 actionId를 붙여 프론트에 전달. REGISTER_MEDICATION이면 상담에서 SAF-01로 확인한 itemSeq 목록을 payload에 담고, 메인 서버가 이것으로 확인 토큰을 발급해 함께 저장한다. 안전 확인에 실패했으면 등록 카드를 만들지 않는다 (12/9 결정) |
-| traceId | String | N | Langfuse 추적 ID |
+| traceId | String | N | Langfuse 추적 ID. 앞에 붙는 말 없이 영문 소문자·숫자 32자리. Langfuse 키가 없으면 null |
 
 ### Status Code · 예외 상황
 

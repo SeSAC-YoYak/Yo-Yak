@@ -1,10 +1,10 @@
-"""OpenAI로 질문을 나누고 답변을 쓰는 어댑터
+"""OpenAI로 의도를 고르고, 질문을 나누고, 답변을 쓰는 어댑터
 
-OpenAI는 app/clients/ 공통 모듈로만 부른다 (코드 컨벤션 6번). 프롬프트는 app/prompts/ 파일.
-공통 모듈에 넘기는 곳 (ai/README.md 8-9):
+OpenAI는 app/clients/ 공통 모듈로만 부른다. 프롬프트는 app/prompts/ 파일
+공통 모듈에 넘기는 곳:
 - user_input: 사용자 질문. 공통 모듈이 마스킹한다
 - history: 최근 대화. 공통 모듈이 마스킹한다
-- context: 의도·먹는 약·근거. 근거 원문이 바뀌지 않게 통째로 마스킹하지 않고,
+- context: 고른 주제·의도·먹는 약·근거. 근거 원문이 바뀌지 않게 통째로 마스킹하지 않고,
   사용자가 직접 쓴 처방 이름만 mask_text를 거친다
 """
 
@@ -16,17 +16,22 @@ from pydantic import BaseModel, Field
 
 from app.clients.masking import mask_text
 from app.clients.openai_client import ChatTurn, parse_structured
+from app.graph.messages import TOPIC_LABELS
+from app.graph.routing import TOPIC_INTENTS
 from app.graph.state import Evidence, RetrievalRoute, SubQuestion
-from app.schemas.chat import ChatRequest, HistoryItem, Intent
+from app.schemas.chat import ChatRequest, HistoryItem, Intent, Topic
 
 PROMPT_DIR = Path(__file__).resolve().parents[2] / "prompts"
 
 # [임시] 호출마다 제한 시간(초). 상담 전체 10초(NFR-007) 안에 의도 분류·검색·검증 시간을 남긴다.
-# 질문 분해는 실패해도 기본 경로로 돌아가므로 짧게 둔다. 실제 모델로 재 보고 조정한다
+# 의도 분류·질문 분해는 실패해도 주제 기본 의도·기본 경로로 돌아가므로 짧게 둔다.
+# 실제 모델로 재 보고 조정한다
+INTENT_TIMEOUT_SECONDS = 2.0
 PLAN_TIMEOUT_SECONDS = 2.0
 ANSWER_TIMEOUT_SECONDS = 5.0
 
-# 질문 분해에 넘기는 최근 대화 수 (되묻기에 대한 답을 이어 이해하는 데만 쓴다)
+# 의도 분류·질문 분해에 넘기는 최근 대화 수 (되묻기에 대한 답을 이어 이해하는 데만 쓴다)
+INTENT_HISTORY_SIZE = 4
 PLAN_HISTORY_SIZE = 4
 # [임시] 답변 생성에 넘기는 근거 개수 (프롬프트 길이·응답 시간)
 MAX_ANSWER_EVIDENCE = 8
@@ -44,6 +49,44 @@ def load_prompt(name: str) -> str:
 
 def _to_turns(history: list[HistoryItem]) -> list[ChatTurn]:
     return [ChatTurn(role=CHAT_ROLES[h.role], content=h.content) for h in history]
+
+
+# ---------------------------------------------------------------- 의도 분류
+
+
+class IntentResult(BaseModel):
+    """Structured Outputs 형식. Intent 값 중 하나만 고를 수 있다."""
+
+    intent: Intent
+
+
+def _intent_context(topic: Topic) -> str:
+    # 주제별 의도는 routing.TOPIC_INTENTS에서 읽어 프롬프트와 표가 어긋나지 않게 한다
+    intents = ", ".join(i.value for i in Intent if i in TOPIC_INTENTS[topic])
+    return (
+        f"[고른 주제] {topic.value} ({TOPIC_LABELS[topic]})\n[이 주제의 의도] {intents}"
+    )
+
+
+class LlmIntentClassifier:
+    """고른 주제를 참고해 의도 하나를 고른다.
+
+    다른 주제의 의도도 고를 수 있다. 그래야 check_topic_match가 주제 바꾸기를 안내한다.
+    OpenAI 실패는 DependencyUnavailableError로 올라가고, 그래프가 주제 기본 의도로 대신한다.
+    """
+
+    async def classify(
+        self, text: str, topic: Topic, history: list[HistoryItem]
+    ) -> Intent:
+        result = await parse_structured(
+            instructions=load_prompt("classify_intent"),
+            schema=IntentResult,
+            user_input=text,
+            context=_intent_context(topic),
+            history=_to_turns(history[-INTENT_HISTORY_SIZE:]),
+            timeout=INTENT_TIMEOUT_SECONDS,
+        )
+        return result.intent
 
 
 # ---------------------------------------------------------------- 질문 분해

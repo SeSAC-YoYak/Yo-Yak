@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from app.graph.adapters.base import GuardrailResult, SafetyCheckOutcome, VerifyResult
+from app.graph.routing import TOPIC_DEFAULT_INTENT
 from app.graph.state import Evidence, GuardVerdict, SubQuestion
 from app.schemas.chat import (
     ActionCard,
@@ -16,16 +17,6 @@ from app.schemas.chat import (
     Profile,
     Topic,
 )
-
-# 주제를 고른 것만으로 정하는 임시 의도. 약 관리(MANAGE_MED)는 종류가 여럿이라 되묻는다
-TOPIC_DEFAULT_INTENT: dict[Topic, Intent] = {
-    Topic.MANAGE_MED: Intent.UNKNOWN,
-    Topic.RECORD_DOSE: Intent.RECORD_DOSE,
-    Topic.COMBINATION: Intent.COMBINATION_CHECK,
-    Topic.EXTRA_DOSE: Intent.EXTRA_DOSE_CHECK,
-    Topic.SYMPTOM: Intent.SYMPTOM_INQUIRY,
-    Topic.OTHER: Intent.GENERAL,
-}
 
 # GRD-02 설명의 금지 표현 + SAF-03의 '마셔도 돼요' (정책정의서 4번, NFR-006)
 FORBIDDEN_PHRASES = ("먹어도 돼요", "이 약 드세요", "마셔도 돼요")
@@ -55,7 +46,10 @@ class PassGuardrail:
 
 
 class TopicDefaultIntentClassifier:
-    """고른 주제로만 의도를 정한다. 12/16 의도 분류(Function calling)로 교체."""
+    """고른 주제로만 의도를 정한다. OpenAI 없이 그래프를 돌릴 때 쓴다.
+
+    실제 분류는 llm.LlmIntentClassifier
+    """
 
     async def classify(
         self, text: str, topic: Topic, history: list[HistoryItem]

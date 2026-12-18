@@ -8,6 +8,7 @@ from app.clients.openai_client import close_openai_client
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_config import setup_logging
+from app.core.tracing import shutdown_langfuse
 from app.routers import chat, health
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,10 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """서버가 종료될 때 외부 연결을 닫는다. 쓰지 않은 클라이언트는 만들지 않는다."""
+    """서버가 종료될 때 외부 연결을 닫고 남은 Langfuse 기록을 보낸다.
+
+    쓰지 않은 클라이언트는 만들지 않는다.
+    """
     try:
         yield
     finally:
@@ -23,6 +27,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await close_openai_client()
         except Exception as exc:  # noqa: BLE001 - 연결 닫기 실패가 서버 종료를 막지 않게 한다
             logger.warning("OpenAI 클라이언트 종료 실패: type=%s", type(exc).__name__)
+        try:
+            shutdown_langfuse()
+        except Exception as exc:  # noqa: BLE001 - 기록 전송 실패가 서버 종료를 막지 않게 한다
+            logger.warning("Langfuse 종료 실패: type=%s", type(exc).__name__)
 
 
 def create_app() -> FastAPI:

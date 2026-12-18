@@ -7,7 +7,6 @@
 | --- | --- | --- | --- |
 | Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
 | Guardrail | GRD-01 guardrail.check_input() | 김성은 | 12/15 위험 증상 목록 이후 |
-| IntentClassifier | 의도 분류 (Function calling) | 김규리 | 12/16 |
 | DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/16 하이브리드 검색 이후 |
 | SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
 | AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |
@@ -15,6 +14,7 @@
 | Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
 | ActionPlanner | 확인 카드 payload (CHT-04와 맞춤) | 김규리 | 5주차 말로 복용 체크 |
 | QueryPlanner | 질문 분해·경로 선택 (에이전트형 RAG) | 김규리 | 12/15 |
+| IntentClassifier | 의도 분류 (clients/ Structured Outputs + prompts/) | 김규리 | 12/16 |
 """
 
 from dataclasses import dataclass
