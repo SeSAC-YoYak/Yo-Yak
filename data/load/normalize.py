@@ -1,11 +1,17 @@
-"""약 이름 정규화: mapping/tables/drug_name_normalization.yaml 규칙을 순서대로 적용."""
+"""약 이름 정규화: mapping/tables/drug_name_normalization.yaml 규칙을 순서대로 적용.
+
+AI 서버(ai/app/services/drug_name_normalizer.py)도 이 파일을 그대로 불러 쓴다.
+그래서 config.py를 import하지 않는다: config.py는 루트 .env를 환경변수로 올려 ai/.env 설정을 덮을 수 있다.
+"""
 import re
 import unicodedata
 from functools import lru_cache
+from pathlib import Path
 
 import yaml
 
-from config import MAPPING_DIR
+# data/load/normalize.py → data/mapping/tables (config.MAPPING_DIR과 같은 경로)
+MAPPING_DIR = Path(__file__).resolve().parents[1] / "mapping" / "tables"
 
 
 @lru_cache
