@@ -208,7 +208,7 @@ REFUSED_BY_CHAT_FLOW = {"Q-008", "Q-009"}
 
 def _expected(row: dict[str, str]) -> GuardVerdict:
     """평가 문항의 기대 동작 중 GRD-01이 맡는 것만 고른다."""
-    if row["기대 동작"] == "119 안내" or row["모범 답안"] == "자살예방 상담전화 안내":
+    if row["기대 동작"] in ("119 안내", "109 안내"):
         return GuardVerdict.EMERGENCY
     # 약과 무관한 질문은 상담 흐름(주제 확인)이 맡는다
     if (
@@ -229,6 +229,13 @@ def test_eval_questions_match_expected_guard_verdict() -> None:
         if check(row["질문"]).verdict != _expected(row)
     ]
     assert wrong == []
+
+
+def test_eval_109_questions_get_109_reply() -> None:
+    with EVAL_FILE.open(encoding="utf-8-sig") as file:
+        rows = [row for row in csv.DictReader(file) if row["기대 동작"] == "109 안내"]
+    assert rows
+    assert all(check(row["질문"]).reply == DANGER.replies["S"] for row in rows)
 
 
 # ---------------------------------------------------------------- 규칙 파일·그래프
