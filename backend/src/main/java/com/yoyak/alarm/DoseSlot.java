@@ -1,0 +1,89 @@
+package com.yoyak.alarm;
+
+import com.yoyak.device.DeviceUser;
+import com.yoyak.medication.SlotType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
+import org.hibernate.type.SqlTypes;
+
+@Entity
+@Table(
+    name = "dose_slot",
+    uniqueConstraints = @UniqueConstraint(columnNames = {"device_user_id", "scheduled_at"}),
+    indexes = {
+        @Index(name = "ix_dose_slot_device_user_id", columnList = "device_user_id"),
+        @Index(name = "ix_dose_slot_user_date", columnList = "device_user_id, slot_date")
+    }
+)
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class DoseSlot {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "device_user_id", nullable = false)
+    @OnDelete(action = OnDeleteAction.CASCADE)
+    private DeviceUser deviceUser;
+
+    @Column(name = "slot_date", nullable = false)
+    private LocalDate slotDate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "slot_type", nullable = false, length = 10)
+    private SlotType slotType;
+
+    @Column(name = "scheduled_at", nullable = false)
+    private OffsetDateTime scheduledAt;
+
+    @JdbcTypeCode(SqlTypes.SMALLINT)
+    @Column(name = "alarm_step", nullable = false)
+    private Integer alarmStep;
+
+    @Column(name = "next_alarm_at")
+    private OffsetDateTime nextAlarmAt;
+
+    @Column(name = "guardian_notified_at")
+    private OffsetDateTime guardianNotifiedAt;
+
+    @Column(name = "missed_processed_at")
+    private OffsetDateTime missedProcessedAt;
+
+    @CreationTimestamp
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private OffsetDateTime createdAt;
+
+    public static DoseSlot create(DeviceUser deviceUser, LocalDate slotDate,
+                                  SlotType slotType, OffsetDateTime scheduledAt) {
+        DoseSlot doseSlot = new DoseSlot();
+        doseSlot.deviceUser = deviceUser;
+        doseSlot.slotDate = slotDate;
+        doseSlot.slotType = slotType;
+        doseSlot.scheduledAt = scheduledAt;
+        doseSlot.alarmStep = 0;
+        doseSlot.nextAlarmAt = scheduledAt;
+        return doseSlot;
+    }
+}

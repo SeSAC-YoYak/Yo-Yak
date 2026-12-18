@@ -29,6 +29,23 @@ class RetrievalRoute(StrEnum):
     MY_RECORD = "MY_RECORD"
 
 
+class Agent(StrEnum):
+    """담당 Agent ('상담 라우팅 Agent' 질문 주제와 담당 Agent 표)
+
+    그래프 안에서 분기·로그에만 쓰고 CHT-06 응답에는 넣지 않는다
+    """
+
+    DOSE_RECORD = "DOSE_RECORD"  # 복약 기록·변경 Agent (확인 카드)
+    COMBINATION = "COMBINATION"  # 병용 확인 Agent (음주 질문 포함)
+    EXTRA_DOSE = "EXTRA_DOSE"  # 추가 복용 Agent
+    SYMPTOM = "SYMPTOM"  # 증상 문의 Agent
+    SIDE_EFFECT = "SIDE_EFFECT"  # 부작용 문의 Agent (기록하지 않음)
+    INFO_SEARCH = "INFO_SEARCH"  # 약 정보·질병 검색 Agent (Should)
+    # 담당 Agent 없이 고정 문구로 답한다 (등록 안내, 추천 거절, 되묻기)
+    # 대화형 약 등록 Agent는 Could라 그 전까지 등록 요청도 여기서 안내한다
+    GUIDE = "GUIDE"
+
+
 @dataclass(frozen=True)
 class SubQuestion:
     """질문 분해 결과 하나. 경로마다 필요한 값만 채운다."""
@@ -65,8 +82,9 @@ class ChatState(TypedDict, total=False):
     masked_content: str
     # 위험 증상·답변 범위 (GRD-01)
     guard_verdict: GuardVerdict
-    # 의도 분류·주제 확인
+    # 의도 분류·주제 확인, 담당 Agent
     intent: Intent
+    agent: Agent
     # 질문 분해 및 경로 선택, 근거
     sub_questions: list[SubQuestion]
     evidence: list[Evidence]

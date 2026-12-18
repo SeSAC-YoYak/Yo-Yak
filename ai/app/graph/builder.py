@@ -2,10 +2,14 @@
 
 START → mask_input → check_danger_symptom ─(EMERGENCY·REFUSE)──────────────────────────┐
                          └(PASS) → classify_intent → check_topic_match ─(OFF_TOPIC)────┤
-                                     ├→ reply_guide (등록 안내·추천 거절·되묻기) ───────┤
-                                     ├→ propose_action (확인 카드 4종) ─────────────────┤
-                                     └→ plan_retrieval → retrieve_evidence ─(근거 없음)─┤
-                                          └→ generate_answer → verify_evidence ────────┴→ build_response → END
+                                     └→ select_agent (담당 Agent)                       │
+                                          ├→ reply_guide (GUIDE) ──────────────────────┤
+                                          ├→ propose_action (DOSE_RECORD) ─────────────┤
+                                          └→ plan_retrieval (그 밖의 Agent)             │
+                                               → retrieve_evidence ─(근거 없음)─────────┤
+                                               → generate_answer → verify_evidence ────┴→ build_response → END
+
+담당 Agent별 첫 노드는 routing.AGENT_ENTRY_NODES
 """
 
 from functools import lru_cache
@@ -23,11 +27,18 @@ from app.graph.nodes.answer import (
 )
 from app.graph.nodes.guard import check_danger_symptom, mask_input
 from app.graph.nodes.respond import build_response
-from app.graph.nodes.route import check_topic_match, classify_intent, reply_guide
+from app.graph.nodes.route import (
+    check_topic_match,
+    classify_intent,
+    reply_guide,
+    select_agent,
+)
 from app.graph.routing import (
+    AGENT_ENTRY_NODES,
     route_after_guard,
     route_after_retrieval,
     route_after_topic,
+    route_to_agent,
 )
 from app.graph.state import ChatState
 
@@ -39,6 +50,7 @@ def build_chat_graph() -> CompiledStateGraph:
     graph.add_node("check_danger_symptom", check_danger_symptom)
     graph.add_node("classify_intent", classify_intent)
     graph.add_node("check_topic_match", check_topic_match)
+    graph.add_node("select_agent", select_agent)
     graph.add_node("reply_guide", reply_guide)
     graph.add_node("propose_action", propose_action)
     graph.add_node("plan_retrieval", plan_retrieval)
@@ -58,7 +70,12 @@ def build_chat_graph() -> CompiledStateGraph:
     graph.add_conditional_edges(
         "check_topic_match",
         route_after_topic,
-        ["build_response", "reply_guide", "propose_action", "plan_retrieval"],
+        ["build_response", "select_agent"],
+    )
+    graph.add_conditional_edges(
+        "select_agent",
+        route_to_agent,
+        sorted(set(AGENT_ENTRY_NODES.values())),
     )
     graph.add_edge("reply_guide", "build_response")
     graph.add_edge("propose_action", "build_response")
