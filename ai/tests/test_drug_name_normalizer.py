@@ -68,7 +68,7 @@ def test_import_does_not_leave_config_module() -> None:
     assert run_python(code) == "False"
 
 
-def test_import_restores_existing_config_module() -> None:
+def test_import_keeps_existing_config_module() -> None:
     """data/load 스크립트가 ai 코드를 불러 쓸 때 그쪽 config가 바뀌면 안 된다."""
     code = (
         "import sys, types; mine = types.ModuleType('config'); sys.modules['config'] = mine; "

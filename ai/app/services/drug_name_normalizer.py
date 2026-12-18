@@ -7,11 +7,9 @@ drug.item_name_norm은 data/load/normalize.py로 만든 값이다. 검색어도 
 - 규칙: data/mapping/tables/drug_name_normalization.yaml
 """
 
-import sys
 from collections.abc import Callable
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from types import ModuleType
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 NORMALIZE_FILE = DATA_DIR / "load" / "normalize.py"
@@ -21,23 +19,13 @@ MAPPING_DIR = DATA_DIR / "mapping" / "tables"
 def _load_normalize_function() -> Callable[[str], str]:
     """data/load/normalize.py의 normalize_drug_name을 가져온다.
 
-    normalize.py는 `from config import MAPPING_DIR`로 data/load/config.py를 읽는데, 그 파일은 루트 .env를
-    환경변수로 올려 ai/.env 값을 덮을 수 있다. 그래서 읽는 동안에만 MAPPING_DIR만 있는 config로 바꿔 둔다.
+    data/load는 패키지가 아니라서 파일 경로로 읽는다. normalize.py는 config.py(루트 .env를
+    환경변수로 올림)를 import하지 않고 자기 위치에서 매핑표 경로를 찾는다 (#48).
+    그래서 AI 서버 설정(ai/.env)이 바뀌지 않는다. 테스트가 이 동작을 지킨다.
     """
     spec = spec_from_file_location("yoyak_data_normalize", NORMALIZE_FILE)
     module = module_from_spec(spec)
-
-    config = ModuleType("config")
-    config.MAPPING_DIR = MAPPING_DIR
-    previous = sys.modules.get("config")
-    sys.modules["config"] = config
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        if previous is None:
-            del sys.modules["config"]
-        else:
-            sys.modules["config"] = previous
+    spec.loader.exec_module(module)
     return module.normalize_drug_name
 
 
