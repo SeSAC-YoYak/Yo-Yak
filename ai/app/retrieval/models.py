@@ -1,4 +1,5 @@
 """검색(SRC-01) 입력 필터와 결과 조각. 키워드·벡터 검색이 같은 형식을 쓴다."""
+
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -15,8 +16,8 @@ class SourceType(StrEnum):
 class SearchType(StrEnum):
     """SRC-01 searchType"""
 
-    AUTO = "AUTO"        # 키워드 + 벡터. 약 이름이 보이면 키워드 가중치를 높인다
-    NAME = "NAME"        # 키워드만 (임베딩 실패 때도 이 값으로 표시)
+    AUTO = "AUTO"  # 키워드 + 벡터. 약 이름이 보이면 키워드 가중치를 높인다
+    NAME = "NAME"  # 키워드만 (임베딩 실패 때도 이 값으로 표시)
     SYMPTOM = "SYMPTOM"  # 키워드(증상→효능 확장) + 벡터
 
 
@@ -36,7 +37,7 @@ SOURCE_NAMES = {
 class SearchFilters:
     """SRC-01 filters. 빈 값은 '거르지 않음'이다."""
 
-    etc_otc: str | None = None              # OTC / ETC. 증상 문의는 OTC만
+    etc_otc: str | None = None  # OTC / ETC. 증상 문의는 OTC만
     item_seqs: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
     source_types: tuple[str, ...] = ()
@@ -52,7 +53,7 @@ class ChunkHit:
     etc_otc: str
     source_type: SourceType
     section: str
-    content: str        # 맥락 접두어 제외 (SRC-01)
+    content: str  # 맥락 접두어 제외 (SRC-01)
     score: float
 
     @property

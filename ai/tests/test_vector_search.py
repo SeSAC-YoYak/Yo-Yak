@@ -4,6 +4,7 @@ DB·OpenAI 없이 도는 단위 테스트 + 로컬 DB가 있을 때만 도는 �
 통합 테스트: SEARCH_TEST_DATABASE_URL에 embedding까지 채운 DB 주소를 넣으면 실행된다.
 OpenAI를 부르지 않도록 검색어 대신 DB에 있는 조각 벡터로 찾는다.
 """
+
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,13 +22,24 @@ from app.retrieval.vector_search import (
     to_vector_literal,
 )
 
-ROW = (10231, "202106092", "타이레놀정500밀리그람(아세트아미노펜)", "OTC", "EASY", "효능", "이 약은 해열…", 0.61)
+ROW = (
+    10231,
+    "202106092",
+    "타이레놀정500밀리그람(아세트아미노펜)",
+    "OTC",
+    "EASY",
+    "효능",
+    "이 약은 해열…",
+    0.61,
+)
 
 
 class FakePool:
     """ConnectionPool 대신. 받은 SQL 인자를 남기고 정해 둔 행을 돌려준다."""
 
-    def __init__(self, rows: list[tuple[Any, ...]] | None = None, error: Exception | None = None) -> None:
+    def __init__(
+        self, rows: list[tuple[Any, ...]] | None = None, error: Exception | None = None
+    ) -> None:
         self.rows = rows or []
         self.error = error
         self.params: dict[str, Any] | None = None
@@ -65,7 +77,12 @@ def test_vector_literal() -> None:
 @pytest.mark.asyncio
 async def test_search_embeds_query_and_passes_filters() -> None:
     pool, embedder = FakePool(rows=[ROW]), FakeEmbedder()
-    filters = SearchFilters(etc_otc="OTC", item_seqs=("202106092",), sections=("효능",), source_types=("EASY",))
+    filters = SearchFilters(
+        etc_otc="OTC",
+        item_seqs=("202106092",),
+        sections=("효능",),
+        source_types=("EASY",),
+    )
     hits = await VectorSearcher(pool, embedder).search("열이 나요", filters, limit=20)  # type: ignore[arg-type]
 
     assert embedder.calls == ["열이 나요"]
@@ -84,7 +101,10 @@ async def test_search_embeds_query_and_passes_filters() -> None:
 @pytest.mark.asyncio
 async def test_blank_query_skips_embedding_and_db() -> None:
     pool, embedder = FakePool(rows=[ROW]), FakeEmbedder()
-    assert await VectorSearcher(pool, embedder).search("  ", SearchFilters(), limit=5) == ()  # type: ignore[arg-type]
+    assert (
+        await VectorSearcher(pool, embedder).search("  ", SearchFilters(), limit=5)
+        == ()
+    )  # type: ignore[arg-type]
     assert embedder.calls == []
     assert pool.params is None
 
@@ -95,7 +115,9 @@ async def test_embedding_error_passes_through_without_db() -> None:
     pool = FakePool(rows=[ROW])
     embedder = FakeEmbedder(error=DependencyUnavailableError("openai"))
     with pytest.raises(DependencyUnavailableError) as exc_info:
-        await VectorSearcher(pool, embedder).search("열이 나요", SearchFilters(), limit=5)  # type: ignore[arg-type]
+        await VectorSearcher(pool, embedder).search(
+            "열이 나요", SearchFilters(), limit=5
+        )  # type: ignore[arg-type]
     assert exc_info.value.dependency == "openai"
     assert pool.params is None
 
@@ -103,15 +125,21 @@ async def test_embedding_error_passes_through_without_db() -> None:
 def test_db_error_becomes_search_unavailable() -> None:
     pool = FakePool(error=psycopg.OperationalError("connection refused"))
     with pytest.raises(DependencyUnavailableError) as exc_info:
-        VectorSearcher(pool, FakeEmbedder()).search_by_vector([0.1], SearchFilters(), limit=5)  # type: ignore[arg-type]
+        VectorSearcher(pool, FakeEmbedder()).search_by_vector(
+            [0.1], SearchFilters(), limit=5
+        )  # type: ignore[arg-type]
     assert exc_info.value.dependency == "search"
 
 
 @pytest.mark.asyncio
-async def test_openai_embedder_masks_and_uses_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_openai_embedder_masks_and_uses_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls: list[dict[str, Any]] = []
 
-    async def fake_embed_texts(texts: list[str], *, timeout: float, mask: bool = True) -> list[list[float]]:
+    async def fake_embed_texts(
+        texts: list[str], *, timeout: float, mask: bool = True
+    ) -> list[list[float]]:
         calls.append({"texts": texts, "timeout": timeout, "mask": mask})
         return [[0.1, 0.2]]
 
@@ -149,7 +177,9 @@ def chunk_vector(pool: Any, item_seq: str, section: str) -> tuple[int, list[floa
 @needs_db
 def test_db_same_vector_is_top_hit(db_pool: Any) -> None:
     chunk_id, vector = chunk_vector(db_pool, NORVASC, "상호작용")
-    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(vector, SearchFilters(), limit=3)  # type: ignore[arg-type]
+    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(
+        vector, SearchFilters(), limit=3
+    )  # type: ignore[arg-type]
     assert hits[0].chunk_id == chunk_id
     assert hits[0].score == pytest.approx(1.0, abs=1e-3)
 
@@ -159,7 +189,9 @@ def test_db_item_filter_fills_limit(db_pool: Any) -> None:
     # 다른 약 조각 벡터로 찾아도 노바스크 조각(13개)만, limit만큼 나와야 한다 (HNSW 반복 탐색)
     _, vector = chunk_vector(db_pool, "202106092", "효능")
     filters = SearchFilters(item_seqs=(NORVASC,))
-    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(vector, filters, limit=10)  # type: ignore[arg-type]
+    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(
+        vector, filters, limit=10
+    )  # type: ignore[arg-type]
     assert len(hits) == 10
     assert all(h.item_seq == NORVASC for h in hits)
 
@@ -169,6 +201,8 @@ def test_db_etc_filter_fills_limit(db_pool: Any) -> None:
     # ETC 조각은 99개뿐이라 HNSW 첫 후보(40개)에 거의 없다
     _, vector = chunk_vector(db_pool, "202106092", "효능")
     filters = SearchFilters(etc_otc="ETC", sections=("부작용",))
-    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(vector, filters, limit=5)  # type: ignore[arg-type]
+    hits = VectorSearcher(db_pool, FakeEmbedder()).search_by_vector(
+        vector, filters, limit=5
+    )  # type: ignore[arg-type]
     assert len(hits) == 5
     assert all(h.etc_otc == "ETC" and h.section == "부작용" for h in hits)

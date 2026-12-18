@@ -4,6 +4,7 @@ DB 없이 도는 단위 테스트 + 로컬 DB가 있을 때만 도는 통합 테
 통합 테스트: SEARCH_TEST_DATABASE_URL에 doc_chunk가 적재된 DB 주소를 넣으면 실행된다
 (예: postgresql://yoyak:yoyak@localhost:5432/yoyak).
 """
+
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,13 +19,24 @@ from app.retrieval.models import SearchFilters, SourceType
 from app.retrieval.query_expansion import QueryExpander
 from app.retrieval.tokenizer import KoreanTokenizer
 
-ROW = (10231, "202106092", "타이레놀정500밀리그람(아세트아미노펜)", "OTC", "EASY", "주의", "술을 마시면…", 0.12)
+ROW = (
+    10231,
+    "202106092",
+    "타이레놀정500밀리그람(아세트아미노펜)",
+    "OTC",
+    "EASY",
+    "주의",
+    "술을 마시면…",
+    0.12,
+)
 
 
 class FakePool:
     """ConnectionPool 대신. 받은 SQL 인자를 남기고 정해 둔 행을 돌려준다."""
 
-    def __init__(self, rows: list[tuple[Any, ...]] | None = None, error: Exception | None = None) -> None:
+    def __init__(
+        self, rows: list[tuple[Any, ...]] | None = None, error: Exception | None = None
+    ) -> None:
         self.rows = rows or []
         self.error = error
         self.params: dict[str, Any] | None = None
@@ -57,14 +69,18 @@ def make_searcher(tokenizer: KoreanTokenizer, pool: FakePool) -> KeywordSearcher
 
 
 def test_build_query_expands_and_adds_brand(tokenizer: KoreanTokenizer) -> None:
-    query = make_searcher(tokenizer, FakePool()).build_query("타이레놀 먹고 술 마셔도 되나요")
+    query = make_searcher(tokenizer, FakePool()).build_query(
+        "타이레놀 먹고 술 마셔도 되나요"
+    )
     assert query.expanded_terms == ("아세트아미노펜",)
     assert {"타이레놀", "술", "아세트아미노펜"} <= set(query.tokens)
-    assert "먹" not in query.tokens            # 불용어
+    assert "먹" not in query.tokens  # 불용어
     assert query.tsquery == " | ".join(query.tokens)
 
 
-def test_brand_token_added_even_when_kiwi_keeps_particle(tokenizer: KoreanTokenizer) -> None:
+def test_brand_token_added_even_when_kiwi_keeps_particle(
+    tokenizer: KoreanTokenizer,
+) -> None:
     # 성분이 많은 브랜드는 성분명 확장 없이 브랜드 토큰만 넣는다
     query = make_searcher(tokenizer, FakePool()).build_query("베아제를 하루에 몇 번")
     assert "베아제" in query.tokens
@@ -79,8 +95,15 @@ def test_symptom_expansion(tokenizer: KoreanTokenizer) -> None:
 
 def test_search_passes_filters_and_maps_rows(tokenizer: KoreanTokenizer) -> None:
     pool = FakePool(rows=[ROW])
-    filters = SearchFilters(etc_otc="OTC", item_seqs=("202106092",), sections=("주의",), source_types=("EASY",))
-    result = make_searcher(tokenizer, pool).search_sync("타이레놀 술", filters, limit=20)
+    filters = SearchFilters(
+        etc_otc="OTC",
+        item_seqs=("202106092",),
+        sections=("주의",),
+        source_types=("EASY",),
+    )
+    result = make_searcher(tokenizer, pool).search_sync(
+        "타이레놀 술", filters, limit=20
+    )
 
     assert pool.params is not None
     assert pool.params["etc_otc"] == "OTC"
@@ -96,7 +119,9 @@ def test_search_passes_filters_and_maps_rows(tokenizer: KoreanTokenizer) -> None
 
 def test_stopwords_only_query_skips_db(tokenizer: KoreanTokenizer) -> None:
     pool = FakePool(rows=[ROW])
-    result = make_searcher(tokenizer, pool).search_sync("먹어도 되나요", SearchFilters(), limit=5)
+    result = make_searcher(tokenizer, pool).search_sync(
+        "먹어도 되나요", SearchFilters(), limit=5
+    )
     assert result.hits == ()
     assert pool.params is None
 
@@ -110,7 +135,9 @@ def test_db_error_becomes_dependency_unavailable(tokenizer: KoreanTokenizer) -> 
 
 @pytest.mark.asyncio
 async def test_async_search(tokenizer: KoreanTokenizer) -> None:
-    result = await make_searcher(tokenizer, FakePool(rows=[ROW])).search("타이레놀", SearchFilters(), limit=5)
+    result = await make_searcher(tokenizer, FakePool(rows=[ROW])).search(
+        "타이레놀", SearchFilters(), limit=5
+    )
     assert len(result.hits) == 1
 
 
@@ -132,13 +159,18 @@ def db_searcher() -> Iterator[KeywordSearcher]:
 @pytest.mark.parametrize(
     ("question", "item_seq"),
     [
-        ("타이레놀 먹고 술 마셔도 되나요", None),            # 1위가 타이레놀 계열 (품목이 여럿)
+        ("타이레놀 먹고 술 마셔도 되나요", None),  # 1위가 타이레놀 계열 (품목이 여럿)
         ("노바스크랑 자몽 같이 먹어도 돼요", "200610660"),
         ("리피토 부작용 근육통", "200410090"),
-        ("베아제 하루에 몇 번 먹어요", "198700405"),        # 브랜드 토큰이 없으면 못 찾던 질문
+        (
+            "베아제 하루에 몇 번 먹어요",
+            "198700405",
+        ),  # 브랜드 토큰이 없으면 못 찾던 질문
     ],
 )
-def test_db_top_hit_is_asked_drug(db_searcher: KeywordSearcher, question: str, item_seq: str | None) -> None:
+def test_db_top_hit_is_asked_drug(
+    db_searcher: KeywordSearcher, question: str, item_seq: str | None
+) -> None:
     top = db_searcher.search_sync(question, SearchFilters(), limit=3).hits[0]
     if item_seq:
         assert top.item_seq == item_seq
