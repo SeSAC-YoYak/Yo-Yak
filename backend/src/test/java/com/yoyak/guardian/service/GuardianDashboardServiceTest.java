@@ -28,6 +28,11 @@ import com.yoyak.health.UserAllergyRepository;
 import com.yoyak.health.UserDisease;
 import com.yoyak.health.UserDiseaseRepository;
 import com.yoyak.health.UserSurgeryRepository;
+import com.yoyak.medication.DurationType;
+import com.yoyak.medication.MedicationType;
+import com.yoyak.medication.SlotType;
+import com.yoyak.record.CheckedVia;
+import com.yoyak.record.DoseStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -99,9 +104,9 @@ class GuardianDashboardServiceTest {
         String[] names = {"노바스크정5밀리그람(암로디핀베실산염)", "리피토정10밀리그램(아토르바스타틴칼슘삼수화물)"};
         for (int i = 0; i < statuses.length; i++) {
             boolean taken = statuses[i].equals("TAKEN");
-            rows.add(new SlotRecordRow(slotId, date, slotType, scheduledAt, taken ? 1 : 4, null, (long) i + 1,
-                names[i], "혈압·당뇨약", statuses[i], taken ? scheduledAt.plusMinutes(11) : null,
-                taken ? "CHECKLIST" : null));
+            rows.add(new SlotRecordRow(slotId, date, SlotType.valueOf(slotType), scheduledAt, taken ? 1 : 4, null, (long) i + 1,
+                names[i], "혈압·당뇨약", DoseStatus.valueOf(statuses[i]), taken ? scheduledAt.plusMinutes(11) : null,
+                taken ? CheckedVia.CHECKLIST : null));
         }
         return rows;
     }
@@ -239,8 +244,8 @@ class GuardianDashboardServiceTest {
     @DisplayName("미복용 처리 뒤 정정해서 드셨으면 takenAfterMissed, 기록 방법은 CORRECTION")
     void dayRecordTakenAfterMissed() {
         OffsetDateTime scheduledAt = OffsetDateTime.of(MON, LocalTime.of(19, 0), KST);
-        givenWeek(List.of(List.of(new SlotRecordRow(500L, MON, "DINNER", scheduledAt, 4, scheduledAt.plusMinutes(75),
-            1L, "베아제정", null, "TAKEN", scheduledAt.plusHours(3), "PAST_CARD"))));
+        givenWeek(List.of(List.of(new SlotRecordRow(500L, MON, SlotType.DINNER, scheduledAt, 4, scheduledAt.plusMinutes(75),
+            1L, "베아제정", null, DoseStatus.TAKEN, scheduledAt.plusHours(3), CheckedVia.PAST_CARD))));
 
         GuardianDayRecordResponse.Slot slot = service.getDayRecord(GUARDIAN_ID, "2026-12-14", NOW).slots().get(0);
 
@@ -292,9 +297,9 @@ class GuardianDashboardServiceTest {
         given(hypertension.getName()).willReturn("고혈압");
         given(diseaseRepository.findAllById(List.of("HYPERTENSION"))).willReturn(List.of(hypertension));
         given(guardianRecordReader.findActiveMedications(PATIENT_ID)).willReturn(List.of(
-            new MedicationRow(1L, "다이아벡스정500밀리그램", "PRESCRIPTION", "혈압·당뇨약", new BigDecimal("1.00"), "정", 2,
-                "CONTINUOUS", PATIENT_ID),
-            new MedicationRow(4L, "베아제정", "OTC", null, new BigDecimal("0.50"), "정", null, "AS_NEEDED", GUARDIAN_ID)));
+            new MedicationRow(1L, "다이아벡스정500밀리그램", MedicationType.PRESCRIPTION, "혈압·당뇨약", new BigDecimal("1.00"), "정", 2,
+                DurationType.CONTINUOUS, PATIENT_ID),
+            new MedicationRow(4L, "베아제정", MedicationType.OTC, null, new BigDecimal("0.50"), "정", null, DurationType.AS_NEEDED, GUARDIAN_ID)));
 
         GuardianDashboardResponse response = service.getDashboard(GUARDIAN_ID, NOW);
 

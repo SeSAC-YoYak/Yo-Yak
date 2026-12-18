@@ -19,6 +19,10 @@ import com.yoyak.health.UserAllergyRepository;
 import com.yoyak.health.UserDisease;
 import com.yoyak.health.UserDiseaseRepository;
 import com.yoyak.health.UserSurgeryRepository;
+import com.yoyak.medication.DurationType;
+import com.yoyak.medication.SlotType;
+import com.yoyak.record.CheckedVia;
+import com.yoyak.record.DoseStatus;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -113,7 +117,7 @@ public class GuardianDashboardService {
             date.equals(weekEnd) ? null : date.plusDays(1),
             slots.stream()
                 .map(slot -> new GuardianDayRecordResponse.Slot(
-                    slot.slotType(),
+                    slot.slotType().name(),
                     toKst(slot.scheduledAt()),
                     slot.medications(),
                     slot.status().name(),
@@ -176,7 +180,7 @@ public class GuardianDashboardService {
         return new GuardianDashboardResponse.StatusCard(
             status,
             slot.slotId(),
-            slot.slotType(),
+            slot.slotType().name(),
             toKst(slot.scheduledAt()),
             slot.alarmStep(),
             isWarn ? slot.uncheckedMedications() : List.of(),
@@ -248,7 +252,7 @@ public class GuardianDashboardService {
             .map(medication -> new GuardianDashboardResponse.Medication(
                 medication.medicationId(),
                 medication.displayName(),
-                medication.medicationType(),
+                medication.medicationType().name(),
                 medication.prescriptionName(),
                 doseText(medication),
                 medication.registeredById() != null && !medication.registeredById().equals(patientId)))
@@ -258,7 +262,7 @@ public class GuardianDashboardService {
     // 예: "1회 1정 · 하루 3번", 필요할 때만 먹는 약은 "1회 1정 · 필요할 때"
     static String doseText(MedicationRow medication) {
         String perDose = "1회 " + medication.doseAmount().stripTrailingZeros().toPlainString() + medication.doseUnit();
-        if ("AS_NEEDED".equals(medication.durationType())) {
+        if (medication.durationType() == DurationType.AS_NEEDED) {
             return perDose + " · 필요할 때";
         }
         return medication.dailyFrequency() == null ? perDose : perDose + " · 하루 " + medication.dailyFrequency() + "번";
@@ -280,7 +284,7 @@ public class GuardianDashboardService {
         SlotRecordRow first = records.get(0);
         SlotStatus status = SlotStatus.of(records);
         SlotRecordRow lastTaken = records.stream()
-            .filter(record -> record.takenAt() != null && "TAKEN".equals(record.doseStatus()))
+            .filter(record -> record.takenAt() != null && record.doseStatus() == DoseStatus.TAKEN)
             .max(Comparator.comparing(SlotRecordRow::takenAt))
             .orElse(null);
         boolean taken = status == SlotStatus.TAKEN;
@@ -293,7 +297,7 @@ public class GuardianDashboardService {
             first.alarmStep(),
             status,
             medicationNames(records),
-            medicationNames(records.stream().filter(record -> !"TAKEN".equals(record.doseStatus())).toList()),
+            medicationNames(records.stream().filter(record -> record.doseStatus() != DoseStatus.TAKEN).toList()),
             taken && lastTaken != null ? lastTaken.takenAt() : null,
             taken && lastTaken != null ? recordedVia(lastTaken.checkedVia()) : null,
             taken && first.missedProcessedAt() != null);
@@ -320,16 +324,17 @@ public class GuardianDashboardService {
     }
 
     // dose_record.checked_via → 화면의 기록 방법 (GDN-08 recordedVia)
-    private static String recordedVia(String checkedVia) {
+    private static String recordedVia(CheckedVia checkedVia) {
         if (checkedVia == null) {
             return null;
         }
         return switch (checkedVia) {
-            case "CHECKLIST" -> "ALARM";
-            case "TODAY" -> "TODAY";
-            case "CHAT" -> "CHAT";
-            case "PAST_CARD" -> "CORRECTION";
-            default -> null;
+            case CHECKLIST -> "ALARM";
+            case TODAY -> "TODAY";
+            case CHAT -> "CHAT";
+            case PAST_CARD -> "CORRECTION";
+            // DRAWER(필요할 때 약)는 회차가 없어 여기 오지 않고, SEED는 시드 데이터라 방법을 보이지 않는다
+            case DRAWER, SEED -> null;
         };
     }
 
@@ -365,18 +370,18 @@ public class GuardianDashboardService {
         SCHEDULED, REMINDING, TAKEN, MISSED, NOT_TAKEN;
 
         static SlotStatus of(List<SlotRecordRow> records) {
-            List<String> statuses = records.stream().map(SlotRecordRow::doseStatus).filter(Objects::nonNull).toList();
-            if (!statuses.isEmpty() && statuses.stream().allMatch("TAKEN"::equals)) {
+            List<DoseStatus> statuses = records.stream().map(SlotRecordRow::doseStatus).filter(Objects::nonNull).toList();
+            if (!statuses.isEmpty() && statuses.stream().allMatch(DoseStatus.TAKEN::equals)) {
                 return TAKEN;
             }
-            if (statuses.contains("REMINDING")) {
+            if (statuses.contains(DoseStatus.REMINDING)) {
                 return REMINDING;
             }
-            if (statuses.contains("SCHEDULED")) {
+            if (statuses.contains(DoseStatus.SCHEDULED)) {
                 return SCHEDULED;
             }
             // 일부만 먹고 남은 약이 미복용이면 회차는 미복용 (남은 약으로 알린다, 정책정의서 3번)
-            if (statuses.contains("MISSED")) {
+            if (statuses.contains(DoseStatus.MISSED)) {
                 return MISSED;
             }
             return NOT_TAKEN;
@@ -386,7 +391,7 @@ public class GuardianDashboardService {
     record SlotView(
         Long slotId,
         LocalDate date,
-        String slotType,
+        SlotType slotType,
         OffsetDateTime scheduledAt,
         int alarmStep,
         SlotStatus status,
