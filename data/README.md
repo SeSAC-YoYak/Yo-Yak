@@ -54,6 +54,7 @@ psql -d yoyak -f data/seed/seed_persona.sql
 #    (e약은요·의약품 제품 허가정보 서비스 활용신청 필요. DB 주소는 DATABASE_URL, 없으면 localhost:5432 yoyak)
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r data/load/requirements.txt
+pip install -e ./ai                          # 토큰화·OpenAI 호출을 ai 패키지에서 가져온다 (-e 필수, Python 3.12+. OpenAI 키·모델은 ai/.env)
 cd data/load
 
 # 1) 수집 → data/raw/ (커밋하지 않음). 끊겨도 다시 실행하면 이어서 받는다
@@ -65,7 +66,9 @@ python fetch_permit.py detail ingredient     # 허가정보 상세 42,670건 (42
 python load_drug.py --dry-run
 python load_drug.py
 python load_doc_chunk.py --dry-run           # 문서 조각: DB를 읽기만 하고 항목별 조각 수·길이 확인
-python load_doc_chunk.py                     # doc_chunk를 지우고 다시 넣음 (load_drug.py 다음에 실행)
+python load_doc_chunk.py                     # doc_chunk를 지우고 다시 넣음 (load_drug.py 다음에 실행. 임베딩도 지워짐)
+python embed_doc_chunk.py --dry-run          # 임베딩: OpenAI를 부르지 않고 대상 조각 수·묶음 수만 확인
+python embed_doc_chunk.py                    # embedding이 빈 조각만 채움 (전체 약 20분, 약 3.5달러). 멈추면 다시 실행해 이어서
 
 # 3) 확인
 psql -d yoyak -f verify.sql                  # docker: docker exec -i yoyak-postgres psql -U yoyak -d yoyak < verify.sql
@@ -76,8 +79,9 @@ python -m pytest tests -q                    # 이름 정규화 규칙·허가�
 - 허가정보 목록(`getDrugPrdtPrmsnInq08`)은 받지 않는다. 필요한 칸(EDI_CODE, 전문/일반)이 상세에 모두 있다 (`fetch_permit.py list`로 받을 수는 있음).
 - `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
 - 허가정보 문서 XML(`EE_DOC_DATA` 효능효과 · `UD_DOC_DATA` 용법용량 · `NB_DOC_DATA` 사용상의주의사항)은 `load/permit_doc.py`가 글로 풀어 `drug.efficacy_doc` · `usage_doc` · `caution_doc`에 넣는다 (12/15, 하이브리드 검색 #15의 문서 조각 원본). 글 모양: 제목·문단은 한 줄씩, ARTICLE 사이는 빈 줄, 표는 행마다 한 줄(칸은 ` | `, 칸 안 문단은 ` / `), 그림은 뺀다. 원본에 두 번 이스케이프된 `<sup>` 같은 태그는 지우고, 본문의 `<QTc- 연장 의약품>` 같은 꺾쇠 글자는 남긴다.
-- 문서 조각(`doc_chunk`, 12/15, #15): `load/load_doc_chunk.py`가 e약은요 전체 + 일반의약품 허가정보 + 시드 약(`seed_test_prereq.sql`) 허가정보를 항목(효능·용법·주의·상호작용·부작용)별 1,000자 이하 조각으로 나눈다 (`load/chunking.py`). 허가정보 주의사항은 블록 제목으로 상호작용·이상반응을 떼어 낸다. 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 빼는데, `drug`에 허가 상태 칸이 없어 지금은 원본 `data/raw/permit_detail`의 `CANCEL_NAME`을 읽는다 (칸 추가는 협의 중). 맥락 접두어는 `[약 이름 · 성분 · 항목]`만 붙이고, `embedding`은 아직 비워 둔다. 12/15 결과: 조각 66,949개, 약 8,590개 (`verify.sql` 3-2).
-- 키워드 색인(`doc_chunk.content_tsv`, 12/16, #15): 접두어 + 본문을 `ai/app/retrieval/tokenizer.py`(Kiwi 형태소 분석)로 나눠 `to_tsvector('simple', ...)`로 저장한다. 검색어도 같은 모듈로 나눠야 맞으므로 적재 스크립트가 ai 패키지의 모듈을 그대로 가져다 쓴다. 성분명(`drug_ingredient`)은 사용자 사전에 넣어 한 덩어리로 두고, 쪼갠 조각(`산화마그네슘` → `산화`·`마그네슘`)도 함께 색인한다. 조각마다 제품 브랜드 토큰(`베아제정` → `베아제`)도 붙인다: Kiwi가 제품명을 제형과 한 덩어리로 두는 경우가 있어서다. 토큰화에 7분 정도 걸린다 (`verify.sql` 3-3).
+- 문서 조각(`doc_chunk`, 12/15, #15): `load/load_doc_chunk.py`가 e약은요 전체 + 일반의약품 허가정보 + 시드 약(`seed_test_prereq.sql`) 허가정보를 항목(효능·용법·주의·상호작용·부작용)별 1,000자 이하 조각으로 나눈다 (`load/chunking.py`). 허가정보 주의사항은 블록 제목으로 상호작용·이상반응을 떼어 낸다. 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 빼는데, `drug`에 허가 상태 칸이 없어 지금은 원본 `data/raw/permit_detail`의 `CANCEL_NAME`을 읽는다 (칸 추가는 협의 중). 맥락 접두어는 `[약 이름 · 성분 · 항목]`만 붙인다. 12/15 결과: 조각 66,949개, 약 8,590개 (`verify.sql` 3-2).
+- 키워드 색인(`doc_chunk.content_tsv`, 12/16, #15): 접두어 + 본문을 `ai/app/retrieval/tokenizer.py`(Kiwi 형태소 분석)로 나눠 `to_tsvector('simple', ...)`로 저장한다. 검색어도 같은 모듈로 나눠야 맞으므로 적재 스크립트가 ai 패키지의 모듈을 그대로 가져다 쓴다 (`pip install -e ./ai`). 성분명(`drug_ingredient`)은 사용자 사전에 넣어 한 덩어리로 두고, 쪼갠 조각(`산화마그네슘` → `산화`·`마그네슘`)도 함께 색인한다. 조각마다 제품 브랜드 토큰(`베아제정` → `베아제`)도 붙인다: Kiwi가 제품명을 제형과 한 덩어리로 두는 경우가 있어서다. 토큰화에 7분 정도 걸린다 (`verify.sql` 3-3).
+- 임베딩(`doc_chunk.embedding`, 12/18, #15): `load/embed_doc_chunk.py`가 `context_prefix + 줄바꿈 + content`를 `text-embedding-3-large` 1536차원(12/14 결정)으로 임베딩한다. OpenAI 호출은 `ai/app/clients/openai_client.py`의 `embed_texts`로만 하고, 식약처 공공 문서라 `mask=False`로 보낸다. `embedding`이 빈 조각만 256개·10만 자 묶음으로 보내고 묶음마다 커밋하므로, 멈춰도 다시 실행하면 이어서 채운다. `load_doc_chunk.py`를 다시 실행하면 임베딩도 지워진다. 12/18 결과: 66,949개 전체, 19분 (`verify.sql` 3-4).
 - 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
 
 ### 12/14 적재 결과

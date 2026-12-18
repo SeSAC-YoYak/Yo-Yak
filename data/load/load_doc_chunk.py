@@ -13,23 +13,25 @@ data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸�
 조각·맥락 접두어·키워드 색인(content_tsv)을 넣고, embedding은 비워 둔다:
 - 키워드 색인: ai/app/retrieval/tokenizer.py(Kiwi 형태소 분석)로 나눈 토큰을 to_tsvector('simple', ...)로 저장.
   검색어도 같은 모듈로 나눠야 하므로 ai 패키지의 모듈을 그대로 가져다 쓴다 (12/16). 토큰화에 4분 정도 걸린다
-- 임베딩: 검색 코드의 Embedder 인터페이스로 분리하기로 함 (12/15 유지수님 합의). 적재 쪽 호출 방식은 협의 후 별도 단계
+- 임베딩: embed_doc_chunk.py가 따로 채운다 (12/18)
 매번 doc_chunk를 지우고 다시 넣는다 (한 트랜잭션). 조각 수가 줄어든 문서의 옛 조각이 남지 않게 하기 위해서다.
-임베딩을 채우기 시작하면 다시 넣을 때 임베딩도 지워지므로, 그때는 바뀐 조각만 다시 임베딩하는 방식으로 바꾼다.
+다시 넣으면 임베딩도 지워지므로 embed_doc_chunk.py를 다시 실행해야 한다 (전체 약 20분, 약 3.5달러).
 """
 import argparse
 import json
 import logging
 import os
 import re
-import sys
 import time
 from collections import Counter
 from collections.abc import Iterator
 
 import psycopg
-
 from api_client import extract_items
+
+# 적재와 검색이 같은 토큰화를 쓰도록 ai 패키지의 모듈을 가져온다 (저장소 루트에서 pip install -e ./ai)
+from app.retrieval.query_expansion import brand_token
+from app.retrieval.tokenizer import USER_WORDS_SQL, KoreanTokenizer
 from chunking import (
     SECTION_CAUTION,
     SECTION_EFFICACY,
@@ -42,11 +44,6 @@ from chunking import (
     split_nb_by_section,
 )
 from config import DATABASE_URL, RAW_DIR, ROOT_DIR
-
-# 적재와 검색이 같은 토큰화를 쓰도록 ai 패키지의 모듈을 가져온다 (app/__init__.py는 비어 있어 서버 설정을 읽지 않는다)
-sys.path.insert(0, str(ROOT_DIR / "ai"))
-from app.retrieval.query_expansion import brand_token
-from app.retrieval.tokenizer import USER_WORDS_SQL, KoreanTokenizer
 
 log = logging.getLogger(__name__)
 

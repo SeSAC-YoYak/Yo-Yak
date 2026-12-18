@@ -128,6 +128,17 @@ WHERE content_tsv @@ q AND item_seq = '202106092'
 ORDER BY rank DESC
 LIMIT 3;
 
+\echo '== 3-4. 임베딩 embedding (embed_doc_chunk.py, 12/18) =='
+-- text-embedding-3-large, 1536차원 (12/14 결정). 빈 칸이 있으면 embed_doc_chunk.py를 다시 실행하면 이어서 채운다
+SELECT 'embedding 빈 칸' AS check_name, count(*) AS cnt, count(*) = 0 AS ok FROM doc_chunk WHERE embedding IS NULL
+UNION ALL
+SELECT '1536차원이 아닌 벡터', count(*), count(*) = 0 FROM doc_chunk WHERE vector_dims(embedding) <> 1536
+UNION ALL
+-- OpenAI 임베딩은 길이 1로 정규화되어 나온다. 크게 벗어나면 저장 형식이 잘못된 것
+SELECT '길이가 1이 아닌 벡터', count(*), count(*) = 0 FROM doc_chunk WHERE abs(vector_norm(embedding) - 1) > 0.01
+UNION ALL
+SELECT '임베딩 모델 종류', count(DISTINCT embedding_model), count(DISTINCT embedding_model) = 1 FROM doc_chunk;
+
 \echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
 -- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
 SELECT s.item_seq,
