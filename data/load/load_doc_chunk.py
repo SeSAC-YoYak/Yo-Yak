@@ -8,16 +8,20 @@ data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸�
 - e약은요 전체 → EASY
 - 일반의약품 허가정보 → PERMIT_EE(효능) / PERMIT_UD(용법) / PERMIT_NB(주의·상호작용·부작용)
 - 시드 약(seed_test_prereq.sql)은 전문의약품이어도 허가정보 포함 (시연 시나리오)
+- 평가용 약봉투 처방약(mapping/tables/eval_envelope_drugs.csv)도 전문의약품이어도 허가정보 포함 (12/18, 평가 질문에 근거가 있어야 함)
 - 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다: drug.permit_status가 '정상'인 약만 (12/18)
 
 조각·맥락 접두어·키워드 색인(content_tsv)을 넣고, embedding은 비워 둔다:
 - 키워드 색인: ai/app/retrieval/tokenizer.py(Kiwi 형태소 분석)로 나눈 토큰을 to_tsvector('simple', ...)로 저장.
   검색어도 같은 모듈로 나눠야 하므로 ai 패키지의 모듈을 그대로 가져다 쓴다 (12/16). 토큰화에 4분 정도 걸린다
 - 임베딩: embed_doc_chunk.py가 따로 채운다 (12/18)
-매번 doc_chunk를 지우고 다시 넣는다 (한 트랜잭션). 조각 수가 줄어든 문서의 옛 조각이 남지 않게 하기 위해서다.
-다시 넣으면 임베딩도 지워지므로 embed_doc_chunk.py를 다시 실행해야 한다 (전체 약 20분, 약 3.5달러).
+한 트랜잭션에서 (품목, 원문 종류, 항목, 순번)을 기준으로 맞춰 넣는다 (12/18):
+- 새 조각은 넣고, 이번에 만들어지지 않은 조각(조각 수가 줄어든 문서·빠진 약)은 지운다
+- 접두어·본문이 그대로인 조각은 임베딩을 남기고, 바뀐 조각만 임베딩을 비운다
+그래서 다시 적재한 뒤 embed_doc_chunk.py는 새로 생기거나 바뀐 조각만 임베딩한다.
 """
 import argparse
+import csv
 import logging
 import os
 import re
@@ -41,12 +45,13 @@ from chunking import (
     make_context_prefix,
     split_nb_by_section,
 )
-from config import DATABASE_URL, ROOT_DIR
+from config import DATABASE_URL, MAPPING_DIR, ROOT_DIR
 
 log = logging.getLogger(__name__)
 
 ACTIVE_STATUS = "정상"   # 허가정보 CANCEL_NAME. 나머지(유효기간만료·취하·폐업·취소·행정(취소))는 뺀다
 SEED_SQL = ROOT_DIR / "data" / "seed" / "seed_test_prereq.sql"
+EVAL_DRUGS_CSV = MAPPING_DIR / "eval_envelope_drugs.csv"
 # doc_chunk.embedding_model은 NOT NULL. 임베딩 전이라도 '이 모델로 임베딩할 조각'임을 적어 둔다 (ai/.env와 같은 값)
 EMBEDDING_MODEL = os.environ.get("OPENAI_EMBEDDING_MODEL") or "text-embedding-3-large"
 
@@ -64,6 +69,12 @@ def load_permit_status(conn: psycopg.Connection) -> dict[str, str]:
 def load_seed_item_seqs() -> set[str]:
     """시연 시드 약 품목기준코드. seed_test_prereq.sql의 drug INSERT 행에서 읽는다."""
     return set(re.findall(r"\('(\d{9})','[^']+','[^']+','(?:ETC|OTC)'", SEED_SQL.read_text(encoding="utf-8")))
+
+
+def load_eval_item_seqs() -> set[str]:
+    """평가용 약봉투 처방약 품목기준코드 (평가용 약봉투 처방약 목록 엑셀에서 옮김, 12/18)."""
+    with EVAL_DRUGS_CSV.open(encoding="utf-8") as f:
+        return {row["item_seq"] for row in csv.DictReader(f)}
 
 
 def load_ingredients(conn: psycopg.Connection) -> dict[str, list[str]]:
@@ -101,7 +112,7 @@ def iter_easy_docs(conn: psycopg.Connection) -> Iterator[tuple[str, str, dict[st
 def iter_permit_docs(
     conn: psycopg.Connection, seed_seqs: set[str]
 ) -> Iterator[tuple[str, str, str, dict[str, list[str]]]]:
-    """허가정보 → (item_seq, item_name, source_type, 항목별 글). 일반의약품 + 시드 약만."""
+    """허가정보 → (item_seq, item_name, source_type, 항목별 글). 일반의약품 + 시드·평가용 약만."""
     rows = conn.execute(
         """
         SELECT item_seq, item_name, efficacy_doc, usage_doc, caution_doc
@@ -137,7 +148,7 @@ def to_rows(
 
 def build_rows(conn: psycopg.Connection) -> list[ChunkRow]:
     status = load_permit_status(conn)
-    seed_seqs = load_seed_item_seqs()
+    seed_seqs = load_seed_item_seqs() | load_eval_item_seqs()
     ingredients = load_ingredients(conn)
     skipped: Counter = Counter()
 
@@ -207,12 +218,38 @@ CREATE TEMP TABLE doc_chunk_stage (
 ) ON COMMIT DROP
 """
 COPY_SQL = "COPY doc_chunk_stage FROM STDIN"
-INSERT_SQL = """
+# 이번에 만들어지지 않은 조각을 지운다
+DELETE_SQL = """
+DELETE FROM doc_chunk d
+WHERE NOT EXISTS (
+    SELECT 1 FROM doc_chunk_stage s
+    WHERE s.item_seq = d.item_seq AND s.source_type = d.source_type
+      AND s.section = d.section AND s.chunk_index = d.chunk_index
+)
+"""
+# 같은 키면 고쳐 쓰되, 임베딩할 글(접두어·본문)이 그대로면 임베딩을 남긴다
+UPSERT_SQL = """
 INSERT INTO doc_chunk (item_seq, source_type, section, chunk_index, context_prefix, content,
                        embedding_model, content_tsv)
 SELECT item_seq, source_type, section, chunk_index, context_prefix, content,
        embedding_model, to_tsvector('simple', tsv_text)
 FROM doc_chunk_stage
+ON CONFLICT (item_seq, source_type, section, chunk_index) DO UPDATE SET
+    context_prefix = EXCLUDED.context_prefix,
+    content = EXCLUDED.content,
+    content_tsv = EXCLUDED.content_tsv,
+    embedding_model = EXCLUDED.embedding_model,
+    embedding = CASE
+        WHEN doc_chunk.context_prefix = EXCLUDED.context_prefix
+         AND doc_chunk.content = EXCLUDED.content
+         AND doc_chunk.embedding_model = EXCLUDED.embedding_model
+        THEN doc_chunk.embedding
+    END
+-- 그대로인 행은 쓰지 않는다: 고쳐 쓰면 벡터가 HNSW 색인에 다시 들어가 6만 건에 수 분이 걸린다
+WHERE doc_chunk.context_prefix IS DISTINCT FROM EXCLUDED.context_prefix
+   OR doc_chunk.content IS DISTINCT FROM EXCLUDED.content
+   OR doc_chunk.content_tsv IS DISTINCT FROM EXCLUDED.content_tsv
+   OR doc_chunk.embedding_model IS DISTINCT FROM EXCLUDED.embedding_model
 """
 
 
@@ -228,9 +265,12 @@ def load(dry_run: bool) -> None:
             with cur.copy(COPY_SQL) as copy:
                 for row, tsv_text in zip(rows, tsv_texts, strict=True):
                     copy.write_row((*row, tsv_text))
-            cur.execute("DELETE FROM doc_chunk")
-            cur.execute(INSERT_SQL)
-        log.info("doc_chunk %d개 적재", len(rows))
+            cur.execute(DELETE_SQL)
+            deleted = cur.rowcount
+            cur.execute(UPSERT_SQL)
+            cur.execute("SELECT count(*) FROM doc_chunk WHERE embedding IS NULL")
+            (to_embed,) = cur.fetchone()
+        log.info("doc_chunk %d개 적재, 옛 조각 %d개 삭제, 임베딩할 조각 %d개", len(rows), deleted, to_embed)
 
 
 def main() -> None:
