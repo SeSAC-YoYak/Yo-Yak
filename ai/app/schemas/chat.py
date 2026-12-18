@@ -66,6 +66,7 @@ class Intent(str, Enum):
     DISEASE_INFO = "DISEASE_INFO"  # 고혈압에 조심할 약? (Should)
     RECOMMENDATION = "RECOMMENDATION"  # 어떤 영양제 먹으면 좋아? → 추천 거절
     GENERAL = "GENERAL"  # 그 밖의 약 관련 질문 → 에이전트형 RAG
+    OUT_OF_SCOPE = "OUT_OF_SCOPE"  # 약과 관계없는 말 → 답변 범위 안내
     UNKNOWN = "UNKNOWN"  # 알아듣지 못함 → 다시 묻기
 
 

@@ -41,7 +41,7 @@ class Agent(StrEnum):
     SYMPTOM = "SYMPTOM"  # 증상 문의 Agent
     SIDE_EFFECT = "SIDE_EFFECT"  # 부작용 문의 Agent (기록하지 않음)
     INFO_SEARCH = "INFO_SEARCH"  # 약 정보·질병 검색 Agent (Should)
-    # 담당 Agent 없이 고정 문구로 답한다 (등록 안내, 추천 거절, 되묻기)
+    # 담당 Agent 없이 고정 문구로 답한다 (등록 안내, 추천 거절, 답변 범위 안내, 되묻기)
     # 대화형 약 등록 Agent는 Could라 그 전까지 등록 요청도 여기서 안내한다
     GUIDE = "GUIDE"
 

@@ -24,8 +24,10 @@ TOPIC_INTENTS: dict[Topic, frozenset[Intent]] = {
     Topic.OTHER: frozenset({Intent.DRUG_INFO, Intent.DISEASE_INFO, Intent.GENERAL}),
 }
 
-# 어느 주제에서든 같은 처리 (되묻기, 추천 거절)
-ALWAYS_ALLOWED_INTENTS = frozenset({Intent.UNKNOWN, Intent.RECOMMENDATION})
+# 어느 주제에서든 같은 처리 (되묻기, 추천 거절, 답변 범위 안내)
+ALWAYS_ALLOWED_INTENTS = frozenset(
+    {Intent.UNKNOWN, Intent.RECOMMENDATION, Intent.OUT_OF_SCOPE}
+)
 
 # 의도 분류가 실패했을 때 고른 주제만으로 정하는 의도
 # 약 관리(MANAGE_MED)는 종류가 여럿이라 되묻는다
@@ -62,6 +64,7 @@ INTENT_AGENT: dict[Intent, Agent] = {
     # 어느 주제에서든
     Intent.RECOMMENDATION: Agent.GUIDE,
     Intent.UNKNOWN: Agent.GUIDE,
+    Intent.OUT_OF_SCOPE: Agent.GUIDE,
 }
 
 # 담당 Agent마다 처음 들어가는 노드
