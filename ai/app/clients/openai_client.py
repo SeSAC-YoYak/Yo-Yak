@@ -106,16 +106,22 @@ async def _request[T](
     langfuse = get_langfuse()
     if langfuse is None:
         return await _send_once(operation, timeout, send)
+    failure: Exception | None = None
     with langfuse.start_as_current_observation(
         name=operation, as_type="generation", model=model
     ) as generation:
         try:
             response = await _send_once(operation, timeout, send)
-        except DependencyUnavailableError:
-            generation.update(level="ERROR", status_message="openai_unavailable")
-            raise
-        generation.update(usage_details=_usage_details(response))
-        return response
+        except Exception as exc:  # noqa: BLE001 - 기록만 남기고 아래에서 그대로 다시 올린다
+            # 예외가 기록 밖으로 그대로 나가면 메시지(원문이 섞일 수 있음)가 Langfuse에 남는다.
+            # 타입 이름만 남기고, 기록을 닫은 뒤 다시 올린다 (코드 컨벤션 8번)
+            generation.update(level="ERROR", status_message=type(exc).__name__)
+            failure = exc
+        else:
+            generation.update(usage_details=_usage_details(response))
+    if failure is not None:
+        raise failure
+    return response
 
 
 def _usage_details(response: object) -> dict[str, int] | None:

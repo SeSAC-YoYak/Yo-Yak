@@ -186,6 +186,31 @@ async def test_failure_is_marked_without_error_message(
 
 
 @pytest.mark.asyncio
+async def test_unexpected_error_keeps_only_type_name(
+    langfuse: Langfuse,
+    exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 공통 예외로 바뀌지 않은 예외도 메시지 없이 타입 이름만 남는다
+    async def broken_send(*_args: object) -> None:
+        raise ValueError("홍길동 010-1234-5678")
+
+    monkeypatch.setattr(openai_client, "_send_once", broken_send)
+
+    with pytest.raises(ValueError):
+        await _generate()
+
+    [span] = _finished(langfuse, exporter)
+    attributes = _attributes(span)
+    assert attributes["langfuse.observation.level"] == "ERROR"
+    assert attributes["langfuse.observation.status_message"] == "ValueError"
+    recorded = _readable([span]) + " ".join(
+        str(event.attributes) for event in span.events
+    )
+    assert "홍길동" not in recorded
+
+
+@pytest.mark.asyncio
 async def test_call_inside_chat_is_nested_under_chat_reply(
     fake_openai, langfuse: Langfuse, exporter: InMemorySpanExporter
 ) -> None:
