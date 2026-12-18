@@ -12,6 +12,14 @@ class SourceType(StrEnum):
     PERMIT_NB = "PERMIT_NB"
 
 
+class SearchType(StrEnum):
+    """SRC-01 searchType"""
+
+    AUTO = "AUTO"        # 키워드 + 벡터. 약 이름이 보이면 키워드 가중치를 높인다
+    NAME = "NAME"        # 키워드만 (임베딩 실패 때도 이 값으로 표시)
+    SYMPTOM = "SYMPTOM"  # 키워드(증상→효능 확장) + 벡터
+
+
 # SRC-01 filters.sections 값 (doc_chunk.section)
 SECTIONS = frozenset({"효능", "용법", "주의", "상호작용", "부작용"})
 

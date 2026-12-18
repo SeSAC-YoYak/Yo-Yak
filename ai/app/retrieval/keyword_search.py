@@ -53,6 +53,7 @@ LIMIT %(limit)s
 class KeywordQuery:
     tokens: tuple[str, ...]           # 실제로 검색한 토큰
     expanded_terms: tuple[str, ...]   # 확장으로 덧붙인 단어 (SRC-01 expandedTerms)
+    brands: tuple[str, ...] = ()      # 검색어에서 찾은 제품 브랜드. 하이브리드 AUTO가 키워드 가중치를 정할 때 쓴다
 
     @property
     def tsquery(self) -> str:
@@ -78,9 +79,10 @@ class KeywordSearcher:
         expanded = self._expander.expand(text)
         tokens = self._tokenizer.tokenize_query(" ".join([text, *expanded]))
         # 브랜드는 Kiwi가 조사와 붙여 한 덩어리로 둘 수 있어 따로 넣는다 (적재 쪽도 같은 브랜드 토큰을 붙임)
-        tokens += self._expander.find_brands(text)
+        brands = self._expander.find_brands(text)
+        tokens += brands
         safe = tuple(dict.fromkeys(t for t in tokens if SAFE_TOKEN.fullmatch(t)))
-        return KeywordQuery(tokens=safe, expanded_terms=tuple(expanded))
+        return KeywordQuery(tokens=safe, expanded_terms=tuple(expanded), brands=tuple(brands))
 
     async def search(self, text: str, filters: SearchFilters, limit: int) -> KeywordSearchResult:
         return await asyncio.to_thread(self.search_sync, text, filters, limit)

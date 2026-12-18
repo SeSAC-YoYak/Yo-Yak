@@ -68,6 +68,7 @@ def test_brand_token_added_even_when_kiwi_keeps_particle(tokenizer: KoreanTokeni
     # 성분이 많은 브랜드는 성분명 확장 없이 브랜드 토큰만 넣는다
     query = make_searcher(tokenizer, FakePool()).build_query("베아제를 하루에 몇 번")
     assert "베아제" in query.tokens
+    assert query.brands == ("베아제",)
     assert query.expanded_terms == ()
 
 
