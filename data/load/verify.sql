@@ -67,6 +67,13 @@ FROM drug
 WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
 ORDER BY item_seq;
 
+\echo '== 3-1b. 허가 상태 permit_status (load_drug.py, 12/18) =='
+-- 12/18 결과: 정상 35,179 / 유효기간만료 4,661 / 취하 2,703 / 폐업 80 / 행정(취소) 24 / 취소 23. 빈 칸은 0이어야 한다
+SELECT coalesce(permit_status, '(빈 칸)') AS permit_status, count(*) AS cnt FROM drug GROUP BY 1 ORDER BY cnt DESC;
+-- 문서 조각에 허가가 끝난 약이 없어야 한다
+SELECT '허가가 끝난 약의 조각' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
+FROM doc_chunk c JOIN drug d USING (item_seq) WHERE d.permit_status IS DISTINCT FROM '정상';
+
 \echo '== 3-2. 문서 조각 doc_chunk (load_doc_chunk.py, 12/15) =='
 -- 범위: e약은요 전체 + 일반의약품 허가정보 + 시드 약 허가정보, 허가가 끝난 약 제외
 -- 12/15 적재 기준 66,949개 · 약 8,590개. embedding은 아직 비어 있음 (#15 다음 단계)

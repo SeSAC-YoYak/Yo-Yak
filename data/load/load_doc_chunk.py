@@ -8,7 +8,7 @@ data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸�
 - e약은요 전체 → EASY
 - 일반의약품 허가정보 → PERMIT_EE(효능) / PERMIT_UD(용법) / PERMIT_NB(주의·상호작용·부작용)
 - 시드 약(seed_test_prereq.sql)은 전문의약품이어도 허가정보 포함 (시연 시나리오)
-- 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다
+- 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다: drug.permit_status가 '정상'인 약만 (12/18)
 
 조각·맥락 접두어·키워드 색인(content_tsv)을 넣고, embedding은 비워 둔다:
 - 키워드 색인: ai/app/retrieval/tokenizer.py(Kiwi 형태소 분석)로 나눈 토큰을 to_tsvector('simple', ...)로 저장.
@@ -18,7 +18,6 @@ data/load 폴더에서 실행 (load_drug.py를 먼저 실행해 drug 문서 칸�
 다시 넣으면 임베딩도 지워지므로 embed_doc_chunk.py를 다시 실행해야 한다 (전체 약 20분, 약 3.5달러).
 """
 import argparse
-import json
 import logging
 import os
 import re
@@ -27,7 +26,6 @@ from collections import Counter
 from collections.abc import Iterator
 
 import psycopg
-from api_client import extract_items
 
 # 적재와 검색이 같은 토큰화를 쓰도록 ai 패키지의 모듈을 가져온다 (저장소 루트에서 pip install -e ./ai)
 from app.retrieval.query_expansion import brand_token
@@ -43,7 +41,7 @@ from chunking import (
     make_context_prefix,
     split_nb_by_section,
 )
-from config import DATABASE_URL, RAW_DIR, ROOT_DIR
+from config import DATABASE_URL, ROOT_DIR
 
 log = logging.getLogger(__name__)
 
@@ -55,19 +53,12 @@ EMBEDDING_MODEL = os.environ.get("OPENAI_EMBEDDING_MODEL") or "text-embedding-3-
 ChunkRow = tuple[str, str, str, int, str, str, str]
 
 
-def load_permit_status() -> dict[str, str]:
-    """품목기준코드 → 허가 상태(CANCEL_NAME). 원본 파일에서 읽는다.
+PERMIT_STATUS_SQL = "SELECT item_seq, permit_status FROM drug"
 
-    임시 방식: drug에 허가 상태 칸이 생기면(정종일님 협의 중) SQL 조건으로 바꾸고 이 함수는 지운다.
-    """
-    status: dict[str, str] = {}
-    paths = sorted((RAW_DIR / "permit_detail").glob("page_*.json"))
-    if not paths:
-        raise FileNotFoundError("data/raw/permit_detail에 받은 파일이 없습니다. fetch_permit.py detail을 먼저 실행하세요")
-    for path in paths:
-        for item in extract_items(json.loads(path.read_text(encoding="utf-8"))):
-            status[item["ITEM_SEQ"]] = item.get("CANCEL_NAME") or ""
-    return status
+
+def load_permit_status(conn: psycopg.Connection) -> dict[str, str]:
+    """품목기준코드 → 허가 상태(drug.permit_status = 허가정보 CANCEL_NAME, load_drug.py가 채움)."""
+    return {item_seq: status or "" for item_seq, status in conn.execute(PERMIT_STATUS_SQL)}
 
 
 def load_seed_item_seqs() -> set[str]:
@@ -145,7 +136,7 @@ def to_rows(
 
 
 def build_rows(conn: psycopg.Connection) -> list[ChunkRow]:
-    status = load_permit_status()
+    status = load_permit_status(conn)
     seed_seqs = load_seed_item_seqs()
     ingredients = load_ingredients(conn)
     skipped: Counter = Counter()
@@ -154,7 +145,7 @@ def build_rows(conn: psycopg.Connection) -> list[ChunkRow]:
         current = status.get(item_seq)
         if current == ACTIVE_STATUS:
             return True
-        skipped[current or "허가정보 원본에 없음"] += 1
+        skipped[current or "허가 상태 없음"] += 1
         return False
 
     rows: list[ChunkRow] = []

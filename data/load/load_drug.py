@@ -103,6 +103,7 @@ def build_drug_rows() -> list[tuple]:
             clean_text(item.get("EDI_CODE")),    # 🚨 최대 139자 > VARCHAR(100) (아래 결정 필요)
             clean_text(item.get("MATERIAL_NAME")),
             *build_docs(item, broken_docs),
+            clean_text(item.get("CANCEL_NAME")),
         )
     if skipped:
         log.warning("drug 건너뜀: %s", dict(skipped))
@@ -113,8 +114,8 @@ def build_drug_rows() -> list[tuple]:
 
 DRUG_SQL = """
 INSERT INTO drug (item_seq, item_name, item_name_norm, entp_name, etc_otc, atc_code, edi_code, material_name,
-                  efficacy_doc, usage_doc, caution_doc)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                  efficacy_doc, usage_doc, caution_doc, permit_status)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (item_seq) DO UPDATE SET
     item_name = EXCLUDED.item_name,
     item_name_norm = EXCLUDED.item_name_norm,
@@ -126,6 +127,7 @@ ON CONFLICT (item_seq) DO UPDATE SET
     efficacy_doc = EXCLUDED.efficacy_doc,
     usage_doc = EXCLUDED.usage_doc,
     caution_doc = EXCLUDED.caution_doc,
+    permit_status = EXCLUDED.permit_status,
     loaded_at = now()
 """
 
