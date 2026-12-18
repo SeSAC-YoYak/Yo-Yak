@@ -1,7 +1,7 @@
 """SRC-01 검색 서비스: API 요청을 하이브리드 검색 입력으로, 검색 결과를 응답 형식으로 바꾼다.
 
 검색기는 서버 시작 때 뒤에서 준비한다 (start_search_preparation). Kiwi 모델·사전 로딩에
-40초쯤 걸려 서버 시작을 막지 않으려는 것이다. 준비 전 검색 요청은 503이다.
+5초쯤(12/18 로컬 측정) 걸려 서버 시작을 막지 않으려는 것이다. 준비 전 검색 요청은 503이다.
 """
 
 import asyncio
@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 # 검색기 준비가 실패하면(DB 꺼짐 등) 이만큼 쉬고 다시 시도한다
 PREPARE_RETRY_SECONDS = 30.0
+# 기다려도 풀리지 않는 설정 오류 (배포에 data/ 매핑표가 빠지는 등). 다시 시도하지 않고 error로 남긴다
+NON_RETRYABLE_ERRORS: tuple[type[Exception], ...] = (FileNotFoundError,)
 
 
 def to_filters(request: SearchRequest) -> SearchFilters:
@@ -81,14 +83,22 @@ class SearchService:
 async def prepare_hybrid_searcher(
     app: FastAPI, pool: ConnectionPool, retry_seconds: float = PREPARE_RETRY_SECONDS
 ) -> None:
-    """검색기를 만들어 app.state.hybrid_searcher에 둔다. 실패하면 될 때까지 다시 시도한다."""
+    """검색기를 만들어 app.state.hybrid_searcher에 둔다. 일시적인 실패는 될 때까지 다시 시도한다."""
     attempt = 0
     while True:
         attempt += 1
         started = time.perf_counter()
         try:
             searcher = await asyncio.to_thread(create_hybrid_searcher, pool)
-        except Exception as exc:  # noqa: BLE001 - DB 꺼짐·사전 읽기 실패 모두 다시 시도한다
+        except NON_RETRYABLE_ERRORS as exc:
+            # 파일 경로는 남기지 않는다. 검색은 서버를 다시 띄울 때까지 503이다
+            logger.error(
+                "검색기 준비 실패(설정 오류), 다시 시도하지 않음: attempt=%d, type=%s",
+                attempt,
+                type(exc).__name__,
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 - DB 꺼짐 등 일시적인 실패는 다시 시도한다
             logger.warning(
                 "검색기 준비 실패, %.0f초 뒤 다시 시도: attempt=%d, type=%s",
                 retry_seconds,

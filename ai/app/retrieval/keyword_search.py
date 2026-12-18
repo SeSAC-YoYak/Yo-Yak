@@ -44,7 +44,9 @@ SAFE_TOKEN = re.compile(r"[0-9A-Za-z가-힣一-鿿]+")
 
 SEARCH_SQL = """
 SELECT c.id, c.item_seq, d.item_name, d.etc_otc, c.source_type, c.section, c.content,
-       ts_rank(c.content_tsv, q, 1) AS score
+       ts_rank(c.content_tsv, q, 1) AS score,
+       CASE WHEN %(key_tsquery)s = '' THEN false
+            ELSE c.content_tsv @@ to_tsquery('simple', %(key_tsquery)s) END AS key_match
 FROM doc_chunk c
 JOIN drug d USING (item_seq),
      to_tsquery('simple', %(tsquery)s) AS q
@@ -64,21 +66,29 @@ class KeywordQuery:
     expanded_terms: tuple[str, ...]  # 확장으로 덧붙인 단어 (SRC-01 expandedTerms)
     # 검색어에서 찾은 제품 브랜드. 하이브리드 AUTO의 키워드 가중치와 hasEvidence에 쓴다
     brands: tuple[str, ...] = ()
+    # 핵심어: 브랜드·성분명·확장으로 붙인 효능 용어의 토큰. 키워드만 쓸 때 hasEvidence에 쓴다
+    key_terms: tuple[str, ...] = ()
 
     @property
     def tsquery(self) -> str:
         """토큰을 OR로 잇는다. 모두 맞아야 하는 AND는 문장형 질문에서 거의 아무것도 못 찾는다."""
         return " | ".join(self.tokens)
 
+    @property
+    def key_tsquery(self) -> str:
+        return " | ".join(self.key_terms)
+
 
 @dataclass(frozen=True)
 class KeywordSearchResult:
     query: KeywordQuery
     hits: tuple[ChunkHit, ...]
+    # 핵심어가 하나라도 맞은 조각 ID. '오늘'·'밥'처럼 흔한 단어만 맞은 조각은 들어가지 않는다
+    key_matched_ids: frozenset[int] = frozenset()
 
 
 class KeywordSearcher:
-    """만들 때 Kiwi 모델·사전을 읽는다 (12/18 로컬 측정 약 40초). 서버 시작 때 한 번 만들어 재사용한다."""
+    """만들 때 Kiwi 모델·사전을 읽는다 (12/18 로컬 측정 약 5초). 서버 시작 때 한 번 만들어 재사용한다."""
 
     def __init__(
         self, pool: ConnectionPool, tokenizer: KoreanTokenizer, expander: QueryExpander
@@ -94,8 +104,17 @@ class KeywordSearcher:
         brands = self._expander.find_brands(text)
         tokens += brands
         safe = tuple(dict.fromkeys(t for t in tokens if SAFE_TOKEN.fullmatch(t)))
+        expanded_tokens = set(self._tokenizer.tokenize_query(" ".join(expanded)))
+        key_terms = tuple(
+            t
+            for t in safe
+            if t in brands or t in expanded_tokens or self._tokenizer.is_user_word(t)
+        )
         return KeywordQuery(
-            tokens=safe, expanded_terms=tuple(expanded), brands=tuple(brands)
+            tokens=safe,
+            expanded_terms=tuple(expanded),
+            brands=tuple(brands),
+            key_terms=key_terms,
         )
 
     async def search(
@@ -112,6 +131,7 @@ class KeywordSearcher:
             return KeywordSearchResult(query=query, hits=())
         params = {
             "tsquery": query.tsquery,
+            "key_tsquery": query.key_tsquery,
             "etc_otc": filters.etc_otc,
             "item_seqs": list(filters.item_seqs),
             "sections": list(filters.sections),
@@ -136,9 +156,12 @@ class KeywordSearcher:
                 content=content,
                 score=float(score),
             )
-            for chunk_id, item_seq, item_name, etc_otc, source_type, section, content, score in rows
+            for chunk_id, item_seq, item_name, etc_otc, source_type, section, content, score, _ in rows
         )
-        return KeywordSearchResult(query=query, hits=hits)
+        key_matched_ids = frozenset(row[0] for row in rows if row[8])
+        return KeywordSearchResult(
+            query=query, hits=hits, key_matched_ids=key_matched_ids
+        )
 
 
 def create_keyword_searcher(

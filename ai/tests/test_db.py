@@ -165,6 +165,36 @@ async def test_preparation_retries_until_db_is_back(caplog) -> None:
     assert "검색기 준비 실패" in caplog.text and "type=ConnectionError" in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_preparation_stops_on_missing_file(caplog) -> None:
+    """매핑표가 없는 배포 설정 오류는 기다려도 풀리지 않는다. error로 남기고 다시 시도하지 않는다."""
+    calls: list[int] = []
+
+    def missing_file(pool: Any) -> object:
+        calls.append(1)
+        raise FileNotFoundError("/secret/path/symptom_efficacy.csv")
+
+    app = create_app()
+    app.state.hybrid_searcher = None
+    original = search_service.create_hybrid_searcher
+    search_service.create_hybrid_searcher = missing_file  # type: ignore[assignment]
+    try:
+        with caplog.at_level(logging.WARNING):
+            await asyncio.wait_for(
+                search_service.prepare_hybrid_searcher(
+                    app, FakePool(), retry_seconds=0
+                ),
+                5,
+            )  # type: ignore[arg-type]
+    finally:
+        search_service.create_hybrid_searcher = original  # type: ignore[assignment]
+    assert len(calls) == 1
+    assert app.state.hybrid_searcher is None
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors and "type=FileNotFoundError" in errors[0].getMessage()
+    assert "/secret/path" not in caplog.text  # 경로는 남기지 않는다
+
+
 def test_shutdown_stops_preparation_that_never_finishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

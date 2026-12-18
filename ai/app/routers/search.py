@@ -17,7 +17,7 @@ SEARCHED_MESSAGE = "검색을 마쳤어요."
 def get_search_service(request: Request) -> SearchService:
     """서버 시작 때 만든 검색기(app.state.hybrid_searcher)를 쓴다.
 
-    검색기는 Kiwi 모델·사전을 읽느라 만들 때 40초쯤(12/18 로컬 측정) 걸려 요청마다 만들지 않는다.
+    검색기는 Kiwi 모델·사전을 읽느라 만들 때 5초쯤(12/18 로컬 측정) 걸려 요청마다 만들지 않는다.
     준비되지 않았으면(DB 없이 띄운 개발 서버 등) 503 AI_UNAVAILABLE.
     """
     searcher: HybridSearcher | None = getattr(

@@ -28,6 +28,7 @@ ROW = (
     "주의",
     "술을 마시면…",
     0.12,
+    True,  # key_match
 )
 
 
@@ -88,6 +89,23 @@ def test_brand_token_added_even_when_kiwi_keeps_particle(
     assert query.expanded_terms == ()
 
 
+def test_key_terms_are_brand_ingredient_and_expanded(
+    tokenizer: KoreanTokenizer,
+) -> None:
+    searcher = make_searcher(tokenizer, FakePool())
+    # 브랜드·확장한 성분명은 핵심어, '술'은 아님
+    query = searcher.build_query("타이레놀 먹고 술 마셔도 되나요")
+    assert set(query.key_terms) == {"타이레놀", "아세트아미노펜"}
+    # 성분명 사전 단어를 직접 물어도 핵심어
+    assert (
+        "아세트아미노펜" in searcher.build_query("아세트아미노펜 하루 최대").key_terms
+    )
+    # 증상 확장어(두통)는 핵심어
+    assert "두통" in searcher.build_query("머리가 아파요").key_terms
+    # 흔한 단어만 있으면 핵심어 없음 → SQL에 빈 문자열을 넘겨 key_match는 모두 false
+    assert searcher.build_query("오늘 날씨 어때").key_tsquery == ""
+
+
 def test_symptom_expansion(tokenizer: KoreanTokenizer) -> None:
     query = make_searcher(tokenizer, FakePool()).build_query("머리가 아파요")
     assert query.expanded_terms == ("두통", "편두통")
@@ -111,6 +129,8 @@ def test_search_passes_filters_and_maps_rows(tokenizer: KoreanTokenizer) -> None
     assert pool.params["sections"] == ["주의"]
     assert pool.params["source_types"] == ["EASY"]
     assert pool.params["limit"] == 20
+    assert pool.params["key_tsquery"] == result.query.key_tsquery
+    assert result.key_matched_ids == frozenset({10231})
     hit = result.hits[0]
     assert hit.chunk_id == 10231
     assert hit.source_type is SourceType.EASY

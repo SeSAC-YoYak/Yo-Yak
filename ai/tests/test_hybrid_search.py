@@ -36,12 +36,19 @@ class FakeKeyword:
         hits: tuple[ChunkHit, ...] = (),
         brands: tuple[str, ...] = (),
         error: Exception | None = None,
+        key_matched_ids: frozenset[int] | None = None,
     ):
         self.result = KeywordSearchResult(
             query=KeywordQuery(
                 tokens=("자몽",), expanded_terms=("암로디핀",), brands=brands
             ),
             hits=hits,
+            # 기본은 모든 조각에 핵심어가 맞은 것으로 둔다
+            key_matched_ids=(
+                frozenset(h.chunk_id for h in hits)
+                if key_matched_ids is None
+                else key_matched_ids
+            ),
         )
         self.error = error
         self.limits: list[int] = []
@@ -130,9 +137,13 @@ def test_brand_match_by_keyword_is_evidence() -> None:
     )
 
 
-def test_keyword_hits_are_evidence_without_vector() -> None:
-    assert has_evidence(fuse((hit(1),), ()), used_vector=False)
-    assert not has_evidence([], used_vector=False)
+def test_keyword_only_needs_key_term_match() -> None:
+    # 벡터 없이(NAME·임베딩 실패)는 핵심어(브랜드·성분명·효능 용어)가 맞은 조각이 있어야 근거
+    hits = fuse((hit(1), hit(2)), ())
+    assert has_evidence(hits, used_vector=False, key_matched_ids=frozenset({2}))
+    # '오늘 날씨 어때?'처럼 흔한 단어만 맞은 조각뿐이면 근거 없음
+    assert not has_evidence(hits, used_vector=False)
+    assert not has_evidence([], used_vector=False, key_matched_ids=frozenset({1}))
 
 
 # --- HybridSearcher ---
@@ -232,3 +243,41 @@ async def test_no_evidence_returns_empty_hits() -> None:
     )
     assert not result.has_evidence
     assert result.hits == ()
+
+
+@pytest.mark.asyncio
+async def test_name_without_key_term_has_no_evidence() -> None:
+    keyword = FakeKeyword(hits=(hit(1), hit(2)), key_matched_ids=frozenset())
+    result = await searcher(keyword, FakeVector()).search(
+        "오늘 날씨 어때?", SearchFilters(), 5, SearchType.NAME
+    )
+    assert not result.has_evidence and result.hits == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", ["NAME", SearchType.NAME])
+async def test_search_type_accepts_plain_string(raw: str) -> None:
+    # 상담 그래프는 문자열로 넘긴다. "NAME"도 벡터를 건너뛰어야 한다
+    vector = FakeVector(hits=(hit(1, 0.9),))
+    result = await searcher(FakeKeyword(hits=(hit(2),)), vector).search(
+        "노바스크", SearchFilters(), 5, raw
+    )
+    assert vector.calls == 0
+    assert result.search_type_used is SearchType.NAME
+
+
+@pytest.mark.asyncio
+async def test_auto_string_still_weights_brand() -> None:
+    keyword = FakeKeyword(hits=(hit(9),), brands=("노바스크",))
+    result = await searcher(keyword, FakeVector(hits=(hit(1),))).search(
+        "노바스크", SearchFilters(), 5, "AUTO"
+    )
+    assert result.hits[0].chunk.chunk_id == 9
+
+
+@pytest.mark.asyncio
+async def test_unknown_search_type_raises() -> None:
+    with pytest.raises(ValueError):
+        await searcher(FakeKeyword(), FakeVector()).search(
+            "노바스크", SearchFilters(), 5, "name"
+        )

@@ -77,6 +77,10 @@ class KoreanTokenizer:
             self._kiwi.add_user_word(word, "NNP", 0)
         self._parts_cache: dict[str, list[str]] = {}
 
+    def is_user_word(self, token: str) -> bool:
+        """성분명 사전에 등록한 단어인가 (키워드 검색의 핵심어 판단에 쓴다)."""
+        return token in self._user_words
+
     def tokenize_query(self, text: str) -> list[str]:
         """검색어 토큰. 중복은 한 번만 남긴다 (순서 유지)."""
         return list(dict.fromkeys(self._keep(self._kiwi.tokenize(text))))

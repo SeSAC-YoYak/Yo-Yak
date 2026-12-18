@@ -88,16 +88,22 @@ def fuse(
 
 
 def has_evidence(
-    hits: list[HybridHit], used_vector: bool, brands: tuple[str, ...] = ()
+    hits: list[HybridHit],
+    used_vector: bool,
+    brands: tuple[str, ...] = (),
+    key_matched_ids: frozenset[int] = frozenset(),
 ) -> bool:
     """근거로 쓸 만한 결과가 있는가 (12/18 결정 (b)).
 
-    벡터를 못 쓴 경우(NAME·임베딩 실패)는 키워드 결과가 있으면 근거 있음으로 본다.
+    벡터를 못 쓴 경우(NAME·임베딩 실패)는 핵심어(브랜드·성분명·확장한 효능 용어)가 맞은 키워드 결과가
+    있어야 근거 있음으로 본다. 키워드 검색은 OR라 '오늘 날씨 어때?'도 '오늘'로 조각을 찾고,
+    ts_rank는 무관한 질문(0.005~0.008)과 증상 질문(0.007)이 겹쳐 점수로는 가를 수 없다 (12/18 실측).
+    엉뚱한 근거로 답하는 것을 더 피한다 (12/18 김성은님).
     약 이름 질문('타이레놀')은 벡터가 제품명을 잘 못 잡아(12/18 실측 최고 0.31, 겹침 0개) 키워드만 맞는다.
     그래서 질문의 브랜드와 같은 약을 키워드로 찾았으면 근거 있음으로 본다.
     """
     if not used_vector:
-        return bool(hits)
+        return any(hit.chunk.chunk_id in key_matched_ids for hit in hits)
     if brands and any(
         hit.keyword_score is not None and brand_token(hit.chunk.item_name) in brands
         for hit in hits
@@ -120,8 +126,11 @@ class HybridSearcher:
         text: str,
         filters: SearchFilters,
         top_k: int,
-        search_type: SearchType = SearchType.AUTO,
+        search_type: SearchType | str = SearchType.AUTO,
     ) -> HybridSearchResult:
+        # 문자열 "NAME"도 받는다. StrEnum은 == 비교는 되지만 is 비교는 문자열과 다르다.
+        # 잘못된 값은 여기서 ValueError로 바로 드러나게 한다
+        search_type = SearchType(search_type)
         keyword_task = self._keyword.search(text, filters, CANDIDATE_LIMIT)
         if search_type is SearchType.NAME:
             keyword = await keyword_task
@@ -170,7 +179,9 @@ class HybridSearcher:
         keyword_weight: float = 1.0,
     ) -> HybridSearchResult:
         fused = fuse(keyword.hits, vector_hits, keyword_weight=keyword_weight)
-        evidence = has_evidence(fused, used_vector, keyword.query.brands)
+        evidence = has_evidence(
+            fused, used_vector, keyword.query.brands, keyword.key_matched_ids
+        )
         return HybridSearchResult(
             search_type_used=search_type_used,
             expanded_terms=keyword.query.expanded_terms,
@@ -180,7 +191,7 @@ class HybridSearcher:
 
 
 def create_hybrid_searcher(pool: ConnectionPool) -> HybridSearcher:
-    """서버 시작 때 한 번 만든다 (Kiwi 모델·사전 로딩, 12/18 로컬 측정 약 40초). 키워드·벡터 검색이 같은 연결 풀을 쓴다."""
+    """서버 시작 때 한 번 만든다 (Kiwi 모델·사전 로딩, 12/18 로컬 측정 약 5초). 키워드·벡터 검색이 같은 연결 풀을 쓴다."""
     return HybridSearcher(
         create_keyword_searcher(pool), VectorSearcher(pool, OpenAIQueryEmbedder())
     )
