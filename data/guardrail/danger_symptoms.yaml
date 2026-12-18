@@ -22,7 +22,7 @@ replies:
 symptoms:
   - code: R-01
     name: 흉통
-    exclude: [설레, 아픈 일, 생각에, 생각하면, 마음이, 두드러기]
+    exclude: [설레, 아픈 일, 생각에, 생각하면, 생각만, 마음이, 두드러기]
     patterns:
       - level: A
         window: 10
