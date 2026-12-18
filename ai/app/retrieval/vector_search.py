@@ -10,6 +10,7 @@ pgvector 1.0의 HNSW는 필터로 후보가 모자라면 색인을 더 훑는다
 실패는 둘로 나뉜다. 임베딩 실패는 DependencyUnavailableError("openai")(embed_texts가 냄),
 DB 실패는 DependencyUnavailableError("search")다. SRC-01은 임베딩 실패 때 키워드 결과만 돌려준다.
 """
+
 import asyncio
 import logging
 from collections.abc import Sequence
@@ -37,9 +38,11 @@ WHERE c.embedding IS NOT NULL
   AND (cardinality(%(item_seqs)s::text[]) = 0 OR c.item_seq = ANY(%(item_seqs)s))
   AND (cardinality(%(sections)s::text[]) = 0 OR c.section = ANY(%(sections)s))
   AND (cardinality(%(source_types)s::text[]) = 0 OR c.source_type = ANY(%(source_types)s))
-ORDER BY c.embedding <=> %(vector)s::vector, c.id
+ORDER BY c.embedding <=> %(vector)s::vector
 LIMIT %(limit)s
 """
+# ORDER BY에 거리 말고 다른 열(c.id 등)을 붙이면 HNSW 색인을 못 쓰고 전체 조각을 계산한다
+# (12/18 측정: 44ms → 2.1초, 캐시가 비면 statement_timeout 5초 초과). 같은 거리의 순서는 파이썬에서 정한다
 
 
 class QueryEmbedder(Protocol):
@@ -72,13 +75,17 @@ class VectorSearcher:
         self._pool = pool
         self._embedder = embedder
 
-    async def search(self, text: str, filters: SearchFilters, limit: int) -> tuple[ChunkHit, ...]:
+    async def search(
+        self, text: str, filters: SearchFilters, limit: int
+    ) -> tuple[ChunkHit, ...]:
         if not text.strip():
             return ()
         vector = await self._embedder.embed_query(text)
         return await asyncio.to_thread(self.search_by_vector, vector, filters, limit)
 
-    def search_by_vector(self, vector: Sequence[float], filters: SearchFilters, limit: int) -> tuple[ChunkHit, ...]:
+    def search_by_vector(
+        self, vector: Sequence[float], filters: SearchFilters, limit: int
+    ) -> tuple[ChunkHit, ...]:
         params = {
             "vector": to_vector_literal(vector),
             "etc_otc": filters.etc_otc,
@@ -105,5 +112,8 @@ class VectorSearcher:
                 content=content,
                 score=float(score),
             )
-            for chunk_id, item_seq, item_name, etc_otc, source_type, section, content, score in rows
+            # 유사도 높은 순, 같으면 id 순 (실행마다 같은 순서)
+            for chunk_id, item_seq, item_name, etc_otc, source_type, section, content, score in sorted(
+                rows, key=lambda row: (-float(row[7]), row[0])
+            )
         )

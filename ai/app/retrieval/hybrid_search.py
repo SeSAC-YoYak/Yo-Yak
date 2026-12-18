@@ -9,31 +9,41 @@
 
 기준값(RRF_K, 가중치, MIN_VECTOR_SCORE)은 김성은님 평가(RAGAS) 결과로 조정한다.
 """
+
 import asyncio
 import logging
 from dataclasses import dataclass
 
+from psycopg_pool import ConnectionPool
+
 from app.core.exceptions import DependencyUnavailableError
-from app.retrieval.keyword_search import KeywordSearcher, KeywordSearchResult
+from app.retrieval.keyword_search import (
+    KeywordSearcher,
+    KeywordSearchResult,
+    create_keyword_searcher,
+)
 from app.retrieval.models import ChunkHit, SearchFilters, SearchType
-from app.retrieval.vector_search import VectorSearcher
+from app.retrieval.query_expansion import brand_token
+from app.retrieval.vector_search import OpenAIQueryEmbedder, VectorSearcher
 
 logger = logging.getLogger(__name__)
 
-RRF_K = 60                   # RRF 순위 완화 상수 (널리 쓰는 기본값)
-CANDIDATE_LIMIT = 50         # 검색마다 가져오는 후보 수. topK(최대 20)보다 넉넉히
-NAME_KEYWORD_WEIGHT = 2.0    # AUTO에서 약 이름이 보일 때 키워드 가중치 (나머지는 1.0)
-# hasEvidence: 벡터 유사도가 이 값 이상이거나, 키워드·벡터 양쪽에 모두 걸린 결과가 있으면 근거 있음.
-# 임시값 (12/18 시드 실측: 맞는 결과 0.5 안팎, 관련 없는 결과 0.3대)
+RRF_K = 60  # RRF 순위 완화 상수 (널리 쓰는 기본값)
+CANDIDATE_LIMIT = 50  # 검색마다 가져오는 후보 수. topK(최대 20)보다 넉넉히
+NAME_KEYWORD_WEIGHT = 2.0  # AUTO에서 약 이름이 보일 때 키워드 가중치 (나머지는 1.0)
+# hasEvidence: 벡터 유사도가 이 값 이상이거나, 키워드·벡터 양쪽에 모두 걸린 결과가 있거나,
+# 질문의 약 이름(브랜드)과 같은 약을 키워드로 찾았으면 근거 있음.
+# 임시값. 12/18 전체 조각(67,421개) 실측, OTC 최고 유사도: 증상 질문 10개 0.34~0.54, 무관한 질문 10개 0.21~0.38.
+# 0.4면 증상 7/10·무관 0/10 통과. 김성은님 평가로 조정한다
 MIN_VECTOR_SCORE = 0.4
 
 
 @dataclass(frozen=True)
 class HybridHit:
     chunk: ChunkHit
-    score: float                   # RRF 합산 점수 (SRC-01 results[].score)
-    keyword_score: float | None    # 키워드에 안 걸렸으면 None
-    vector_score: float | None     # 벡터에 안 걸렸거나 벡터를 안 썼으면 None
+    score: float  # RRF 합산 점수 (SRC-01 results[].score)
+    keyword_score: float | None  # 키워드에 안 걸렸으면 None
+    vector_score: float | None  # 벡터에 안 걸렸거나 벡터를 안 썼으면 None
 
 
 @dataclass(frozen=True)
@@ -41,7 +51,7 @@ class HybridSearchResult:
     search_type_used: SearchType
     expanded_terms: tuple[str, ...]
     has_evidence: bool
-    hits: tuple[HybridHit, ...]     # has_evidence가 False면 빈 목록 (SRC-01)
+    hits: tuple[HybridHit, ...]  # has_evidence가 False면 빈 목록 (SRC-01)
 
 
 def fuse(
@@ -55,9 +65,14 @@ def fuse(
     chunks: dict[int, ChunkHit] = {}
     keyword_scores: dict[int, float] = {}
     vector_scores: dict[int, float] = {}
-    for weight, hits, raw in ((keyword_weight, keyword_hits, keyword_scores), (vector_weight, vector_hits, vector_scores)):
+    for weight, hits, raw in (
+        (keyword_weight, keyword_hits, keyword_scores),
+        (vector_weight, vector_hits, vector_scores),
+    ):
         for rank, hit in enumerate(hits, start=1):
-            scores[hit.chunk_id] = scores.get(hit.chunk_id, 0.0) + weight / (RRF_K + rank)
+            scores[hit.chunk_id] = scores.get(hit.chunk_id, 0.0) + weight / (
+                RRF_K + rank
+            )
             chunks.setdefault(hit.chunk_id, hit)
             raw[hit.chunk_id] = hit.score
     ordered = sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
@@ -72,13 +87,22 @@ def fuse(
     ]
 
 
-def has_evidence(hits: list[HybridHit], used_vector: bool) -> bool:
+def has_evidence(
+    hits: list[HybridHit], used_vector: bool, brands: tuple[str, ...] = ()
+) -> bool:
     """근거로 쓸 만한 결과가 있는가 (12/18 결정 (b)).
 
     벡터를 못 쓴 경우(NAME·임베딩 실패)는 키워드 결과가 있으면 근거 있음으로 본다.
+    약 이름 질문('타이레놀')은 벡터가 제품명을 잘 못 잡아(12/18 실측 최고 0.31, 겹침 0개) 키워드만 맞는다.
+    그래서 질문의 브랜드와 같은 약을 키워드로 찾았으면 근거 있음으로 본다.
     """
     if not used_vector:
         return bool(hits)
+    if brands and any(
+        hit.keyword_score is not None and brand_token(hit.chunk.item_name) in brands
+        for hit in hits
+    ):
+        return True
     return any(
         (hit.vector_score is not None and hit.vector_score >= MIN_VECTOR_SCORE)
         or (hit.vector_score is not None and hit.keyword_score is not None)
@@ -111,10 +135,15 @@ class HybridSearcher:
         )
         if isinstance(keyword_outcome, BaseException):
             raise keyword_outcome
-        if isinstance(vector_outcome, DependencyUnavailableError) and vector_outcome.dependency == "openai":
+        if (
+            isinstance(vector_outcome, DependencyUnavailableError)
+            and vector_outcome.dependency == "openai"
+        ):
             # 임베딩만 실패: 키워드 결과로 답한다 (실패 로그는 clients/ 공통 모듈이 남김)
             logger.info("벡터 검색 건너뜀(임베딩 실패): 키워드 결과만 사용")
-            return self._finish(SearchType.NAME, keyword_outcome, (), top_k, used_vector=False)
+            return self._finish(
+                SearchType.NAME, keyword_outcome, (), top_k, used_vector=False
+            )
         if isinstance(vector_outcome, BaseException):
             raise vector_outcome
 
@@ -122,7 +151,12 @@ class HybridSearcher:
         if search_type is SearchType.AUTO and keyword_outcome.query.brands:
             keyword_weight = NAME_KEYWORD_WEIGHT
         return self._finish(
-            search_type, keyword_outcome, vector_outcome, top_k, used_vector=True, keyword_weight=keyword_weight
+            search_type,
+            keyword_outcome,
+            vector_outcome,
+            top_k,
+            used_vector=True,
+            keyword_weight=keyword_weight,
         )
 
     @staticmethod
@@ -136,10 +170,17 @@ class HybridSearcher:
         keyword_weight: float = 1.0,
     ) -> HybridSearchResult:
         fused = fuse(keyword.hits, vector_hits, keyword_weight=keyword_weight)
-        evidence = has_evidence(fused, used_vector)
+        evidence = has_evidence(fused, used_vector, keyword.query.brands)
         return HybridSearchResult(
             search_type_used=search_type_used,
             expanded_terms=keyword.query.expanded_terms,
             has_evidence=evidence,
             hits=tuple(fused[:top_k]) if evidence else (),
         )
+
+
+def create_hybrid_searcher(pool: ConnectionPool) -> HybridSearcher:
+    """서버 시작 때 한 번 만든다 (Kiwi 모델·사전 로딩, 12/18 로컬 측정 약 40초). 키워드·벡터 검색이 같은 연결 풀을 쓴다."""
+    return HybridSearcher(
+        create_keyword_searcher(pool), VectorSearcher(pool, OpenAIQueryEmbedder())
+    )
