@@ -1,0 +1,64 @@
+# 배포용(EC2). 저장소 루트에서: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# 값은 같은 폴더의 .env.prod (커밋 금지, .gitignore의 .env.*에 걸림)
+
+name: yoyak-prod
+
+# 로그가 쌓여 디스크가 차지 않게 컨테이너마다 10MB x 3개까지만 남긴다
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    build: ./backend
+    container_name: yoyak-backend
+    env_file: .env.prod
+    environment:
+      AI_SERVER_URL: http://ai:8000
+      DDL_AUTO: validate
+      TZ: Asia/Seoul
+    ports:
+      - "8080:8080"
+    depends_on:
+      - ai
+    logging: *default-logging
+    restart: unless-stopped
+
+  ai:
+    build: ./ai
+    container_name: yoyak-ai
+    env_file: .env.prod
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      TZ: Asia/Seoul
+    # 포트를 밖으로 열지 않는다. backend만 compose 안에서 부른다.
+    # neo4j가 응답할 때까지 기다린다 (먼저 뜨면 health가 neo4j=DOWN)
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    logging: *default-logging
+    restart: unless-stopped
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: yoyak-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_max__size: 512m
+      TZ: Asia/Seoul
+      # 7474·7687도 밖으로 열지 않는다
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    volumes:
+      - neo4j-data:/data
+    logging: *default-logging
+    restart: unless-stopped
+
+volumes:
+  neo4j-data:
