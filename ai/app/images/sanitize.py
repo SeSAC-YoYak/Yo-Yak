@@ -1,5 +1,8 @@
 """사진 검증과 전처리: 실제 JPG·PNG인지 확인하고, 회전을 반영한 뒤 메타데이터를 지운다.
 
+움직이는 PNG(APNG)나 여러 장이 든 JPEG(MPO)처럼 프레임이 2개 이상인 사진은 거절한다.
+정지 사진만 인식하므로 첫 프레임만 골라 쓰지 않는다. 판정은 확장자가 아니라 파일 내용으로 한다.
+
 메타데이터 제거는 특정 형식(EXIF 등)을 골라 지우지 않고 **픽셀만 새 이미지로 옮겨
 다시 저장**한다. EXIF·XMP·IPTC·ICC·제조사 전용 구역·파일 끝 덧붙은 데이터·PNG 텍스트가
 한 번에 빠진다. 사진에 직접 인쇄된 개인정보(환자명·병원명 등)는 이 처리로 가려지지 않는다.
@@ -60,6 +63,11 @@ def _detect_media_type(data: bytes) -> ImageMediaType | None:
     if data.startswith(PNG_SIGNATURE):
         return "image/png"
     return None
+
+
+def _frame_count(image: Image.Image) -> int:
+    """파일 내용으로 읽은 프레임 수. APNG는 acTL, MPO는 MPF 정보에서 나온다."""
+    return int(getattr(image, "n_frames", 1) or 1)
 
 
 def _check_declared(
@@ -138,6 +146,9 @@ def sanitize_image(upload: UploadedImage, policy: ImagePolicy) -> CleanImage:
         with Image.open(
             io.BytesIO(data), formats=[detected.split("/")[1].upper()]
         ) as source:
+            if _frame_count(source) > 1 or getattr(source, "is_animated", False):
+                # 애니메이션·다중 프레임 (APNG, MPO 등)
+                raise _invalid_image()
             if _PILLOW_FORMATS.get(source.format or "") != detected:
                 raise _invalid_image()
             width, height = source.size
@@ -171,4 +182,7 @@ def sanitize_image(upload: UploadedImage, policy: ImagePolicy) -> CleanImage:
         # 깨지거나 잘린 파일, 지원하지 않는 내부 형식 등
         raise _invalid_image() from None
 
+    if len(encoded) > policy.output_limit_bytes:
+        # 다시 저장했더니 정책 한도를 넘음 (낮은 품질로 저장된 사진은 커질 수 있다)
+        raise _invalid_image()
     return CleanImage(data=encoded, media_type=detected, width=size[0], height=size[1])

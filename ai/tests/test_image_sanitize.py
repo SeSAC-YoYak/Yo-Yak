@@ -8,14 +8,17 @@ import pytest
 from PIL import Image, ImageFile, ImageOps
 
 from app.core.exceptions import AppException, ErrorCode
-from app.images.policy import MIB, PRESCRIPTION_IMAGE_POLICY, ImagePolicy
+from app.images.policy import MIB, PRESCRIPTION_IMAGE_POLICY, ImagePolicy, base64_size
 from app.images.sanitize import CleanImage, sanitize_image
 from app.images.upload import UploadedImage
 from tests.image_fixtures import (
     RED,
     SECRET_MARKERS,
+    apng_bytes,
     jpeg_markers,
     jpeg_with_metadata,
+    low_quality_noise_jpeg,
+    mpo_bytes,
     photo_like_image,
     png_chunks,
     png_with_metadata,
@@ -297,3 +300,86 @@ def test_pixel_limit_is_inclusive() -> None:
 def test_red_marker_color_constant_matches_fixture() -> None:
     # 회전 테스트가 기대하는 색이 합성 이미지와 같은지 (테스트 자체 확인)
     assert two_color_image().getpixel((0, 0)) == RED
+
+
+# ---------- 애니메이션·다중 프레임 ----------
+
+
+def test_fixture_apng_and_mpo_really_have_two_frames() -> None:
+    for data in (apng_bytes(), mpo_bytes()):
+        with Image.open(io.BytesIO(data)) as image:
+            assert image.n_frames == 2
+    assert b"acTL" in apng_bytes()
+
+
+@pytest.mark.parametrize("declared", ["image/png", None, "application/octet-stream"])
+def test_animated_png_is_invalid(declared: str | None) -> None:
+    _assert_invalid_image(apng_bytes(), declared)
+
+
+def test_animated_png_named_as_jpeg_is_invalid() -> None:
+    # 확장자·신고 형식이 아니라 내용으로 판단한다
+    _assert_invalid_image(apng_bytes(), "image/jpeg")
+
+
+@pytest.mark.parametrize("declared", ["image/jpeg", None])
+def test_multi_picture_jpeg_is_invalid(declared: str | None) -> None:
+    # MPO(주 이미지 + 보조 이미지)도 프레임 2개로 읽혀 거절된다. 휴대폰 HDR 사진 처리는 협의 사항 (#49)
+    _assert_invalid_image(mpo_bytes(), declared)
+
+
+def test_single_frame_png_saved_with_save_all_is_accepted() -> None:
+    buffer = io.BytesIO()
+    two_color_image().save(buffer, "PNG", save_all=True, append_images=[])
+
+    assert _sanitize(buffer.getvalue(), "image/png").media_type == "image/png"
+
+
+# ---------- 다시 저장한 사진의 크기 한도 ----------
+
+
+def test_base64_size() -> None:
+    assert [base64_size(n) for n in (0, 1, 2, 3, 4, 6)] == [0, 4, 4, 4, 8, 8]
+
+
+def test_prescription_output_limit_and_base64_size() -> None:
+    assert POLICY.output_limit_bytes == 12 * MIB
+    assert POLICY.max_output_base64_bytes == 16 * MIB
+
+
+def test_output_limit_defaults_to_file_limit() -> None:
+    policy = ImagePolicy(max_file_bytes=MIB, max_files=1)
+
+    assert policy.output_limit_bytes == MIB
+
+
+def test_output_limit_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        ImagePolicy(max_file_bytes=MIB, max_files=1, max_output_bytes=0)
+
+
+def test_reencoding_can_grow_low_quality_jpeg() -> None:
+    original = low_quality_noise_jpeg()
+
+    clean = _sanitize(original)
+
+    assert len(clean.data) > 2 * len(original)
+
+
+def test_output_over_limit_is_invalid_even_if_input_is_within_limit() -> None:
+    original = low_quality_noise_jpeg()
+    output_size = len(_sanitize(original).data)
+    tight = ImagePolicy(
+        max_file_bytes=MIB, max_files=1, max_output_bytes=output_size - 1
+    )
+
+    assert len(original) <= tight.max_file_bytes
+    _assert_invalid_image(original, policy=tight)
+
+
+def test_output_exactly_at_limit_is_accepted() -> None:
+    original = low_quality_noise_jpeg()
+    output_size = len(_sanitize(original).data)
+    exact = ImagePolicy(max_file_bytes=MIB, max_files=1, max_output_bytes=output_size)
+
+    assert len(_sanitize(original, policy=exact).data) == output_size

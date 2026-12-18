@@ -23,6 +23,7 @@ from app.images.policy import MIB, PRESCRIPTION_IMAGE_POLICY, ImagePolicy
 from app.images.upload import _PartCollector, read_multipart_images
 from tests.image_fixtures import (
     SECRET_MARKERS,
+    apng_bytes,
     jpeg_markers,
     jpeg_with_metadata,
     photo_like_image,
@@ -395,3 +396,13 @@ def test_control_default_upload_file_spills_to_disk(client, disk_watch) -> None:
 
     assert response.status_code == 200
     assert "rollover" in disk_watch.events
+
+
+def test_clean_endpoint_rejects_animated_png(client, disk_watch) -> None:
+    response = client.post(
+        "/test/clean", files={"image": ("photo.png", apng_bytes(), "image/png")}
+    )
+
+    assert response.status_code == 400
+    assert _error_code(response) == "INVALID_IMAGE"
+    assert disk_watch.events == []

@@ -134,3 +134,32 @@ def png_chunks(data: bytes) -> list[str]:
         chunks.append(data[index + 4 : index + 8].decode("ascii"))
         index += 12 + length
     return chunks
+
+
+def apng_bytes() -> bytes:
+    """프레임 2개짜리 움직이는 PNG (acTL 포함)."""
+    first = two_color_image((32, 24))
+    second = Image.new("RGB", (32, 24), BLUE)
+    buffer = io.BytesIO()
+    first.save(buffer, "PNG", save_all=True, append_images=[second])
+    return buffer.getvalue()
+
+
+def mpo_bytes() -> bytes:
+    """주 이미지 + 보조 이미지가 든 JPEG (MPF). 휴대폰 HDR 게인맵 사진이 이 구조를 쓴다."""
+    primary = two_color_image((32, 24))
+    auxiliary = Image.new("RGB", (16, 12), BLUE)
+    buffer = io.BytesIO()
+    primary.save(buffer, "MPO", save_all=True, append_images=[auxiliary])
+    return buffer.getvalue()
+
+
+def low_quality_noise_jpeg(size: tuple[int, int] = (400, 300), seed: int = 1) -> bytes:
+    """잡음을 낮은 품질(10)로 저장한 JPEG. 품질 95·4:4:4로 다시 저장하면 크게 커진다."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    noise = rng.integers(0, 256, (size[1], size[0], 3), dtype=np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(noise, "RGB").save(buffer, "JPEG", quality=10)
+    return buffer.getvalue()
