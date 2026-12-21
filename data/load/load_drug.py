@@ -9,6 +9,7 @@ data/load 폴더에서 실행 (DB가 떠 있어야 함):
 import argparse
 import json
 import logging
+import re
 from collections import Counter
 from collections.abc import Iterator
 from datetime import date
@@ -27,6 +28,8 @@ log = logging.getLogger(__name__)
 BATCH_SIZE = 1000                                      # 한 번에 DB로 보낼 행 수
 ETC_OTC_MAP = {"전문의약품": "ETC", "일반의약품": "OTC"}  # drug.etc_otc CHECK 제약 값
 MAX_AMOUNT = Decimal("1e10")                           # drug_ingredient.amount NUMERIC(14,4) 한도
+# 함량 원본(QNT): 숫자 하나(천 단위 쉼표 허용) + 괄호 설명(선택). 예: '1,000', '250(역가)', '5 (5밀리그램)'
+AMOUNT_PATTERN = re.compile(r"(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)\s*(?:\([^()]*\))?")
 
 
 def iter_items(folder: str) -> Iterator[dict]:
@@ -47,9 +50,20 @@ def clean_text(value: object) -> str | None:
 
 
 def to_decimal(value: object) -> Decimal | None:
-    """함량 문자열 → Decimal. 숫자가 아니거나 너무 크면 None."""
+    """함량 문자열 → Decimal. 숫자 하나로 정할 수 없거나 너무 크면 None.
+
+    '250(역가)', '20(티몰롤로서 25)'처럼 숫자 하나 뒤에 괄호 설명이 붙은 값은 앞 숫자를 쓴다.
+    '20 이상', '740~7400', '250, 500, 1000', '적량'은 숫자 하나로 정할 수 없어 None.
+    쉼표는 '1,000'처럼 천 단위일 때만 지운다. '1,2'를 12로 읽지 않는다 (#67).
+    """
+    text = clean_text(value)
+    if text is None:
+        return None
+    match = AMOUNT_PATTERN.fullmatch(text)
+    if match is None:
+        return None
     try:
-        amount = Decimal(str(value).replace(",", "").strip())
+        amount = Decimal(match["number"].replace(",", ""))
     except InvalidOperation:
         return None
     return amount if amount.is_finite() and abs(amount) < MAX_AMOUNT else None
@@ -200,12 +214,14 @@ def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
             skipped["성분 코드·이름 없음"] += 1
             continue
         key = (item_seq, mtral_code)
-        if key in rows:   # 같은 약에 같은 성분이 또 나옴 (이층정·키트 등) → 첫 행 사용
+        amount = to_decimal(item.get("QNT"))
+        if key in rows:   # 같은 약에 같은 성분이 또 나옴 (이층정·키트 등)
             skipped["같은 약·성분 중복"] += 1
-            continue
+            # 첫 행을 쓰되, 첫 행에 함량이 없고 이 행에 있으면 이 행으로 바꾼다 (#67)
+            if rows[key][3] is not None or amount is None:
+                continue
         rows[key] = (
-            item_seq, mtral_code, name,
-            to_decimal(item.get("QNT")),
+            item_seq, mtral_code, name, amount,
             (clean_text(item.get("INGD_UNIT_CD")) or "")[:20] or None,
         )
     if skipped:
