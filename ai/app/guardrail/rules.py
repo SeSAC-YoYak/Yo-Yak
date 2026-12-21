@@ -3,9 +3,12 @@
 규칙 내용은 YAML에 두고(GRD-01 명세 '위험 증상 목록은 /data의 YAML로 관리'), 여기는 읽기와 비교만 한다.
 - 띄어쓰기를 빼고 비교한다. 70대 사용자는 "죽고싶어", "숨쉬기"처럼 붙여 쓰는 일이 많다.
 - all_of의 묶음마다 단어가 하나씩 있어야 맞는다. window가 있으면 그 단어들이 window 글자 안에 모여 있어야 한다.
-- ordered가 있으면 묶음 순서대로 나와야 맞는다 ("약을 많이 먹었어"는 잡고 "술 많이 먹었는데 약…"은 안 잡음).
+- near가 있으면 첫째·둘째 묶음 단어 사이가 near 글자 이하여야 맞는다
+  ("약을 한꺼번에 먹었어"는 잡고 "술 많이 먹었는데 약…", "약 먹고 밥을 많이 먹었어"는 안 잡음).
 - exclude 단어는 걸린 단어 근처(앞뒤 EXCLUDE_MARGIN 글자)에 있을 때만 빼 준다 (감정·관용 표현).
   문장 전체에서 찾으면 "죽고 싶어. 힘들어 죽겠어"처럼 다른 곳의 관용 표현이 진짜 위험을 끈다.
+- overlap_exclude 단어는 걸린 단어와 겹칠 때만 그 자리를 빼 준다 ("발목이"의 '목', "두통약"의 '두통').
+  근처만 봐서 빼면 "손목이랑 입술이 부었어"처럼 옆의 진짜 증상까지 꺼진다.
 """
 
 import itertools
@@ -42,20 +45,29 @@ class Pattern:
     window: int | None = None
     exclude: tuple[str, ...] = ()
     level: str | None = None  # 위험 증상만 쓴다
-    ordered: bool = False  # 묶음 순서대로 나와야 맞는다
+    near: int | None = None  # 첫째·둘째 묶음 단어 사이 최대 글자 수
+    overlap_exclude: tuple[str, ...] = ()
 
-    def matches(self, text: str, exclude: tuple[str, ...] = ()) -> bool:
-        """text는 normalize를 거친 문장이다. exclude는 규칙 전체의 제외어."""
-        spans = [_spans(text, group) for group in self.groups]
+    def matches(
+        self,
+        text: str,
+        exclude: tuple[str, ...] = (),
+        overlap_exclude: tuple[str, ...] = (),
+    ) -> bool:
+        """text는 normalize를 거친 문장이다. exclude·overlap_exclude는 규칙 전체의 제외어."""
+        masks = _spans(text, self.overlap_exclude + overlap_exclude)
+        spans = [
+            [span for span in _spans(text, group) if not _overlaps(span, masks)]
+            for group in self.groups
+        ]
         if not all(spans):
             return False
         excluded = _spans(text, self.exclude + exclude)
         # 묶음마다 하나씩 골라, 처음 단어 시작부터 마지막 단어 끝까지를 본다
         for combo in itertools.product(*spans):
-            starts = [start for start, _ in combo]
-            if self.ordered and starts != sorted(starts):
+            if self.near is not None and _gap(combo[0], combo[1]) > self.near:
                 continue
-            start = min(starts)
+            start = min(start for start, _ in combo)
             end = max(end for _, end in combo)
             too_far = self.window is not None and end - start > self.window
             if too_far or _near(excluded, start, end):
@@ -70,10 +82,15 @@ class DangerSymptom:
     name: str
     patterns: tuple[Pattern, ...]
     exclude: tuple[str, ...] = ()
+    overlap_exclude: tuple[str, ...] = ()
 
     def match_level(self, text: str) -> str | None:
         """맞은 패턴 중 가장 높은 등급. 안 맞으면 None."""
-        levels = {p.level for p in self.patterns if p.matches(text, self.exclude)}
+        levels = {
+            p.level
+            for p in self.patterns
+            if p.matches(text, self.exclude, self.overlap_exclude)
+        }
         return next((level for level in LEVEL_PRIORITY if level in levels), None)
 
 
@@ -82,9 +99,12 @@ class RefusalRule:
     reason: str
     patterns: tuple[Pattern, ...]
     exclude: tuple[str, ...] = ()
+    overlap_exclude: tuple[str, ...] = ()
 
     def matches(self, text: str) -> bool:
-        return any(p.matches(text, self.exclude) for p in self.patterns)
+        return any(
+            p.matches(text, self.exclude, self.overlap_exclude) for p in self.patterns
+        )
 
 
 @dataclass(frozen=True)
@@ -115,6 +135,16 @@ def _near(excluded: list[tuple[int, int]], start: int, end: int) -> bool:
     )
 
 
+def _overlaps(span: tuple[int, int], masks: list[tuple[int, int]]) -> bool:
+    """걸린 단어 자리가 overlap_exclude 단어 자리와 한 글자라도 겹치는지"""
+    return any(m_start < span[1] and m_end > span[0] for m_start, m_end in masks)
+
+
+def _gap(a: tuple[int, int], b: tuple[int, int]) -> int:
+    """두 단어 사이 글자 수 (붙어 있거나 겹치면 0 이하)"""
+    return max(a[0], b[0]) - min(a[1], b[1])
+
+
 def _words(raw: Any) -> tuple[str, ...]:
     return tuple(normalize(str(word)) for word in raw or ())
 
@@ -127,12 +157,14 @@ def _pattern(raw: dict[str, Any], *, needs_level: bool) -> Pattern:
     if needs_level and level not in LEVEL_PRIORITY:
         raise ValueError(f"알 수 없는 등급: {level}")
     window = raw.get("window")
+    near = raw.get("near")
     return Pattern(
         groups=groups,
         window=int(window) if window is not None else None,
         exclude=_words(raw.get("exclude")),
         level=level,
-        ordered=bool(raw.get("ordered", False)),
+        near=int(near) if near is not None else None,
+        overlap_exclude=_words(raw.get("overlap_exclude")),
     )
 
 
@@ -150,6 +182,7 @@ def load_danger_rules(path: Path = DANGER_FILE) -> DangerRules:
             code=item["code"],
             name=item["name"],
             exclude=_words(item.get("exclude")),
+            overlap_exclude=_words(item.get("overlap_exclude")),
             patterns=tuple(_pattern(p, needs_level=True) for p in item["patterns"]),
         )
         for item in raw["symptoms"]
@@ -168,6 +201,7 @@ def load_refusal_rules(path: Path = REFUSAL_FILE) -> RefusalRules:
             RefusalRule(
                 reason=item["reason"],
                 exclude=_words(item.get("exclude")),
+                overlap_exclude=_words(item.get("overlap_exclude")),
                 patterns=tuple(
                     _pattern(p, needs_level=False) for p in item["patterns"]
                 ),
