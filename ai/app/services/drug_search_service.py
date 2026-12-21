@@ -78,9 +78,8 @@ ORDER BY CASE WHEN d.item_name_norm = %(name)s THEN 0
 LIMIT %(limit)s
 """
 
-# 안쪽은 거리(<->)로만 정렬한다. normalize(item_name_norm, NFD)에 GiST(gist_trgm_ops) 인덱스를 만들면
-# 그대로 쓸 수 있는 모양이다. 보조 정렬까지 안쪽에 두면 PostgreSQL 16은 인덱스를 쓰지 않는다 (12/21 실측).
-# 인덱스가 없으면 전체 행을 읽는다. 결과는 같고 느릴 뿐이다
+# 안쪽은 거리(<->)로만 정렬한다. 그래야 ix_drug_name_nfd_trgm(schema.sql)을 쓴다. 보조 정렬까지 안쪽에 두면
+# PostgreSQL 16은 인덱스를 쓰지 않는다 (12/21 실측). 인덱스가 없는 DB에서는 전체 행을 읽어 느리다
 TYPO_SQL = f"""
 SELECT nearest.item_name
 FROM (

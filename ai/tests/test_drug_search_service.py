@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -406,6 +407,14 @@ def test_real_db_export_only_pattern_covers_every_spelling(
         assert is_export_only is ("수출용" in compact), name
         if not is_export_only:  # 남은 표기는 모두 다른 이름을 함께 적은 국내 품목이다
             assert "수출명" in compact or "군납명" in compact, name
+
+
+def test_typo_query_matches_the_schema_index() -> None:
+    # 식이 조금만 달라도 PostgreSQL이 인덱스를 쓰지 않는다. 안쪽 정렬에 다른 칸이 붙어도 마찬가지다
+    schema = (Path(__file__).parents[2] / "data/schema/schema.sql").read_text("utf-8")
+    assert "USING gist (normalize(item_name_norm, NFD) gist_trgm_ops)" in schema
+    assert "normalize(d.item_name_norm, NFD) <-> " in TYPO_SQL
+    assert "ORDER BY distance\n    LIMIT" in TYPO_SQL
 
 
 @needs_db
