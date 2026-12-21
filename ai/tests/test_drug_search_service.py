@@ -1,0 +1,245 @@
+"""REG-10 의약품 이름 검색 (services/drug_search_service.py).
+
+순수 함수와 단계 순서는 DB 없이, 실제 SQL은 통합 테스트로 확인한다.
+통합 테스트: SEARCH_TEST_DATABASE_URL에 drug 전체가 적재된 DB 주소를 넣으면 실행된다 (읽기만 한다).
+"""
+
+import asyncio
+import logging
+import os
+from collections.abc import Iterator
+from contextlib import nullcontext
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from app.core.exceptions import DependencyUnavailableError
+from app.schemas.drug_search import DrugSearchType
+from app.services.drug_search_service import (
+    TYPO_SQL,
+    DrugSearchService,
+    _like_pattern,
+    jamo_similarity,
+    pick_similar_brand,
+    strip_strength,
+)
+
+OTC, ALL = DrugSearchType.OTC, DrugSearchType.ALL
+TYLENOL = "타이레놀정500밀리그람(아세트아미노펜)"
+
+
+def drug_row(item_name: str) -> tuple[Any, ...]:
+    # 성분은 같은 이름이 염 형태만 달라 두 번 들어올 수 있다
+    return ("200000004", item_name, "제약사", "OTC", 0.33333334, ["성분", "성분"])
+
+
+class FakePool:
+    """이름(name 파라미터)별로 정해 둔 행을 돌려주고 부른 순서를 남긴다."""
+
+    def __init__(
+        self,
+        by_name: dict[str, list[tuple[Any, ...]]] | None = None,
+        typo_names: tuple[str, ...] = (),
+        error: Exception | None = None,
+    ) -> None:
+        self.by_name = by_name or {}
+        self.typo_names = typo_names
+        self.error = error
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def connection(self) -> nullcontext["FakePool"]:
+        if self.error:
+            raise self.error
+        return nullcontext(self)
+
+    def execute(self, sql: str, params: dict[str, Any]) -> "FakePool":
+        is_typo = sql == TYPO_SQL
+        self.calls.append(("TYPO" if is_typo else params["name"], params))
+        self.rows = (
+            [(name,) for name in self.typo_names]
+            if is_typo
+            else self.by_name.get(params["name"], [])
+        )
+        return self
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self.rows
+
+
+def search(pool: Any, query: str, search_type: DrugSearchType = OTC, limit: int = 10):
+    return DrugSearchService(pool).search_sync(query, search_type, limit)
+
+
+# --- 순수 함수 ---
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("코자정50mg", "코자정"),
+        ("리피토정10.5mg", "리피토정"),
+        ("코자정", None),  # 함량 없음
+        ("가500mg", None),  # 남은 이름이 너무 짧음
+        ("니트로글리세린0.6mg설하정", None),  # 끝이 아닌 함량은 떼지 않는다
+    ],
+)
+def test_strip_strength(name: str, expected: str | None) -> None:
+    assert strip_strength(name) == expected
+
+
+def test_jamo_similarity() -> None:
+    assert jamo_similarity("타이레놀", "타이레놀") == 1.0
+    assert jamo_similarity("타이래놀", "타이레놀") == pytest.approx(8 / 9)
+    assert jamo_similarity("", "타이레놀") == 0.0
+
+
+def test_like_pattern_escapes_wildcards() -> None:
+    assert _like_pattern("5%_포도당\\") == "%5\\%\\_포도당\\\\%"
+
+
+@pytest.mark.parametrize(
+    ("query", "names", "expected"),
+    [
+        ("타이래놀", ["타이리콜정", TYLENOL], "타이레놀"),
+        ("타이래놀정 500mg", ["타이리콜정", TYLENOL], "타이레놀"),
+        ("조인업찹부제", ["조인업첩부제"], "조인업"),  # 제형에 난 오타
+        ("오늘날씨", ["오스칼디정"], None),  # 비슷하지 않으면 엉뚱한 약을 내지 않는다
+        ("스멕타현탁액", ["슈멕톤현탁액"], None),  # 제형만 같은 다른 약
+        ("타이래놀", [], None),
+    ],
+)
+def test_pick_similar_brand(query: str, names: list[str], expected: str | None) -> None:
+    assert pick_similar_brand(query, names) == expected
+
+
+# --- 단계 순서 ---
+
+
+def test_direct_match_is_not_corrected() -> None:
+    pool = FakePool({"타이레놀": [drug_row(TYLENOL)]})
+    data = search(pool, "타이레놀", ALL, 5)
+    assert (data.is_corrected, data.corrected_query) == (False, None)
+    assert data.results[0].item_name == TYLENOL
+    assert data.results[0].similarity == 0.3333
+    assert data.results[0].ingredient_names == ["성분"]
+    assert [name for name, _ in pool.calls] == ["타이레놀"]
+    assert (pool.calls[0][1]["type"], pool.calls[0][1]["limit"]) == ("ALL", 5)
+
+
+def test_strength_is_removed_when_product_name_has_none() -> None:
+    pool = FakePool({"코자정": [drug_row("코자정(로사르탄칼륨)")]})
+    data = search(pool, "코자정 50밀리그램", ALL)
+    assert (data.is_corrected, data.corrected_query) == (True, "코자정")
+    assert [name for name, _ in pool.calls] == ["코자정50mg", "코자정"]
+    # 순서를 정하는 유사도는 처음 검색어로 잰다 (50mg에 가까운 약이 앞으로)
+    assert pool.calls[1][1]["original"] == "코자정50mg"
+
+
+def test_typo_is_corrected_within_the_same_type() -> None:
+    pool = FakePool({"타이레놀": [drug_row(TYLENOL)]}, typo_names=(TYLENOL,))
+    data = search(pool, "타이래놀", OTC)
+    assert (data.query, data.corrected_query) == ("타이래놀", "타이레놀")
+    assert data.is_corrected is True
+    assert [name for name, _ in pool.calls] == ["타이래놀", "TYPO", "타이레놀"]
+    assert {params["type"] for _, params in pool.calls} == {"OTC"}
+
+
+def test_nothing_similar_returns_empty() -> None:
+    data = search(FakePool(typo_names=("오스칼디정",)), "오늘날씨")
+    assert (data.is_corrected, data.corrected_query, data.results) == (False, None, [])
+
+
+def test_query_that_normalizes_to_nothing_does_not_match_everything() -> None:
+    pool = FakePool()
+    assert search(pool, "(500mg)").results == []
+    assert pool.calls == []
+
+
+def test_db_failure_becomes_dependency_error_without_query_in_log(caplog) -> None:
+    pool = FakePool(error=psycopg.OperationalError("password=secret"))
+    with pytest.raises(DependencyUnavailableError):
+        search(pool, "타이레놀")
+    assert "OperationalError" in caplog.text
+    assert "타이레놀" not in caplog.text and "secret" not in caplog.text
+
+
+def test_success_log_has_no_drug_name(caplog) -> None:
+    pool = FakePool({"타이레놀": [drug_row(TYLENOL)]})
+    with caplog.at_level(logging.INFO, logger="app"):
+        asyncio.run(DrugSearchService(pool).search("타이레놀", OTC, 10))  # type: ignore[arg-type]
+    assert "results=1" in caplog.text
+    assert "타이레놀" not in caplog.text
+
+
+# --- 통합 테스트 (실제 DB) ---
+
+TEST_DB = os.environ.get("SEARCH_TEST_DATABASE_URL")
+needs_db = pytest.mark.skipif(not TEST_DB, reason="SEARCH_TEST_DATABASE_URL 없음")
+
+
+@pytest.fixture(scope="module")
+def db_pool() -> Iterator[ConnectionPool]:
+    with ConnectionPool(TEST_DB or "", min_size=1, max_size=1) as pool:
+        yield pool
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("query", "search_type", "corrected", "first"),
+    [
+        ("노바스크 정 5 mg", ALL, None, "노바스크정5밀리그람"),
+        ("코푸시럽에스", OTC, None, "코푸시럽에스"),
+        ("타이래놀정 500mg", OTC, "타이레놀", "타이레놀정500밀리그람"),
+        ("코자정50mg", ALL, "코자정", "코자정(로사르탄칼륨)"),
+        (
+            "명문니트로글리세린설하정0.6mg",
+            ALL,
+            "명문니트로글리세린",
+            "명문니트로글리세린",
+        ),
+    ],
+)
+def test_real_db_finds_expected_drug_first(
+    db_pool: ConnectionPool,
+    query: str,
+    search_type: DrugSearchType,
+    corrected: str | None,
+    first: str,
+) -> None:
+    data = search(db_pool, query, search_type)
+    assert data.corrected_query == corrected
+    assert data.results[0].item_name.startswith(first)
+
+
+@needs_db
+def test_real_db_type_filter_applies_to_every_step(db_pool: ConnectionPool) -> None:
+    # 무코스타정은 전문의약품이다
+    assert search(db_pool, "무코스타정", ALL).results[0].etc_otc == "ETC"
+    for query in ("무코스타정", "무코스타정999mg", "무꼬스타정"):
+        assert all(r.etc_otc == "OTC" for r in search(db_pool, query, OTC, 20).results)
+
+
+@needs_db
+def test_real_db_puts_export_and_ended_drugs_last(db_pool: ConnectionPool) -> None:
+    names = [r.item_name for r in search(db_pool, "무코스타정", ALL).results]
+    assert "수출용" not in names[0]
+    assert "수출용" in names[-1]  # 빼지는 않는다
+
+    results = search(db_pool, "가스모틴", ALL, 20).results
+    with db_pool.connection() as conn:
+        status = dict(
+            conn.execute(
+                "SELECT item_seq, permit_status FROM drug WHERE item_seq = ANY(%s)",
+                ([r.item_seq for r in results],),
+            ).fetchall()
+        )
+    ended = [status[r.item_seq] != "정상" for r in results]
+    assert ended == sorted(ended)
+
+
+@needs_db
+def test_real_db_percent_is_literal(db_pool: ConnectionPool) -> None:
+    results = search(db_pool, "5%포도당", ALL).results
+    assert results and all("5%포도당" in r.item_name for r in results)
