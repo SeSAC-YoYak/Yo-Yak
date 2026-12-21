@@ -387,7 +387,7 @@ notepad .env
 | --- | --- | --- |
 | `INTERNAL_API_KEY` | 메인 서버 → AI 서버 호출 인증 키 (헤더 `X-Internal-Api-Key`와 비교) | 비우면 서버 설정 오류로 보고 **서버 간 API를 모두 500 `INTERNAL_SERVER_ERROR`로 거부**. 헬스 체크는 영향 없음. 개인 테스트 키는 5-5 |
 | `OPENAI_API_KEY` | OpenAI 호출 (인식·상담·임베딩) | 비워도 서버·헬스 체크·테스트 가능. OpenAI를 쓰는 기능만 안 됨 |
-| `OPENAI_MODEL` | 사용할 모델 이름 (팀에서 쓸 값은 미정) | OpenAI 기능 개발 시. 사용법은 8-9 |
+| `OPENAI_MODEL` | 사용할 모델 이름 (팀 값 `gpt-6-luna`, `ai/.env.example`) | OpenAI 기능 개발 시. 사용법은 8-9 |
 | `OPENAI_EMBEDDING_MODEL` | 임베딩 모델 (기본 `text-embedding-3-large`, 12/14 결정) | 기본값 사용 |
 | `OPENAI_EMBEDDING_DIMENSIONS` | 임베딩 차원 (기본 `1536`). `schema.sql`의 `VECTOR(1536)`과 같아야 함 | 기본값 사용 |
 | `DATABASE_URL` | PostgreSQL 접속 주소 (`postgresql://계정:비밀번호@localhost:5432/yoyak`) | **필요** (없으면 헬스 체크 DOWN) |
@@ -881,7 +881,7 @@ mask_text("홍길동님, 010-0000-0000, 가나다의원에서 받은 약이 어�
 | 변수 | 쓰는 곳 | 비어 있으면 |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | 모든 호출 | 서버는 뜨고, 호출할 때 503 |
-| `OPENAI_MODEL` | `generate_text`, `parse_structured` | `model`을 직접 넘기지 않으면 503. **팀에서 쓸 모델은 아직 정하지 않았습니다** |
+| `OPENAI_MODEL` | `generate_text`, `parse_structured` | `model`을 직접 넘기지 않으면 503. 팀에서 쓰는 값은 `gpt-6-luna` (`ai/.env.example`) |
 | `OPENAI_EMBEDDING_MODEL`, `OPENAI_EMBEDDING_DIMENSIONS` | `embed_texts` | 빈 값으로 두지 말고 줄을 지우면 기본값 사용 (`text-embedding-3-large`, 1536) |
 
 `model`, `temperature`, `max_output_tokens`는 호출할 때도 넘길 수 있습니다. `temperature`와 `max_output_tokens`는 비우면 보내지 않으므로 모델의 기본값이 적용됩니다.

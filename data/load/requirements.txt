@@ -4,3 +4,4 @@ pyyaml>=6.0
 python-dotenv>=1.0
 pytest>=8.0
 kiwipiepy==0.26.0   # ai/pyproject.toml과 같은 버전 (content_tsv 토큰화)
+neo4j==5.28.8   # ai/pyproject.toml과 같은 버전 (load_graph.py 그래프 적재)
