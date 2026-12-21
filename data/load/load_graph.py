@@ -11,11 +11,13 @@ data/load 폴더에서 실행 (PostgreSQL에 load_dur.py 적재가 끝나 있고
     (:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)
         dur_rule 병용금기 한 행 = 관계 하나. 방향은 원본(ingredient_code → partner_ingredient_code) 그대로
 
-노드는 MERGE로 갱신하고, 관계는 한 트랜잭션 안에서 모두 지우고 다시 만든다. 여러 번 실행해도 결과가 같다.
+노드는 MERGE로 갱신하고 원본에 없는 노드는 지운다. 관계는 한 트랜잭션 안에서 모두 지우고 다시 만든다.
+여러 번 실행해도 결과가 같다. 원본이 비어 있으면 쓰지 않고, 적재 후 수가 원본과 다르면 종료 코드 1로 끝난다.
 dur_rule.id는 load_dur.py를 다시 돌리면 바뀌므로 ruleId는 추적용으로만 두고 MERGE 열쇠로 쓰지 않는다.
 """
 import argparse
 import logging
+import sys
 
 import psycopg
 from neo4j import Driver, GraphDatabase, ManagedTransaction
@@ -103,6 +105,13 @@ SET i.nameKr = row.nameKr,
     i.nameEn = row.nameEn
 """
 
+# 원본에서 빠진 성분은 그래프에서도 지운다. 남아 있으면 이미 없어진 성분의 금기는 없지만 노드 수가 어긋난다
+DELETE_STALE_INGREDIENTS_QUERY = """
+MATCH (i:Ingredient)
+WHERE NOT i.code IN $codes
+DETACH DELETE i
+"""
+
 DELETE_RELATIONSHIPS_QUERY = """
 MATCH ()-[r:IN_SERIES|CONTRAINDICATED]->()
 DELETE r
@@ -158,9 +167,11 @@ def write_graph(
     for query in CONSTRAINT_QUERIES:
         driver.execute_query(query)
 
-    # 순서가 바뀌면 관계가 빠지거나 지워진다: 성분 → 관계 지우기 → 계열 → 금기 → 빈 계열 정리
+    # 순서가 바뀌면 관계가 빠지거나 지워진다:
+    # 성분 → 없어진 성분 지우기 → 관계 지우기 → 계열 → 금기 → 빈 계열 정리
     def write_all(tx: ManagedTransaction) -> None:
         tx.run(INGREDIENT_QUERY, rows=ingredient_rows)
+        tx.run(DELETE_STALE_INGREDIENTS_QUERY, codes=[row["code"] for row in ingredient_rows])
         tx.run(DELETE_RELATIONSHIPS_QUERY)
         tx.run(SERIES_QUERY, rows=series_rows)
         tx.run(RULE_QUERY, rows=rule_rows)
@@ -191,6 +202,38 @@ def count_graph(driver: Driver) -> dict[str, int]:
     return counts
 
 
+def find_empty_sources(
+    ingredient_rows: list[dict], series_rows: list[dict], rule_rows: list[dict]
+) -> list[str]:
+    """비어 있는 원본 이름. 하나라도 있으면 쓰지 않는다.
+
+    빈 목록으로 쓰면 기존 금기 관계를 모두 지우고 정상 종료한다 (DUR 적재 전, DATABASE_URL 오입력 등).
+    """
+    sources = {"성분": ingredient_rows, "계열 연결": series_rows, "병용금기": rule_rows}
+    return [name for name, rows in sources.items() if not rows]
+
+
+def find_count_mismatches(
+    counts: dict[str, int],
+    ingredient_rows: list[dict],
+    series_rows: list[dict],
+    rule_rows: list[dict],
+) -> list[str]:
+    """적재 후 노드·관계 수가 원본과 다른 항목을 '이름: 그래프 != 원본' 문장으로 돌려준다."""
+    expected = {
+        "Ingredient": len(ingredient_rows),
+        "Series": len({row["seriesName"] for row in series_rows}),
+        "IN_SERIES": len(series_rows),
+        "CONTRAINDICATED": len(rule_rows),
+        "SELF_LOOP": 0,
+    }
+    return [
+        f"{name}: 그래프 {counts.get(name)} != 원본 {value}"
+        for name, value in expected.items()
+        if counts.get(name) != value
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="DUR 병용금기 그래프 적재 (PostgreSQL → Neo4j)")
     parser.add_argument("--dry-run", action="store_true", help="Neo4j에 쓰지 않고 읽은 건수만 확인")
@@ -203,6 +246,10 @@ def main() -> None:
              len(ingredient_rows), len(series_rows), len(rule_rows))
     if args.dry_run:
         return
+    if empty := find_empty_sources(ingredient_rows, series_rows, rule_rows):
+        log.error("원본이 비어 있어 그래프를 쓰지 않습니다: %s (load_dur.py 적재와 DATABASE_URL을 확인하세요)",
+                  ", ".join(empty))
+        sys.exit(1)
 
     # ② Neo4j에 쓰고 세기
     with GraphDatabase.driver(
@@ -215,9 +262,11 @@ def main() -> None:
         counts = count_graph(driver)
     log.info("Neo4j: %s", counts)
 
-    # ③ 이상하면 경고
-    if counts["CONTRAINDICATED"] != len(rule_rows) or counts["SELF_LOOP"] != 0:
-        log.warning("병용금기 관계 수가 원본과 다르거나 자기 자신을 가리키는 관계가 있습니다")
+    # ③ 원본과 다르면 실패로 끝낸다 (배포 때 놓치지 않게)
+    if mismatches := find_count_mismatches(counts, ingredient_rows, series_rows, rule_rows):
+        for mismatch in mismatches:
+            log.error("그래프 수가 원본과 다릅니다: %s", mismatch)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

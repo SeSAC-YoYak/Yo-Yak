@@ -168,9 +168,10 @@ PostgreSQL의 `dur_ingredient`와 `dur_rule` 병용금기를 Neo4j로 옮긴다.
 #    없으면 bolt://localhost:7687, neo4j, 루트 .env의 NEO4J_PASSWORD (그것도 없으면 yoyak-local)
 cd data/load
 
-# 1) 적재. 노드는 MERGE, 관계는 한 트랜잭션에서 지우고 다시 만듦 → 여러 번 실행해도 같은 결과
+# 1) 적재. 노드는 MERGE(원본에 없는 노드는 지움), 관계는 한 트랜잭션에서 지우고 다시 만듦 → 여러 번 실행해도 같은 결과
 python load_graph.py --dry-run               # Neo4j에 쓰지 않고 PostgreSQL에서 읽은 건수만
-python load_graph.py                         # 끝나면 노드·관계 수를 출력하고, 원본과 다르면 WARNING
+python load_graph.py                         # 끝나면 노드·관계 수를 출력. 원본과 다르면 ERROR, 종료 코드 1
+# 원본(성분·계열·병용금기) 중 하나라도 0행이면 Neo4j에 쓰지 않고 종료 코드 1 (DUR 적재 전, DATABASE_URL 오입력)
 ```
 
 | 그래프 | 원본 | 12/21 건수 |
@@ -187,6 +188,7 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
   - 금기는 방향 없이 `(a)-[:CONTRAINDICATED]-(b)`로 찾는다. 개수를 셀 때는 방향(`->`)을 넣어야 두 배가 되지 않는다.
   - 한 쌍에 관계가 여러 개일 수 있다 (128쌍, 최대 메트포르민↔이오딕사놀 24개). 금기 사유가 다르거나 MIX 조건이 다른 별개 규칙이다 (예: 에르고타민→수마트립탄은 D001266 복합제일 때, 수마트립탄→에르고타민은 조건 없이 사유가 다름).
   - `prohibitContent`가 없는 관계가 33개 있다.
+  - 요청한 성분 코드가 그래프에 없으면 '금기 없음'이 아니라 적재 누락이다. AI 서버 `find_contraindications`는 이런 코드를 `missing_codes`로 돌려주고, 확인 API는 그 성분이 든 약을 확인하지 못한 약(`uncheckedItems`)으로 다룬다.
   - MIX 조건 코드 105개 중 25개는 `dur_ingredient`에 없어(예: D001266) 노드로 잇지 않고 코드 문자열로만 둔다.
 
 ## 12/11 결정 반영
