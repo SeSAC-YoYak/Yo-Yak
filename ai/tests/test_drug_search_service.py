@@ -7,6 +7,8 @@
 import asyncio
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import nullcontext
 from typing import Any
@@ -17,6 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from app.core.exceptions import DependencyUnavailableError
 from app.schemas.drug_search import DrugSearchType
+from app.services.common_words import is_common_word
 from app.services.drug_search_service import (
     TYPO_SQL,
     DrugSearchService,
@@ -165,6 +168,50 @@ def test_similar_brands_are_all_shown_in_turn() -> None:
     assert names == ["알파카정0", "알파코정0", "알파카정1", "알파코정1"]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("두통", True),
+        ("진통제", True),
+        ("다이어트", True),
+        ("머리 아파", True),  # 증상표의 표현. 띄어쓰기는 보지 않는다
+        ("머리아파", True),
+        ("타이래놀", False),
+        ("택센", False),  # 두 글자 약 이름의 오타
+        ("두통 타이래놀", False),  # 전체가 한 낱말이 아니면 막지 않는다
+    ],
+)
+def test_is_common_word(text: str, expected: bool) -> None:
+    assert is_common_word(text) is expected
+
+
+def test_common_word_is_not_corrected() -> None:
+    pool = FakePool({"무통": [drug_row("무통환")]}, typo_names=("무통환",))
+    data = search(pool, "두통")
+    assert (data.is_corrected, data.corrected_query, data.results) == (False, None, [])
+    assert [name for name, _ in pool.calls] == ["두통"]
+
+
+def test_drug_named_like_a_common_word_is_still_found() -> None:
+    assert is_common_word("안정")
+    data = search(FakePool({"안정": [drug_row("안정액(천왕보심단)")]}), "안정")
+    assert data.is_corrected is False
+    assert len(data.results) == 1
+
+
+def test_search_does_not_load_kiwi() -> None:
+    # 형태소 분석기는 메모리를 많이 쓰고 준비에 몇 초 걸린다. 약 이름 검색은 기다리지 않는다
+    code = (
+        "import sys; from app.services.drug_search_service import DrugSearchService; "
+        "from app.services.common_words import is_common_word; is_common_word('두통'); "
+        "print('kiwipiepy' in sys.modules)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "False"
+
+
 def test_nothing_similar_returns_empty() -> None:
     data = search(FakePool(typo_names=("오스칼디정",)), "오늘날씨")
     assert (data.is_corrected, data.corrected_query, data.results) == (False, None, [])
@@ -268,4 +315,34 @@ def test_real_db_percent_is_literal(db_pool: ConnectionPool) -> None:
 def test_real_db_similar_brands_are_all_offered(db_pool: ConnectionPool) -> None:
     names = [r.item_name for r in search(db_pool, "알파쿠", ALL).results]
     for brand in ("알파카", "알파키", "알파코"):
+        assert any(name.startswith(brand) for name in names)
+
+
+@needs_db
+@pytest.mark.parametrize("word", ["두통", "감기", "변비", "진통제", "허리통증", "가방"])
+def test_real_db_common_words_are_not_corrected(
+    db_pool: ConnectionPool, word: str
+) -> None:
+    data = search(db_pool, word, ALL)
+    assert (data.is_corrected, data.results) == (False, [])
+
+
+@needs_db
+@pytest.mark.parametrize("name", ["안정", "무통"])
+def test_real_db_drugs_named_like_common_words_are_found(
+    db_pool: ConnectionPool, name: str
+) -> None:
+    assert is_common_word(name)
+    data = search(db_pool, name, ALL)
+    assert data.is_corrected is False
+    assert data.results[0].item_name.startswith(name)
+
+
+@needs_db
+def test_real_db_two_letter_typo_still_offers_the_drug(db_pool: ConnectionPool) -> None:
+    # 맥센과 탁센이 같은 점수라 correctedQuery에는 하나만 들어가지만 목록에는 둘 다 나온다
+    data = search(db_pool, "택센", OTC)
+    assert data.is_corrected is True
+    names = [r.item_name for r in data.results]
+    for brand in ("맥센", "탁센"):
         assert any(name.startswith(brand) for name in names)

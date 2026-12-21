@@ -4,7 +4,8 @@
 1. 정규화한 검색어가 품목명과 같거나, 품목명이 검색어로 시작하거나, 검색어를 포함
 2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정')
 3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
-   비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는 가장 가까운 것을 넣는다 ('타이래놀' → '타이레놀')
+   일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 1·2에서 먼저 찾으므로 '안정'처럼
+   일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는 가장 가까운 것을 넣는다 ('타이래놀' → '타이레놀')
 
 허가가 끝난 약과 수출용은 빼지 않고 같은 순위 안에서 뒤로 미룬다 (#37, 수출용은 잠정).
 어느 약인지 정하는 일(MATCHED 등)은 하지 않는다. 후보만 돌려주고 사용자가 고른다.
@@ -22,6 +23,7 @@ from psycopg_pool import ConnectionPool
 from app.core.exceptions import DependencyUnavailableError
 from app.retrieval.query_expansion import extract_brand
 from app.schemas.drug_search import DrugSearchData, DrugSearchItem, DrugSearchType
+from app.services.common_words import is_common_word
 from app.services.drug_name_normalizer import normalize_drug_name
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,8 @@ MIN_NAME_LENGTH = 2  # 함량을 떼고 남은 이름이 이보다 짧으면 쓰
 # 든 수: 글자 그대로 약 130개, 자모 150개 (12/21 전체 DB 실측, 0.1초). 판단은 브랜드 이름끼리 다시 비교한다.
 TYPO_CANDIDATE_LIMIT = 100
 # 잠정값 (팀 협의 전). 검색 결과를 사용자가 고르는 REG-10 기준이며, 약봉투 자동 판정 기준으로 쓰지 않는다.
-# 12/21 전체 DB 실측: 0.8로 올리면 '두통' → '무통환' 같은 오보정이 줄지만 두 글자 약 이름의 오타를 못 찾는다.
+# 12/21 전체 DB 실측 (오타 570개): 0.8로 올리면 찾는 비율이 95.8% → 90.9%로 준다.
+# 약 이름이 아닌 말의 오보정은 기준을 올리는 대신 is_common_word로 막는다 (14.3% → 0%)
 # 응답의 similarity와 다르다. 이 값은 브랜드 이름끼리의 자모 편집 거리, similarity는 품목명 전체의 pg_trgm 유사도다
 MIN_BRAND_SIMILARITY = 0.7
 # 점수가 거의 같은 약은 하나로 정하지 않고 함께 보여 준다 ('알파쿠' → 알파카·알파키·알파코). 임시값
@@ -196,6 +199,9 @@ class DrugSearchService:
             results = self._select(conn, without_strength, name, search_type, limit)
             if results:
                 return results, without_strength
+
+        if is_common_word(query):
+            return [], None
 
         rows = conn.execute(
             TYPO_SQL,
