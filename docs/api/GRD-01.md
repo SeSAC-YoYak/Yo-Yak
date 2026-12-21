@@ -38,7 +38,7 @@ check_input(
   "verdict": "EMERGENCY",
   "matchedSymptoms": ["흉통", "호흡곤란"],
   "refusalReason": null,
-  "reply": "지금 바로 119에 전화하세요.",
+  "reply": "말씀하신 증상은 위급할 수 있어요. 지금 바로 119에 전화하세요.",
   "card": { "cardType": "EMERGENCY" }
 }
 ```
