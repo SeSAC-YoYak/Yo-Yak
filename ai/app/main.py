@@ -12,7 +12,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.graph_db import close_neo4j_driver, create_neo4j_driver
 from app.core.logging_config import setup_logging
 from app.core.tracing import shutdown_langfuse
-from app.routers import chat, drugs, health, search
+from app.routers import chat, drugs, health, prescriptions, search
 from app.services.search_service import start_search_preparation
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router)
     app.include_router(search.router)
     app.include_router(drugs.router)
+    app.include_router(prescriptions.router)
     return app
 
 
