@@ -22,7 +22,7 @@ from app.services.drug_search_service import (
     DrugSearchService,
     _like_pattern,
     jamo_similarity,
-    pick_similar_brand,
+    pick_similar_brands,
     strip_strength,
 )
 
@@ -102,16 +102,19 @@ def test_like_pattern_escapes_wildcards() -> None:
 @pytest.mark.parametrize(
     ("query", "names", "expected"),
     [
-        ("타이래놀", ["타이리콜정", TYLENOL], "타이레놀"),
-        ("타이래놀정 500mg", ["타이리콜정", TYLENOL], "타이레놀"),
-        ("조인업찹부제", ["조인업첩부제"], "조인업"),  # 제형에 난 오타
-        ("오늘날씨", ["오스칼디정"], None),  # 비슷하지 않으면 엉뚱한 약을 내지 않는다
-        ("스멕타현탁액", ["슈멕톤현탁액"], None),  # 제형만 같은 다른 약
-        ("타이래놀", [], None),
+        ("타이래놀", ["타이리콜정", TYLENOL], ["타이레놀"]),
+        ("타이래놀정 500mg", ["타이리콜정", TYLENOL], ["타이레놀"]),
+        ("조인업찹부제", ["조인업첩부제"], ["조인업"]),  # 제형에 난 오타
+        # 점수가 같거나 거의 같으면 하나로 정하지 않는다
+        ("알파쿠", ["알파카정", "알파코정", "베타정"], ["알파카", "알파코"]),
+        ("판투에이내복", ["판토-에이내복액"], ["판토에이"]),  # 하이픈
+        ("오늘날씨", ["오스칼디정"], []),  # 비슷하지 않으면 엉뚱한 약을 내지 않는다
+        ("스멕타현탁액", ["슈멕톤현탁액"], []),  # 제형만 같은 다른 약
+        ("타이래놀", [], []),
     ],
 )
-def test_pick_similar_brand(query: str, names: list[str], expected: str | None) -> None:
-    assert pick_similar_brand(query, names) == expected
+def test_pick_similar_brands(query: str, names: list[str], expected: list[str]) -> None:
+    assert pick_similar_brands(query, names) == expected
 
 
 # --- 단계 순서 ---
@@ -144,6 +147,22 @@ def test_typo_is_corrected_within_the_same_type() -> None:
     assert data.is_corrected is True
     assert [name for name, _ in pool.calls] == ["타이래놀", "TYPO", "타이레놀"]
     assert {params["type"] for _, params in pool.calls} == {"OTC"}
+
+
+def test_similar_brands_are_all_shown_in_turn() -> None:
+    def rows(brand: str) -> list[tuple[Any, ...]]:
+        return [
+            (f"{brand}{n}", f"{brand}정{n}", None, "OTC", 0.1, []) for n in range(3)
+        ]
+
+    pool = FakePool(
+        {"알파카": rows("알파카"), "알파코": rows("알파코")},
+        typo_names=("알파카정", "알파코정"),
+    )
+    data = search(pool, "알파쿠", limit=4)
+    assert data.corrected_query == "알파카"
+    names = [r.item_name for r in data.results]
+    assert names == ["알파카정0", "알파코정0", "알파카정1", "알파코정1"]
 
 
 def test_nothing_similar_returns_empty() -> None:
@@ -243,3 +262,10 @@ def test_real_db_puts_export_and_ended_drugs_last(db_pool: ConnectionPool) -> No
 def test_real_db_percent_is_literal(db_pool: ConnectionPool) -> None:
     results = search(db_pool, "5%포도당", ALL).results
     assert results and all("5%포도당" in r.item_name for r in results)
+
+
+@needs_db
+def test_real_db_similar_brands_are_all_offered(db_pool: ConnectionPool) -> None:
+    names = [r.item_name for r in search(db_pool, "알파쿠", ALL).results]
+    for brand in ("알파카", "알파키", "알파코"):
+        assert any(name.startswith(brand) for name in names)

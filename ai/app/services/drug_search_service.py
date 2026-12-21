@@ -3,9 +3,10 @@
 순서 (앞 단계에서 찾으면 거기서 끝낸다)
 1. 정규화한 검색어가 품목명과 같거나, 품목명이 검색어로 시작하거나, 검색어를 포함
 2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정')
-3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위 ('타이래놀' → '타이레놀')
+3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
+   비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는 가장 가까운 것을 넣는다 ('타이래놀' → '타이레놀')
 
-허가가 끝난 약과 수출용은 빼지 않고 같은 순위 안에서 뒤로 미룬다 (#37).
+허가가 끝난 약과 수출용은 빼지 않고 같은 순위 안에서 뒤로 미룬다 (#37, 수출용은 잠정).
 어느 약인지 정하는 일(MATCHED 등)은 하지 않는다. 후보만 돌려주고 사용자가 고른다.
 """
 
@@ -13,6 +14,7 @@ import asyncio
 import logging
 import re
 import unicodedata
+from itertools import zip_longest
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -31,8 +33,13 @@ MIN_NAME_LENGTH = 2  # 함량을 떼고 남은 이름이 이보다 짧으면 쓰
 # 자모로 풀어(NFD) 가까운 순으로 뽑는다 (0.54). 모음 하나를 틀린 이름 150개 중 맞는 약이 후보 100개에
 # 든 수: 글자 그대로 약 130개, 자모 150개 (12/21 전체 DB 실측, 0.1초). 판단은 브랜드 이름끼리 다시 비교한다.
 TYPO_CANDIDATE_LIMIT = 100
-# 임시값 (12/21 전체 DB 실측: 모음 하나 틀린 이름은 0.8 안팎 이상, '오늘날씨'는 0.60, '강아지사료'는 0.45)
+# 잠정값 (팀 협의 전). 검색 결과를 사용자가 고르는 REG-10 기준이며, 약봉투 자동 판정 기준으로 쓰지 않는다.
+# 12/21 전체 DB 실측: 0.8로 올리면 '두통' → '무통환' 같은 오보정이 줄지만 두 글자 약 이름의 오타를 못 찾는다.
+# 응답의 similarity와 다르다. 이 값은 브랜드 이름끼리의 자모 편집 거리, similarity는 품목명 전체의 pg_trgm 유사도다
 MIN_BRAND_SIMILARITY = 0.7
+# 점수가 거의 같은 약은 하나로 정하지 않고 함께 보여 준다 ('알파쿠' → 알파카·알파키·알파코). 임시값
+BRAND_TIE_MARGIN = 0.1
+MAX_SIMILAR_BRANDS = 5
 
 _TYPE_FILTER = "(%(type)s = 'ALL' OR d.etc_otc = 'OTC')"
 
@@ -49,7 +56,9 @@ ORDER BY CASE WHEN d.item_name_norm = %(name)s THEN 0
          -- 비어 있으면 시드 행이라 정상으로 본다
          COALESCE(d.permit_status, '정상') <> '정상',
          d.item_name LIKE '%%수출%%',
-         sim DESC, d.item_seq
+         -- 보정해서 찾은 약도 처음 검색어와 가까운 순으로 놓이게 자모로 비교한다 ('진쿠엑스' → 진코엑스)
+         similarity(normalize(d.item_name_norm, NFD), normalize(%(original)s, NFD)) DESC,
+         d.item_seq
 LIMIT %(limit)s
 """
 
@@ -95,28 +104,37 @@ def jamo_similarity(left: str, right: str) -> float:
     return 1 - previous[-1] / max(len(a), len(b))
 
 
-def pick_similar_brand(query: str, item_names: list[str]) -> str | None:
-    """후보 품목명 중 검색어와 가장 비슷한 약의 브랜드 이름. 기준에 못 미치면 None.
+def _brand_of(item_name: str) -> str | None:
+    """브랜드 이름. 하이픈·겹친 괄호가 있으면 원래 이름에서 못 뽑아 정규화한 이름에서 뽑는다."""
+    return extract_brand(item_name) or extract_brand(normalize_drug_name(item_name))
+
+
+def pick_similar_brands(query: str, item_names: list[str]) -> list[str]:
+    """후보 품목명 중 검색어와 비슷한 브랜드 이름을 가까운 순으로. 기준에 못 미치면 빈 목록.
+
+    1위와 점수가 거의 같은 브랜드도 함께 돌려준다. 어느 약인지는 사용자가 고른다 (REG-10).
 
     브랜드끼리 비교한다. 품목명 전체끼리 비교하면 '현탁액' 같은 제형만 같아도 비슷하게 나온다.
     검색어에서 제형을 떼지 못했으면 제형에 오타가 있을 수 있어('조인업찹부제') 품목명 전체와도 비교한다.
-    점수가 같으면 먼저 온 후보를 고른다.
     """
     name = normalize_drug_name(query)
-    query_brand = normalize_drug_name(extract_brand(query) or query)
+    query_brand = normalize_drug_name(_brand_of(query) or query)
     may_have_typo_in_form = query_brand == name
-    best: str | None = None
-    best_score = 0.0
+    scores: dict[str, float] = {}
     for item_name in item_names:
-        brand = extract_brand(item_name)
+        brand = _brand_of(item_name)
         if brand is None:
             continue
         score = jamo_similarity(query_brand, normalize_drug_name(brand))
         if may_have_typo_in_form:
             score = max(score, jamo_similarity(name, normalize_drug_name(item_name)))
-        if score > best_score:
-            best, best_score = brand, score
-    return best if best_score >= MIN_BRAND_SIMILARITY else None
+        scores[brand] = max(score, scores.get(brand, 0.0))
+    # 점수가 같으면 먼저 온 후보(품목명 전체가 더 비슷한 쪽)가 앞이다
+    ranked = sorted(scores, key=lambda brand: -scores[brand])
+    if not ranked:
+        return []
+    threshold = max(MIN_BRAND_SIMILARITY, scores[ranked[0]] - BRAND_TIE_MARGIN)
+    return [b for b in ranked if scores[b] >= threshold][:MAX_SIMILAR_BRANDS]
 
 
 class DrugSearchService:
@@ -187,13 +205,19 @@ class DrugSearchService:
                 "limit": TYPO_CANDIDATE_LIMIT,
             },
         ).fetchall()
-        brand = pick_similar_brand(query, [item_name for (item_name,) in rows])
-        if brand is None:
-            return [], None
-        results = self._select(
-            conn, normalize_drug_name(brand), name, search_type, limit
-        )
-        return results, brand if results else None
+        brands = pick_similar_brands(query, [item_name for (item_name,) in rows])
+        found = [
+            self._select(conn, normalize_drug_name(brand), name, search_type, limit)
+            for brand in brands
+        ]
+        # 한 브랜드가 목록을 다 채우지 않게 브랜드마다 하나씩 번갈아 담는다
+        by_seq = {
+            item.item_seq: item
+            for group in zip_longest(*found)
+            for item in group
+            if item is not None
+        }
+        return list(by_seq.values())[:limit], brands[0] if by_seq else None
 
     @staticmethod
     def _select(
