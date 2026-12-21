@@ -21,13 +21,18 @@ services:
       TZ: Asia/Seoul
     ports:
       - "8080:8080"
+    # ai health가 200이 된 뒤에 뜬다 (켜질 때 한 번 남기는 AI 연결 확인 로그가 맞도록)
     depends_on:
-      - ai
+      ai:
+        condition: service_healthy
     logging: *default-logging
     restart: unless-stopped
 
   ai:
-    build: ./ai
+    # 루트 컨텍스트: data/의 매핑표·정규화 코드를 이미지에 넣는다
+    build:
+      context: .
+      dockerfile: ai/Dockerfile
     container_name: yoyak-ai
     env_file: .env.prod
     environment:
@@ -38,6 +43,13 @@ services:
     depends_on:
       neo4j:
         condition: service_healthy
+    # /ai/v1/health는 postgres·neo4j 중 하나라도 DOWN이면 503이다. slim 이미지에 curl이 없어 파이썬으로 부른다
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ai/v1/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
     logging: *default-logging
     restart: unless-stopped
 
@@ -50,7 +62,9 @@ services:
       TZ: Asia/Seoul
       # 7474·7687도 밖으로 열지 않는다
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      # 웹 포트(7474)보다 늦게 열리는 Bolt 포트(7687)로 확인한다. ai가 붙는 곳이 Bolt다
+      # 비밀번호는 NEO4J_AUTH(neo4j/비밀번호)에서 자른다. $$는 compose가 변수로 바꾸지 않게 하는 표기
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' > /dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
