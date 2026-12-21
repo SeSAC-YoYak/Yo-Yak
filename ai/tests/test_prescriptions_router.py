@@ -1,0 +1,293 @@
+"""REG-09 POST /ai/v1/prescriptions/recognize. 사진 수신 → 추출 → 응답을 이어서 확인한다.
+
+실제 OpenAI는 부르지 않는다 (MockTransport). 약 이름·사람 이름은 가상이고 사진은 합성이다.
+"""
+
+import base64
+import io
+import json
+import logging
+import tempfile
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.main import create_app
+from app.schemas.prescription import ExtractedPrescription
+from app.services.prescription_response import has_unsent_timing, to_recognition_data
+from tests import test_recognition_service as recognition_tests
+from tests.conftest import TEST_INTERNAL_KEY, make_settings
+from tests.image_fixtures import (
+    SECRET_MARKERS,
+    jpeg_with_metadata,
+    photo_like_image,
+    two_color_image,
+)
+from tests.test_recognition_service import NAMED, _medication, _timing
+
+# 추출 테스트의 가짜 OpenAI fixture를 함께 쓴다
+mock_reply = recognition_tests.mock_reply
+
+URL = "/ai/v1/prescriptions/recognize"
+HEADERS = {"X-Internal-Api-Key": TEST_INTERNAL_KEY}
+
+
+def _jpeg() -> bytes:
+    buffer = io.BytesIO()
+    two_color_image().save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: make_settings(
+        internal_api_key=TEST_INTERNAL_KEY
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _post(client: TestClient, image: bytes | None = None, **kwargs):
+    files = {"image": ("envelope.jpg", image or _jpeg(), "image/jpeg")}
+    return client.post(URL, files=files, headers=HEADERS, **kwargs)
+
+
+# ---------- 정상 ----------
+
+
+def test_photo_is_read_and_returned_in_spec_shape(client, mock_reply) -> None:
+    requests = mock_reply(
+        _medication(
+            recognized_name="예시정5mg",
+            dose_amount=0.5,
+            dose_unit="정",
+            daily_frequency=1,
+            total_days=30,
+            timings=[_timing("BREAKFAST", "AFTER_MEAL", 30)],
+            usage_text="아침 식후 30분",
+        ),
+        _medication(dose_amount=1.0),  # 이름을 못 읽은 약도 남는다
+        dispensed_date="2026-12-10",
+    )
+
+    response = _post(client)
+
+    assert response.status_code == 200
+    not_matched = {
+        "nameStatus": "NOT_FOUND",
+        "itemSeq": None,
+        "itemName": None,
+        "candidates": [],
+    }
+    assert response.json() == {
+        "success": True,
+        "message": "약 정보를 읽었어요.",
+        "data": {
+            "dispensedDate": "2026-12-10",
+            "medications": [
+                {
+                    "tempId": "temp-1",
+                    "recognizedName": "예시정5mg",
+                    **not_matched,
+                    "doseAmount": 0.5,
+                    "doseUnit": "정",
+                    "dailyFrequency": 1,
+                    "totalDays": 30,
+                    "timings": [
+                        {
+                            "timingType": "AFTER_MEAL",
+                            "slotType": "BREAKFAST",
+                            "offsetMinutes": 30,
+                        }
+                    ],
+                },
+                {
+                    "tempId": "temp-2",
+                    "recognizedName": None,
+                    **not_matched,
+                    "doseAmount": 1.0,
+                    "doseUnit": None,
+                    "dailyFrequency": None,
+                    "totalDays": None,
+                    "timings": [],
+                },
+            ],
+        },
+    }
+    assert len(requests) == 1
+
+
+def test_only_cleaned_photo_is_sent_to_openai(client, mock_reply) -> None:
+    requests = mock_reply(NAMED)
+
+    assert _post(client, jpeg_with_metadata(two_color_image())).status_code == 200
+
+    body = json.loads(requests[0].content)
+    image_url = next(
+        part["image_url"]
+        for item in body["input"]
+        for part in item["content"]
+        if part["type"] == "input_image"
+    )
+    sent = base64.b64decode(image_url.split(",", 1)[1])
+    assert sent.startswith(b"\xff\xd8\xff")
+    assert not [marker for marker in SECRET_MARKERS if marker in sent]
+
+
+def test_large_photo_is_not_written_to_disk(client, mock_reply, monkeypatch) -> None:
+    mock_reply(NAMED)
+    buffer = io.BytesIO()
+    photo_like_image((1600, 1200)).save(buffer, format="PNG")
+    assert buffer.tell() > 1024 * 1024  # UploadFile이라면 임시 파일로 넘어가는 크기
+
+    def fail(*args, **kwargs):
+        raise AssertionError("임시 파일을 만들면 안 된다")
+
+    for name in ("TemporaryFile", "NamedTemporaryFile", "mkstemp"):
+        monkeypatch.setattr(tempfile, name, fail)
+    monkeypatch.setattr(tempfile.SpooledTemporaryFile, "rollover", fail)
+
+    files = {"image": ("envelope.png", buffer.getvalue(), "image/png")}
+    assert client.post(URL, files=files, headers=HEADERS).status_code == 200
+
+
+# ---------- 매칭 연결 전 임시 처리 ----------
+
+
+def test_not_found_is_marked_as_matching_not_connected(
+    client,
+    mock_reply,
+    caplog,
+) -> None:
+    mock_reply(NAMED)
+    with caplog.at_level(logging.INFO, logger="app"):
+        _post(client)
+    assert "matching=NOT_CONNECTED" in caplog.text
+    assert "예시정" not in caplog.text
+
+    operation = client.get("/openapi.json").json()["paths"][URL]["post"]
+    assert "DB에 없는 약이라는 뜻이 아니다" in operation["description"]
+    assert "multipart/form-data" in operation["requestBody"]["content"]
+
+
+# ---------- 응답에 담지 못하는 복용 시점 ----------
+
+
+@pytest.mark.parametrize(
+    ("timings", "sent_count", "unsent"),
+    [
+        ([_timing(None, "AFTER_MEAL", 30)], 0, True),  # 식후 30분
+        ([_timing("BEDTIME", "BEDTIME", None)], 0, True),  # 취침 전
+        ([_timing("BREAKFAST", "AFTER_MEAL", None)], 0, True),  # 아침 식후
+        # 일부만 보내면 아침에만 먹는 약으로 보인다
+        (
+            [
+                _timing("BREAKFAST", "AFTER_MEAL", 30),
+                _timing("BEDTIME", "BEDTIME", None),
+            ],
+            0,
+            True,
+        ),
+        # 직후·직전은 0분이라 비어 있는 것이 아니다
+        (
+            [
+                _timing("BREAKFAST", "AFTER_MEAL", 0),
+                _timing("DINNER", "BEFORE_MEAL", 0),
+            ],
+            2,
+            False,
+        ),
+        ([], 0, False),  # 식간·필요시는 usage_text에만 있다
+    ],
+)
+def test_unsent_timing_stays_in_extracted_result(
+    timings: list[dict[str, object]], sent_count: int, unsent: bool
+) -> None:
+    extracted = ExtractedPrescription.model_validate(
+        {
+            "dispensed_date": None,
+            "medications": [
+                _medication(
+                    recognized_name="예시정", timings=timings, usage_text="식간"
+                )
+            ],
+        }
+    )
+    before = extracted.model_copy(deep=True)
+
+    data = to_recognition_data(extracted)
+
+    assert len(data.medications[0].timings) == sent_count
+    assert has_unsent_timing(extracted.medications[0]) is unsent
+    # 적힌 복용 시점과 원문은 내부 추출 결과에 그대로 있다
+    assert extracted == before
+    assert len(extracted.medications[0].timings) == len(timings)
+    assert extracted.medications[0].usage_text == "식간"
+
+
+# ---------- 실패 ----------
+
+
+def test_internal_key_is_checked_before_reading_photo(client, mock_reply) -> None:
+    requests = mock_reply(NAMED)
+    response = client.post(URL, files={"image": ("a.jpg", _jpeg(), "image/jpeg")})
+    assert response.status_code == 401
+    assert response.json()["errorCode"] == "INTERNAL_KEY_INVALID"
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("files", "data", "error_code"),
+    [
+        ({"image": ("a.jpg", b"not-an-image", "image/jpeg")}, None, "INVALID_IMAGE"),
+        (
+            [
+                ("image", ("a.jpg", _jpeg(), "image/jpeg")),
+                ("image", ("b.jpg", _jpeg(), "image/jpeg")),
+            ],
+            None,
+            "INVALID_IMAGE",
+        ),
+        (
+            {"image": ("a.jpg", b"\xff\xd8\xff" + b"0" * 10_485_760, "image/jpeg")},
+            None,
+            "INVALID_IMAGE",
+        ),
+        ({"photo": ("a.jpg", _jpeg(), "image/jpeg")}, None, "INVALID_INPUT"),
+        # targetUserId는 메인 서버만 쓴다 (REG-01). AI 서버로 넘기지 않는다
+        (
+            {"image": ("a.jpg", _jpeg(), "image/jpeg")},
+            {"targetUserId": "3"},
+            "INVALID_INPUT",
+        ),
+    ],
+)
+def test_bad_upload_never_reaches_openai(
+    client,
+    mock_reply,
+    files,
+    data,
+    error_code: str,
+) -> None:
+    requests = mock_reply(NAMED)
+    response = client.post(URL, files=files, data=data, headers=HEADERS)
+    assert response.status_code == 400
+    assert response.json()["errorCode"] == error_code
+    assert requests == []
+
+
+def test_no_readable_name_is_recognition_failed(client, mock_reply) -> None:
+    mock_reply(_medication(dose_amount=1.0))
+    response = _post(client)
+    assert response.status_code == 400
+    assert response.json()["errorCode"] == "RECOGNITION_FAILED"
+
+
+def test_openai_failure_is_503(client, mock_reply) -> None:
+    mock_reply(error_status=500)
+    response = _post(client)
+    assert response.status_code == 503
+    assert response.json()["errorCode"] == "AI_UNAVAILABLE"
