@@ -188,6 +188,7 @@ CREATE TABLE drug (
     efficacy_doc TEXT,
     usage_doc TEXT,
     caution_doc TEXT,
+    permit_status VARCHAR(20),
     loaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (etc_otc IN ('ETC', 'OTC'))
 );
@@ -203,6 +204,7 @@ COMMENT ON COLUMN drug.material_name IS '성분·함량 원문 - MATERIAL_NAME';
 COMMENT ON COLUMN drug.efficacy_doc IS '효능 문서 - EE_DOC_DATA 파싱 (처방약 약 상세)';
 COMMENT ON COLUMN drug.usage_doc IS '용법 문서 - UD_DOC_DATA 파싱';
 COMMENT ON COLUMN drug.caution_doc IS '주의사항 문서 - NB_DOC_DATA 파싱';
+COMMENT ON COLUMN drug.permit_status IS '허가 상태 - CANCEL_NAME (정상 / 유효기간만료 / 취하 / 폐업 / 취소 등). 검색 문서는 정상만 (12/18)';
 COMMENT ON COLUMN drug.loaded_at IS '적재 일시';
 CREATE INDEX ix_drug_name_trgm ON drug USING gin (item_name_norm gin_trgm_ops);
 CREATE INDEX ix_drug_atc ON drug (atc_code);

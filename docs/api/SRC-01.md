@@ -1,6 +1,6 @@
 # SRC-01
 
-> 원본: 노션 'SRC-01' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'SRC-01' 페이지 · 2026-12-18 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: POST
 URL: /ai/v1/search
@@ -109,7 +109,7 @@ URL: /ai/v1/search
 | --- | --- | --- | --- |
 | searchTypeUsed | String | Y | 실제로 쓴 검색 방식 |
 | expandedTerms | String[] | N | 매핑표로 덧붙인 효능 표현 |
-| hasEvidence | Boolean | Y | 기준 점수를 넘는 결과가 있으면 true |
+| hasEvidence | Boolean | Y | 근거로 쓸 결과가 있으면 true. 벡터 유사도 0.4 이상 / 키워드·벡터 양쪽에 걸린 결과 / 질문의 약 이름과 같은 약을 키워드로 찾음. 키워드만 쓸 때(NAME·임베딩 실패)는 핵심어(약 이름·성분명·확장한 효능 용어)가 맞은 결과가 있어야 true (12/18 임시 기준) |
 | results[].chunkId | Long | Y | 문서 조각 ID. 답변 근거 검증(AI ③)에서 씀 |
 | results[].itemSeq | String | Y | 품목기준코드 |
 | results[].itemName | String | Y | 허가 품목명 |
@@ -119,7 +119,7 @@ URL: /ai/v1/search
 | results[].section | String | Y | 항목 |
 | results[].content | String | Y | 조각 본문 (맥락 접두어 제외) |
 | results[].score | Number | Y | 최종 점수 (리랭커 미사용이면 합산 점수) |
-| results[].keywordScore | Number | N | BM25 점수 (실험용) |
+| results[].keywordScore | Number | N | 키워드 점수 `ts_rank(content_tsv, q, 1)` (실험용). BM25 대신 PostgreSQL 전문 검색 점수 (12/16 결정) |
 | results[].vectorScore | Number | N | 벡터 유사도 (실험용) |
 | results[].rerankScore | Number | N | 리랭커 점수 (실험용) |
 
@@ -129,7 +129,7 @@ URL: /ai/v1/search
 | --- | --- |
 | 200 OK | 검색 완료 (결과 0개 포함) |
 | 400 Bad Request | 요청 형식 오류 |
-| 503 Service Unavailable | DB·임베딩 API 실패 |
+| 503 Service Unavailable | DB 연결 실패, 검색기 준비 전 (임베딩 API 실패는 200, 아래 예외 상황) |
 
 ### 예외 상황
 
@@ -144,4 +144,4 @@ URL: /ai/v1/search
 
 - `hasEvidence` 기준 점수는 평가 데이터로 정한다 (김성은과 RAGAS 결과 보고 조정).
 - (12/14 결정) 임베딩 모델은 `text-embedding-3-large`, API의 `dimensions=1536`으로 받아 `VECTOR(1536)`에 저장한다. 문서 조각과 검색어는 같은 모델·차원으로 임베딩한다.
-- 상담에서 HTTP로 부를지, 내부 함수로 부를지 (김규리).
+- ~~상담에서 HTTP로 부를지, 내부 함수로 부를지 (김규리).~~ (12/18 결정) 상담 그래프는 내부 함수로 부른다. 증상 문의 필터는 `etcOtc: OTC` + `sections: [효능]`.
