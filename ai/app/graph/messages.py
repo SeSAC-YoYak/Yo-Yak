@@ -57,6 +57,30 @@ CLARIFY_REPLIES: dict[Topic, str] = {
 }
 
 
+def product_name_needed_reply(name: str) -> str:
+    """[임시] 병용 확인 Agent 예외 상황: '감기약'처럼 종류만 말하면 어떤 제품인지 묻는다.
+
+    평가 문항 Q-027(감기약 사왔는데), Q-041(새 영양제)
+    """
+    return f"어떤 {name}인지 약 상자에 적힌 제품 이름을 알려 주세요."
+
+
+def drug_not_found_reply(name: str) -> str:
+    """[임시] 정책정의서 8번 '의약품 DB에 없는 약' 문구에 다시 입력 안내를 붙였다."""
+    return (
+        f"'{name}' 약을 의약품 정보에서 찾지 못했어요. "
+        "약 상자에 적힌 이름을 다시 알려 주세요."
+    )
+
+
+def drug_suggestion_reply(item_names: list[str]) -> str:
+    """[임시] REG-10 '유사 제품 여러 개': 임의로 고르지 않고 이름을 다시 말하게 한다."""
+    return (
+        f"비슷한 이름의 약이 여러 개 있어요: {', '.join(item_names)}. "
+        "어떤 약인지 이름을 다시 알려 주세요."
+    )
+
+
 def off_topic_reply(suggested: Topic) -> str:
     """[임시] 정책정의서 4번: 고른 주제와 다른 질문이면 답하지 않고 맞는 주제로 바꾸도록 안내."""
     return f"이 질문은 [{TOPIC_LABELS[suggested]}]에서 물어봐 주세요."
