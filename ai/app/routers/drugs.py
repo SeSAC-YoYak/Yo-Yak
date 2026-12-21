@@ -15,6 +15,8 @@ router = APIRouter(
 )
 
 SEARCHED_MESSAGE = "검색했어요."
+# 제어 문자(NUL 등)가 든 검색어는 받지 않는다. 탭·줄바꿈은 붙여 넣을 때 섞일 수 있고 정규화에서 공백으로 지워진다
+NO_CONTROL_CHARACTERS = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$"
 
 
 def get_drug_search_service(
@@ -36,8 +38,13 @@ def get_drug_search_service(
 async def search_drugs(
     q: Annotated[
         str,
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=50),
-        Query(description="의약품 검색어 1~50자"),
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=50,
+            pattern=NO_CONTROL_CHARACTERS,
+        ),
+        Query(description="의약품 검색어 1~50자 (제어 문자 불가)"),
     ],
     service: Annotated[DrugSearchService, Depends(get_drug_search_service)],
     search_type: Annotated[

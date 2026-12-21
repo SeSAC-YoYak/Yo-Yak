@@ -99,6 +99,10 @@ def test_type_and_limit_are_passed(client: TestClient, service: FakeService) -> 
         {"q": ""},
         {"q": "   "},
         {"q": "가" * 51},
+        {"q": "\0"},
+        {"q": "타\0이"},
+        {"q": "타이레놀\x07"},
+        {"q": "타이\x7f레놀"},
         {"q": "타이레놀", "type": "ETC"},
         {"q": "타이레놀", "limit": 0},
         {"q": "타이레놀", "limit": 21},
@@ -111,6 +115,14 @@ def test_invalid_input(
     assert response.status_code == 400
     assert response.json()["errorCode"] == "INVALID_INPUT"
     assert service.calls == []
+
+
+@pytest.mark.parametrize("query", ["타이레놀\t정", "타이레놀\n정", "5%포도당", "A·B-C"])
+def test_ordinary_characters_are_allowed(
+    client: TestClient, service: FakeService, query: str
+) -> None:
+    assert client.get(URL, params={"q": query}, headers=HEADERS).status_code == 200
+    assert service.calls[0][0] == query
 
 
 def test_internal_key_required(client: TestClient, service: FakeService) -> None:
