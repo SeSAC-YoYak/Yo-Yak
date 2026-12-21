@@ -200,21 +200,13 @@ class DrugSearchService:
     def search_sync(
         self, query: str, search_type: DrugSearchType, limit: int
     ) -> DrugSearchData:
-        # PostgreSQL 글자 칸은 NUL을 받지 않는다. API는 400으로 막지만 상담·약봉투 인식은 이 함수를 바로 부른다
-        name = normalize_drug_name(query.replace("\0", ""))
-        corrected: str | None = None
-        results: list[DrugRow] = []
-        # 괄호 안 글자나 기호뿐인 검색어는 정규화하면 빈다. 그대로 찾으면 모든 약이 걸린다
-        if name:
-            try:
-                with self._pool.connection() as conn:
-                    results, corrected = self._find(
-                        conn, query, name, search_type, limit
-                    )
-            except psycopg.Error as exc:
-                # 검색어·접속 문자열은 남기지 않는다 (코드 컨벤션 8번)
-                logger.warning("의약품 이름 검색 실패: type=%s", type(exc).__name__)
-                raise DependencyUnavailableError("database") from exc
+        try:
+            with self._pool.connection() as conn:
+                results, corrected = self.find_rows(conn, query, search_type, limit)
+        except psycopg.Error as exc:
+            # 검색어·접속 문자열은 남기지 않는다 (코드 컨벤션 8번)
+            logger.warning("의약품 이름 검색 실패: type=%s", type(exc).__name__)
+            raise DependencyUnavailableError("database") from exc
         return DrugSearchData(
             query=query,
             is_corrected=corrected is not None,
@@ -231,6 +223,25 @@ class DrugSearchService:
                 for row in results
             ],
         )
+
+    def find_rows(
+        self,
+        conn: psycopg.Connection,
+        query: str,
+        search_type: DrugSearchType,
+        limit: int,
+    ) -> tuple[list[DrugRow], str | None]:
+        """(검색 결과 행, 오타를 보정한 이름). 약봉투 매칭이 같은 연결로 이어서 조회할 때도 쓴다.
+
+        DB 오류(psycopg.Error)는 그대로 올린다.
+        """
+        # PostgreSQL 글자 칸은 NUL을 받지 않는다. API는 400으로 막지만 상담·약봉투 인식은 이 함수를 바로 부른다
+        query = query.replace("\0", "")
+        name = normalize_drug_name(query)
+        # 괄호 안 글자나 기호뿐인 검색어는 정규화하면 빈다. 그대로 찾으면 모든 약이 걸린다
+        if not name:
+            return [], None
+        return self._find(conn, query, name, search_type, limit)
 
     def _find(
         self,
