@@ -11,7 +11,7 @@ from app.core.db import close_db_pool, create_db_pool
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_config import setup_logging
 from app.core.tracing import shutdown_langfuse
-from app.routers import chat, health, search
+from app.routers import chat, drugs, health, search
 from app.services.search_service import start_search_preparation
 
 logger = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(chat.router)
     app.include_router(search.router)
+    app.include_router(drugs.router)
     return app
 
 
