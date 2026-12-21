@@ -36,9 +36,12 @@ OTC, ALL = DrugSearchType.OTC, DrugSearchType.ALL
 TYLENOL = "타이레놀정500밀리그람(아세트아미노펜)"
 
 
-def drug_row(item_name: str) -> tuple[Any, ...]:
+def drug_row(
+    item_name: str, demotion: int = 0, item_seq: str = "200000004"
+) -> tuple[Any, ...]:
     # 성분은 같은 이름이 염 형태만 달라 두 번 들어올 수 있다
-    return ("200000004", item_name, "제약사", "OTC", 0.33333334, ["성분", "성분"])
+    ingredients = ["성분", "성분"]
+    return (item_seq, item_name, "제약사", "OTC", 0.33333334, ingredients, demotion)
 
 
 class FakePool:
@@ -117,6 +120,16 @@ def test_like_pattern_escapes_wildcards() -> None:
         ("오늘날씨", ["오스칼디정"], []),  # 비슷하지 않으면 엉뚱한 약을 내지 않는다
         ("스멕타현탁액", ["슈멕톤현탁액"], []),  # 제형만 같은 다른 약
         ("타이래놀", [], []),
+        # 제품군 이름이 붙은 약은 브랜드 앞부분과 비교한다
+        ("콜대웜", ["콜대원콜드시럽", "콜대원코프시럽"], ["콜대원"]),
+        ("사라돈", ["사리돈에이정"], ["사리돈"]),
+        (
+            "큐아코",
+            ["큐아크린정", "큐어코정"],
+            ["큐어코", "큐아크"],
+        ),  # 점수가 같으면 전체가 앞
+        ("정하철", ["정우성분정"], []),  # 앞부분은 자모 하나 차이까지만
+        ("벤츠", ["벤트락스정"], []),  # 두 글자는 앞부분과 비교하지 않는다
     ],
 )
 def test_pick_similar_brands(query: str, names: list[str], expected: list[str]) -> None:
@@ -158,7 +171,7 @@ def test_typo_is_corrected_within_the_same_type() -> None:
 def test_similar_brands_are_all_shown_in_turn() -> None:
     def rows(brand: str) -> list[tuple[Any, ...]]:
         return [
-            (f"{brand}{n}", f"{brand}정{n}", None, "OTC", 0.1, []) for n in range(3)
+            (f"{brand}{n}", f"{brand}정{n}", None, "OTC", 0.1, [], 0) for n in range(3)
         ]
 
     pool = FakePool(
@@ -169,6 +182,41 @@ def test_similar_brands_are_all_shown_in_turn() -> None:
     assert data.corrected_query == "알파카"
     names = [r.item_name for r in data.results]
     assert names == ["알파카정0", "알파코정0", "알파카정1", "알파코정1"]
+
+
+def test_demoted_brand_goes_last_and_is_not_the_corrected_query() -> None:
+    # '택센'은 맥센(취하된 수출용)과 탁센에 똑같이 가깝다
+    pool = FakePool(
+        {
+            "맥센": [drug_row("맥센정(수출용)", 3, "1")],
+            "탁센": [
+                drug_row("탁센연질캡슐", 0, "2"),
+                drug_row("탁센정(수출용)", 1, "3"),
+            ],
+        },
+        typo_names=("맥센정(수출용)", "탁센연질캡슐"),
+    )
+    data = search(pool, "택센")
+    assert data.corrected_query == "탁센"
+    names = [r.item_name for r in data.results]
+    assert names == ["탁센연질캡슐", "탁센정(수출용)", "맥센정(수출용)"]
+    # 개수를 줄여도 국내 정상 약이 남는다
+    assert [r.item_seq for r in search(pool, "택센", limit=1).results] == ["2"]
+
+
+def test_only_demoted_drugs_are_still_returned() -> None:
+    pool = FakePool(
+        {"맥센": [drug_row("맥센정(수출용)", 3)]}, typo_names=("맥센정(수출용)",)
+    )
+    data = search(pool, "맥샌")
+    assert (data.corrected_query, len(data.results)) == ("맥센", 1)
+
+
+def test_nul_never_reaches_the_db() -> None:
+    pool = FakePool({"타이레놀": [drug_row(TYLENOL)]})
+    assert len(search(pool, "타이\0레놀").results) == 1
+    assert search(pool, "\0").results == []
+    assert [name for name, _ in pool.calls] == ["타이레놀"]
 
 
 @pytest.mark.parametrize(
@@ -264,7 +312,7 @@ def test_domestic_drug_with_export_name_is_not_export_only(
     item_name: str, is_export_only: bool
 ) -> None:
     assert bool(re.search(EXPORT_ONLY_PATTERN, item_name)) is is_export_only
-    assert f"d.item_name ~ '{EXPORT_ONLY_PATTERN}'" in SEARCH_SQL
+    assert f"(d.item_name ~ '{EXPORT_ONLY_PATTERN}')::int AS demotion" in SEARCH_SQL
 
 
 # --- 통합 테스트 (실제 DB) ---
@@ -346,6 +394,53 @@ def test_real_db_export_only_pattern_covers_every_spelling(
         assert is_export_only is ("수출용" in compact), name
         if not is_export_only:  # 남은 표기는 모두 다른 이름을 함께 적은 국내 품목이다
             assert "수출명" in compact or "군납명" in compact, name
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("query", "corrected", "last"),
+    [("택센", "탁센", "맥센정(수출용)"), ("팜피린", "판피린", None)],
+)
+def test_real_db_typo_correction_keeps_demoted_drugs_last(
+    db_pool: ConnectionPool, query: str, corrected: str, last: str | None
+) -> None:
+    data = search(db_pool, query, OTC, 20)
+    assert data.corrected_query == corrected
+    assert data.results[0].item_name.startswith(corrected)
+    with db_pool.connection() as conn:
+        status = dict(
+            conn.execute(
+                "SELECT item_seq, permit_status FROM drug WHERE item_seq = ANY(%s)",
+                ([r.item_seq for r in data.results],),
+            ).fetchall()
+        )
+    demotions = [
+        (status[r.item_seq] != "정상", "수출용" in r.item_name) for r in data.results
+    ]
+    assert demotions == sorted(demotions)
+    assert demotions[0] == (False, False)
+    if last:
+        assert data.results[-1].item_name == last
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("query", "brand"),
+    [
+        ("콜대웜", "콜대원"),
+        ("사라돈", "사리돈"),
+        ("화이투밴", "화이투벤"),
+        ("임팩타먼", "임팩타민"),
+        ("큐아코", "큐어코"),  # 앞부분 비교가 원래 찾던 약을 밀어내지 않는다
+        ("벤포엘", "벤포벨"),
+    ],
+)
+def test_real_db_corrects_product_family_name(
+    db_pool: ConnectionPool, query: str, brand: str
+) -> None:
+    data = search(db_pool, query, OTC)
+    assert data.corrected_query == brand
+    assert data.results[0].item_name.startswith(brand)
 
 
 @needs_db

@@ -5,9 +5,11 @@
 2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정')
 3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
    일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 1·2에서 먼저 찾으므로 '안정'처럼
-   일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는 가장 가까운 것을 넣는다 ('타이래놀' → '타이레놀')
+   일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는
+   목록 맨 앞에 나오는 약의 브랜드를 넣는다 ('타이래놀' → '타이레놀')
 
-허가가 끝난 약과 수출용은 빼지 않고 같은 순위 안에서 뒤로 미룬다 (#37, 수출용은 잠정).
+허가가 끝난 약과 수출용은 빼지 않고 뒤로 미룬다 (#37, 수출용은 잠정). 1·2에서는 같은 순위 안에서,
+3에서는 비슷한 브랜드를 모두 합친 목록 전체에서 미룬다.
 어느 약인지 정하는 일(MATCHED 등)은 하지 않는다. 후보만 돌려주고 사용자가 고른다.
 """
 
@@ -15,7 +17,8 @@ import asyncio
 import logging
 import re
 import unicodedata
-from itertools import zip_longest
+from itertools import chain, zip_longest
+from typing import NamedTuple
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -43,6 +46,11 @@ MIN_BRAND_SIMILARITY = 0.7
 # 점수가 거의 같은 약은 하나로 정하지 않고 함께 보여 준다 ('알파쿠' → 알파카·알파키·알파코). 임시값
 BRAND_TIE_MARGIN = 0.1
 MAX_SIMILAR_BRANDS = 5
+# 제품군 이름이 붙은 약('콜대원콜드시럽', '사리돈에이정')은 브랜드의 앞부분하고도 비교한다 ('콜대웜' → '콜대원').
+# 앞부분만 보면 우연히 비슷하기 쉬워 기준을 더 높게 잡는다 (세 글자에서 자모 하나 차이까지).
+# 12/21 전체 DB 실측: 제품군 오타 149개 중 찾은 수 32 → 146. 두 글자까지 넓히면 일반 낱말 오타의 오보정이 크게 는다
+MIN_PREFIX_SIMILARITY = 0.8
+MIN_PREFIX_LENGTH = 3
 
 # 수출용 품목. '수출명'만 함께 적힌 약은 국내에서 파는 약이라 넣지 않는다. 낱말 사이에 줄바꿈이 낀 품목명이 있다
 EXPORT_ONLY_PATTERN = r"수\s*출\s*용"
@@ -53,28 +61,36 @@ SEARCH_SQL = f"""
 SELECT d.item_seq, d.item_name, d.entp_name, d.etc_otc,
        similarity(d.item_name_norm, %(original)s) AS sim,
        ARRAY(SELECT i.ingredient_name FROM drug_ingredient i
-             WHERE i.item_seq = d.item_seq ORDER BY i.id) AS ingredient_names
+             WHERE i.item_seq = d.item_seq ORDER BY i.id) AS ingredient_names,
+       -- 뒤로 미룰 정도: 0 국내 정상, 1 수출용, 2 허가 끝남, 3 둘 다. 비어 있으면 시드 행이라 정상으로 본다
+       (COALESCE(d.permit_status, '정상') <> '정상')::int * 2
+         + (d.item_name ~ '{EXPORT_ONLY_PATTERN}')::int AS demotion
 FROM drug d
 WHERE d.item_name_norm LIKE %(pattern)s AND {_TYPE_FILTER}
 ORDER BY CASE WHEN d.item_name_norm = %(name)s THEN 0
               WHEN starts_with(d.item_name_norm, %(name)s) THEN 1
               ELSE 2 END,
-         -- 비어 있으면 시드 행이라 정상으로 본다
-         COALESCE(d.permit_status, '정상') <> '정상',
-         d.item_name ~ '{EXPORT_ONLY_PATTERN}',
+         demotion,
          -- 보정해서 찾은 약도 처음 검색어와 가까운 순으로 놓이게 자모로 비교한다 ('진쿠엑스' → 진코엑스)
          similarity(normalize(d.item_name_norm, NFD), normalize(%(original)s, NFD)) DESC,
          d.item_seq
 LIMIT %(limit)s
 """
 
+# 안쪽은 거리(<->)로만 정렬한다. normalize(item_name_norm, NFD)에 GiST(gist_trgm_ops) 인덱스를 만들면
+# 그대로 쓸 수 있는 모양이다. 보조 정렬까지 안쪽에 두면 PostgreSQL 16은 인덱스를 쓰지 않는다 (12/21 실측).
+# 인덱스가 없으면 전체 행을 읽는다. 결과는 같고 느릴 뿐이다
 TYPO_SQL = f"""
-SELECT d.item_name
-FROM drug d
-WHERE {_TYPE_FILTER}
-ORDER BY similarity(normalize(d.item_name_norm, NFD), normalize(%(original)s, NFD)) DESC,
-         d.item_seq
-LIMIT %(limit)s
+SELECT nearest.item_name
+FROM (
+    SELECT d.item_name, d.item_seq,
+           normalize(d.item_name_norm, NFD) <-> normalize(%(original)s, NFD) AS distance
+    FROM drug d
+    WHERE {_TYPE_FILTER}
+    ORDER BY distance
+    LIMIT %(limit)s
+) nearest
+ORDER BY nearest.distance, nearest.item_seq
 """
 
 
@@ -127,20 +143,41 @@ def pick_similar_brands(query: str, item_names: list[str]) -> list[str]:
     query_brand = normalize_drug_name(_brand_of(query) or query)
     may_have_typo_in_form = query_brand == name
     scores: dict[str, float] = {}
+    prefix_scores: dict[str, float] = {}
     for item_name in item_names:
         brand = _brand_of(item_name)
         if brand is None:
             continue
-        score = jamo_similarity(query_brand, normalize_drug_name(brand))
+        brand_name = normalize_drug_name(brand)
+        score = jamo_similarity(query_brand, brand_name)
         if may_have_typo_in_form:
             score = max(score, jamo_similarity(name, normalize_drug_name(item_name)))
         scores[brand] = max(score, scores.get(brand, 0.0))
-    # 점수가 같으면 먼저 온 후보(품목명 전체가 더 비슷한 쪽)가 앞이다
+
+        prefix = brand_name[: len(query_brand)]
+        if len(query_brand) >= MIN_PREFIX_LENGTH and prefix != brand_name:
+            prefix_score = jamo_similarity(query_brand, prefix)
+            if prefix_score >= MIN_PREFIX_SIMILARITY:
+                prefix_scores[prefix] = prefix_score
+    # 점수가 같으면 브랜드 전체가 비슷한 쪽, 그다음 먼저 온 후보(품목명 전체가 더 비슷한 쪽)가 앞이다
+    scores |= {p: score for p, score in prefix_scores.items() if p not in scores}
     ranked = sorted(scores, key=lambda brand: -scores[brand])
     if not ranked:
         return []
     threshold = max(MIN_BRAND_SIMILARITY, scores[ranked[0]] - BRAND_TIE_MARGIN)
     return [b for b in ranked if scores[b] >= threshold][:MAX_SIMILAR_BRANDS]
+
+
+class DrugRow(NamedTuple):
+    """SEARCH_SQL 한 행. 칸 순서가 SELECT와 같다."""
+
+    item_seq: str
+    item_name: str
+    entp_name: str | None
+    etc_otc: str
+    similarity: float
+    ingredient_names: list[str]
+    demotion: int
 
 
 class DrugSearchService:
@@ -163,9 +200,10 @@ class DrugSearchService:
     def search_sync(
         self, query: str, search_type: DrugSearchType, limit: int
     ) -> DrugSearchData:
-        name = normalize_drug_name(query)
+        # PostgreSQL 글자 칸은 NUL을 받지 않는다. API는 400으로 막지만 상담·약봉투 인식은 이 함수를 바로 부른다
+        name = normalize_drug_name(query.replace("\0", ""))
         corrected: str | None = None
-        results: list[DrugSearchItem] = []
+        results: list[DrugRow] = []
         # 괄호 안 글자나 기호뿐인 검색어는 정규화하면 빈다. 그대로 찾으면 모든 약이 걸린다
         if name:
             try:
@@ -181,7 +219,17 @@ class DrugSearchService:
             query=query,
             is_corrected=corrected is not None,
             corrected_query=corrected,
-            results=results,
+            results=[
+                DrugSearchItem(
+                    item_seq=row.item_seq,
+                    item_name=row.item_name,
+                    entp_name=row.entp_name,
+                    etc_otc=row.etc_otc,
+                    similarity=round(float(row.similarity), 4),
+                    ingredient_names=list(dict.fromkeys(row.ingredient_names)),
+                )
+                for row in results
+            ],
         )
 
     def _find(
@@ -191,7 +239,7 @@ class DrugSearchService:
         name: str,
         search_type: DrugSearchType,
         limit: int,
-    ) -> tuple[list[DrugSearchItem], str | None]:
+    ) -> tuple[list[DrugRow], str | None]:
         """(검색 결과, 보정한 검색어). 보정하지 않았거나 결과가 없으면 보정한 검색어는 None."""
         results = self._select(conn, name, name, search_type, limit)
         if results:
@@ -216,17 +264,21 @@ class DrugSearchService:
         ).fetchall()
         brands = pick_similar_brands(query, [item_name for (item_name,) in rows])
         found = [
-            self._select(conn, normalize_drug_name(brand), name, search_type, limit)
+            [
+                (brand, row)
+                for row in self._select(
+                    conn, normalize_drug_name(brand), name, search_type, limit
+                )
+            ]
             for brand in brands
         ]
         # 한 브랜드가 목록을 다 채우지 않게 브랜드마다 하나씩 번갈아 담는다
-        by_seq = {
-            item.item_seq: item
-            for group in zip_longest(*found)
-            for item in group
-            if item is not None
-        }
-        return list(by_seq.values())[:limit], brands[0] if by_seq else None
+        by_seq: dict[str, tuple[str, DrugRow]] = {}
+        for brand, row in filter(None, chain.from_iterable(zip_longest(*found))):
+            by_seq.setdefault(row.item_seq, (brand, row))
+        # 번갈아 담으면 허가가 끝난 약·수출용이 앞에 올 수 있어, 합친 목록에서 다시 뒤로 미룬다
+        merged = sorted(by_seq.values(), key=lambda pair: pair[1].demotion)[:limit]
+        return [row for _, row in merged], merged[0][0] if merged else None
 
     @staticmethod
     def _select(
@@ -235,7 +287,7 @@ class DrugSearchService:
         original: str,
         search_type: DrugSearchType,
         limit: int,
-    ) -> list[DrugSearchItem]:
+    ) -> list[DrugRow]:
         rows = conn.execute(
             SEARCH_SQL,
             {
@@ -246,14 +298,4 @@ class DrugSearchService:
                 "limit": limit,
             },
         ).fetchall()
-        return [
-            DrugSearchItem(
-                item_seq=item_seq,
-                item_name=item_name,
-                entp_name=entp_name,
-                etc_otc=etc_otc,
-                similarity=round(float(similarity), 4),
-                ingredient_names=list(dict.fromkeys(ingredient_names)),
-            )
-            for item_seq, item_name, entp_name, etc_otc, similarity, ingredient_names in rows
-        ]
+        return [DrugRow(*row) for row in rows]
