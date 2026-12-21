@@ -8,6 +8,7 @@
 from datetime import date
 from typing import Any
 
+from app.schemas.chat import SlotType, TimingType
 from app.schemas.prescription import (
     ExtractedMedication,
     ExtractedPrescription,
@@ -17,6 +18,9 @@ from app.schemas.prescription import (
     PrescriptionRecognitionData,
     PrescriptionTiming,
 )
+
+# schema.sql medication_schedule의 CHECK와 같다 (MED-01·MED-02도 이 값만 받는다)
+ALLOWED_OFFSET_MINUTES = (0, 30, 60)
 
 # 로그에 남겨 실제 검색 실패와 구분한다
 MATCHING_STATE = "NOT_CONNECTED"
@@ -28,28 +32,44 @@ UNMATCHED: dict[str, Any] = {
 }
 
 
-def _is_complete(timing: ExtractedTiming) -> bool:
-    return None not in (timing.timing_type, timing.slot_type, timing.offset_minutes)
+def _to_timing(timing: ExtractedTiming) -> PrescriptionTiming | None:
+    """저장할 수 있는 복용 시점이면 응답 형식으로, 아니면 None. 다른 값으로 고쳐 맞추지 않는다."""
+    offset = timing.offset_minutes
+    if offset is None and timing.timing_type is TimingType.BEDTIME:
+        # '취침 전'은 간격 없이도 완전한 복용 시점이다 (정책정의서 3번). 간격 0은 DB 기본값과 같다
+        offset = 0
+    if timing.timing_type is None or timing.slot_type is None:
+        return None
+    if offset not in ALLOWED_OFFSET_MINUTES:
+        return None
+    is_bedtime_timing = timing.timing_type is TimingType.BEDTIME
+    is_bedtime_slot = timing.slot_type is SlotType.BEDTIME
+    if is_bedtime_timing != is_bedtime_slot:
+        return None
+    return PrescriptionTiming(
+        timing_type=timing.timing_type,
+        slot_type=timing.slot_type,
+        offset_minutes=offset,
+    )
 
 
-def has_unsent_timing(medication: ExtractedMedication) -> bool:
-    """약봉투에 적혀 있지만 응답에 담지 못하는 복용 시점이 있는가.
+def to_timings(medication: ExtractedMedication) -> list[PrescriptionTiming] | None:
+    """응답에 담을 복용 시점. 약봉투에 적힌 것 중 하나라도 담을 수 없으면 None.
 
-    응답의 복용 시점은 세 칸(구분·시간대·간격)이 모두 있어야 한다. '식후 30분'(시간대 없음)이나
-    '취침 전'(간격 없음)은 담을 수 없고, 빈칸을 짐작해 채우지 않는다. 식간·필요시처럼 원문에만 있는
-    복용법은 여기서 세지 않는다. 둘 다 추출 결과(timings, usage_text)에 남아 있다.
+    메인 서버가 그대로 저장할 수 있는 값만 보낸다 (schema.sql medication_schedule 제약).
+    '식후 30분'(시간대 없음), '아침 식후 10분'(0·30·60분이 아님), 같은 시간대가 두 번 나오는 것은 담을 수 없다.
+    일부만 보내면 그게 전부인 것처럼 보이므로 ('아침 식후 30분, 저녁 식후 10분' → 아침만) 모두 비운다.
+    적힌 값과 식간·필요시 같은 원문은 추출 결과(timings, usage_text)에 그대로 남아 있다.
     """
-    return not all(map(_is_complete, medication.timings))
-
-
-def _to_timings(medication: ExtractedMedication) -> list[PrescriptionTiming]:
-    # 일부만 보내면 그게 전부인 것처럼 보인다 ('아침 식후 30분, 취침 전' → 아침만). 하나라도 못 담으면 비운다
-    if has_unsent_timing(medication):
-        return []
-    return [
-        PrescriptionTiming.model_validate(timing.model_dump())
-        for timing in medication.timings
-    ]
+    converted: list[PrescriptionTiming] = []
+    for timing in medication.timings:
+        item = _to_timing(timing)
+        if item is None:
+            return None
+        if item not in converted:
+            converted.append(item)
+    slots = {item.slot_type for item in converted}
+    return converted if len(slots) == len(converted) else None
 
 
 def to_recognition_data(
@@ -69,7 +89,7 @@ def to_recognition_data(
                 dose_unit=medication.dose_unit,
                 daily_frequency=medication.daily_frequency,
                 total_days=medication.total_days,
-                timings=_to_timings(medication),
+                timings=to_timings(medication) or [],
                 **UNMATCHED,
             )
             for number, medication in enumerate(extracted.medications, start=1)

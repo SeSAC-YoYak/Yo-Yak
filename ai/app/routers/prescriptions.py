@@ -8,8 +8,8 @@ from app.schemas.common import ApiResponse
 from app.schemas.prescription import PrescriptionRecognitionData
 from app.services.prescription_response import (
     MATCHING_STATE,
-    has_unsent_timing,
     to_recognition_data,
+    to_timings,
 )
 from app.services.recognition_service import extract_prescription
 
@@ -52,7 +52,8 @@ IMAGE_REQUEST_BODY = {
         "사진은 메모리에서만 다루고 저장하지 않는다. 못 읽은 값은 null이고 짐작해 채우지 않는다.\n\n"
         "**[임시]** 의약품 DB 대조가 아직 연결되지 않아 모든 약이 nameStatus NOT_FOUND, 빈 candidates로 온다. "
         "DB에 없는 약이라는 뜻이 아니다.\n\n"
-        "시간대나 간격이 일부만 적힌 복용 시점은 응답에 담을 수 없어 그 약의 timings를 비운다."
+        "timings에는 MED-02로 저장할 수 있는 값만 담는다. 시간대가 없거나(식후 30분) 간격이 0·30·60분이 아닌 "
+        "복용 시점이 있으면 그 약의 timings를 비운다. 간격 없는 '취침 전'은 0분으로 보낸다."
     ),
     response_model=ApiResponse[PrescriptionRecognitionData],
     openapi_extra=IMAGE_REQUEST_BODY,
@@ -68,6 +69,6 @@ async def recognize_prescription(
         "약봉투 인식 완료: medicationCount=%d, matching=%s, unsentTimingCount=%d",
         len(extracted.medications),
         MATCHING_STATE,
-        sum(map(has_unsent_timing, extracted.medications)),
+        sum(to_timings(item) is None for item in extracted.medications),
     )
     return ApiResponse.ok(to_recognition_data(extracted), RECOGNIZED_MESSAGE)

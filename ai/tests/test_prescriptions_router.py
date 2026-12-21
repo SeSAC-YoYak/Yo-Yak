@@ -9,6 +9,7 @@ import json
 import logging
 import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,7 +17,11 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from app.main import create_app
 from app.schemas.prescription import ExtractedPrescription
-from app.services.prescription_response import has_unsent_timing, to_recognition_data
+from app.services.prescription_response import (
+    ALLOWED_OFFSET_MINUTES,
+    to_recognition_data,
+    to_timings,
+)
 from tests import test_recognition_service as recognition_tests
 from tests.conftest import TEST_INTERNAL_KEY, make_settings
 from tests.image_fixtures import (
@@ -173,45 +178,53 @@ def test_not_found_is_marked_as_matching_not_connected(
     assert "multipart/form-data" in operation["requestBody"]["content"]
 
 
-# ---------- 응답에 담지 못하는 복용 시점 ----------
+# ---------- 복용 시점: 저장할 수 있는 값만 담는다 ----------
+
+MORNING = _timing("BREAKFAST", "AFTER_MEAL", 30)
+BEDTIME_ZERO = ("BEDTIME", "BEDTIME", 0)
 
 
 @pytest.mark.parametrize(
-    ("timings", "sent_count", "unsent"),
+    ("timings", "expected"),
     [
-        ([_timing(None, "AFTER_MEAL", 30)], 0, True),  # 식후 30분
-        ([_timing("BEDTIME", "BEDTIME", None)], 0, True),  # 취침 전
-        ([_timing("BREAKFAST", "AFTER_MEAL", None)], 0, True),  # 아침 식후
-        # 일부만 보내면 아침에만 먹는 약으로 보인다
+        # 취침 전은 간격이 없어도 담는다
+        ([_timing("BEDTIME", "BEDTIME", None)], [BEDTIME_ZERO]),
+        ([_timing("BEDTIME", "BEDTIME", 30)], [("BEDTIME", "BEDTIME", 30)]),
         (
-            [
-                _timing("BREAKFAST", "AFTER_MEAL", 30),
-                _timing("BEDTIME", "BEDTIME", None),
-            ],
-            0,
-            True,
+            [MORNING, _timing("BEDTIME", "BEDTIME", None)],
+            [("AFTER_MEAL", "BREAKFAST", 30), BEDTIME_ZERO],
         ),
-        # 직후·직전은 0분이라 비어 있는 것이 아니다
+        # 직후·직전은 0분이다
         (
             [
                 _timing("BREAKFAST", "AFTER_MEAL", 0),
-                _timing("DINNER", "BEFORE_MEAL", 0),
+                _timing("DINNER", "BEFORE_MEAL", 60),
             ],
-            2,
-            False,
+            [("AFTER_MEAL", "BREAKFAST", 0), ("BEFORE_MEAL", "DINNER", 60)],
         ),
-        ([], 0, False),  # 식간·필요시는 usage_text에만 있다
+        ([], []),  # 식간·필요시는 usage_text에만 있다
+        # 아래는 담을 수 없어 비운다
+        ([_timing(None, "AFTER_MEAL", 30)], None),  # 식후 30분
+        ([_timing("BREAKFAST", "AFTER_MEAL", None)], None),  # 아침 식후
+        ([_timing("BREAKFAST", None, None)], None),  # 아침
+        ([_timing("BREAKFAST", "AFTER_MEAL", 10)], None),  # DB는 0·30·60분만 받는다
+        ([_timing("BEDTIME", "AFTER_MEAL", 30)], None),  # 취침 시간대 + 식후
+        ([_timing("BREAKFAST", "BEDTIME", None)], None),
+        # 한 약에 같은 시간대는 한 번만 저장된다
+        ([MORNING, _timing("BREAKFAST", "BEFORE_MEAL", 30)], None),
+        # 일부만 보내면 아침에만 먹는 약으로 보인다
+        ([MORNING, _timing("DINNER", "AFTER_MEAL", 10)], None),
     ],
 )
-def test_unsent_timing_stays_in_extracted_result(
-    timings: list[dict[str, object]], sent_count: int, unsent: bool
+def test_only_storable_timings_are_sent(
+    timings: list[dict[str, object]], expected: list[tuple[str, str, int]] | None
 ) -> None:
     extracted = ExtractedPrescription.model_validate(
         {
             "dispensed_date": None,
             "medications": [
                 _medication(
-                    recognized_name="예시정", timings=timings, usage_text="식간"
+                    recognized_name="예시정", timings=timings, usage_text="원문"
                 )
             ],
         }
@@ -220,12 +233,20 @@ def test_unsent_timing_stays_in_extracted_result(
 
     data = to_recognition_data(extracted)
 
-    assert len(data.medications[0].timings) == sent_count
-    assert has_unsent_timing(extracted.medications[0]) is unsent
+    sent = [
+        (item.timing_type.value, item.slot_type.value, item.offset_minutes)
+        for item in data.medications[0].timings
+    ]
+    assert sent == (expected or [])
+    assert (to_timings(extracted.medications[0]) is None) is (expected is None)
     # 적힌 복용 시점과 원문은 내부 추출 결과에 그대로 있다
     assert extracted == before
-    assert len(extracted.medications[0].timings) == len(timings)
-    assert extracted.medications[0].usage_text == "식간"
+
+
+def test_allowed_offsets_match_the_schema() -> None:
+    schema = (Path(__file__).parents[2] / "data/schema/schema.sql").read_text("utf-8")
+    assert f"CHECK (offset_minutes IN {ALLOWED_OFFSET_MINUTES})" in schema
+    assert "UNIQUE (medication_id, slot_type)" in schema
 
 
 # ---------- 실패 ----------
