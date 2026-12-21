@@ -97,7 +97,7 @@ class LlmIntentClassifier:
 class ExtractedDrugName(BaseModel):
     name: str = Field(description="사용자 문장에 쓰인 그대로의 약 이름")
     is_product_name: bool = Field(
-        description="제품 이름이나 성분 이름이면 true, 종류만 말했으면 false"
+        description="제품 이름이면 true, 종류 이름이나 성분 이름이면 false"
     )
 
 

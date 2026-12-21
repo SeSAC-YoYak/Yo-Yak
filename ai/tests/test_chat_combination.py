@@ -201,16 +201,24 @@ async def test_name_not_in_question_is_dropped() -> None:
 
 
 @pytest.mark.asyncio
-async def test_kind_name_that_is_not_current_drug_asks_product_name() -> None:
+@pytest.mark.parametrize(
+    ("name", "question"),
+    [
+        ("영양제", "새로 산 영양제 같이 먹어도 돼?"),
+        # 성분 이름은 품목명 검색으로 제품을 정할 수 없다 (#64 리뷰)
+        ("아세트아미노펜", "아세트아미노펜 같이 먹어도 돼?"),
+    ],
+)
+async def test_kind_or_ingredient_name_asks_product_name(
+    name: str, question: str
+) -> None:
     finder = FakeDrugFinder()
-    deps = combination_deps([DrugMention("영양제", False)], drug_finder=finder)
+    deps = combination_deps([DrugMention(name, False)], drug_finder=finder)
 
-    state = await run(
-        make_request(Topic.COMBINATION, "새로 산 영양제 같이 먹어도 돼?"), deps
-    )
+    state = await run(make_request(Topic.COMBINATION, question), deps)
 
     assert finder.names == []
-    assert state["content"] == product_name_needed_reply("영양제")
+    assert state["content"] == product_name_needed_reply(name)
 
 
 @pytest.mark.asyncio
@@ -233,6 +241,23 @@ async def test_several_similar_drugs_are_suggested_not_picked() -> None:
     assert state["content"] == drug_suggestion_reply(
         ["□□정500밀리그램", "□□8시간서방정", "□□콜드정"]
     )
+    assert checker.calls == []
+
+
+@pytest.mark.asyncio
+async def test_corrected_single_result_is_suggested_not_picked() -> None:
+    # 오타를 보정해 찾은 약은 하나여도 다른 약일 수 있다 (#64 리뷰: '센트룸' → '펫트룸정')
+    corrected = DrugCandidate("200000009", "☆☆정", 0.4, is_corrected=True)
+    checker = FakeSafetyChecker()
+    deps = combination_deps(
+        [DrugMention("★★", True)],
+        drug_finder=FakeDrugFinder({"★★": [corrected]}),
+        safety_checker=checker,
+    )
+
+    state = await run(make_request(Topic.COMBINATION, "★★ 같이 먹어도 돼?"), deps)
+
+    assert state["content"] == drug_suggestion_reply(["☆☆정"])
     assert checker.calls == []
 
 
@@ -278,6 +303,8 @@ async def test_extractor_failure_asks_drug_name_instead_of_503() -> None:
             ],
             None,
         ),
+        # 오타를 보정해 찾은 약은 하나여도 확정하지 않는다
+        ([DrugCandidate("200000005", "가", 0.6, is_corrected=True)], None),
     ],
 )
 def test_pick_confirmed(found: list[DrugCandidate], expected: str | None) -> None:

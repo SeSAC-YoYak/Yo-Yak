@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 MAX_DRUG_MENTIONS = 3
 # [임시] 후보가 여럿일 때 보여 주는 이름 수
 MAX_SUGGESTIONS = 3
-# REG-10 similarity: 정확 일치는 1.0
+# REG-10 similarity: 정규화한 품목명 전체를 그대로 말했을 때만 1.0이다.
+# 그래서 실제로는 대부분 '결과가 하나일 때만 확정'으로 동작한다
 EXACT_SIMILARITY = 1.0
 
 
@@ -73,7 +74,10 @@ def pick_confirmed(found: list[DrugCandidate]) -> DrugCandidate | None:
     """정확히 맞는 약이 하나이거나 찾은 약이 하나뿐일 때만 확정한다.
 
     REG-10: 유사 제품이 여러 개면 임의로 확정하지 않고 사용자가 고르게 한다.
+    오타를 보정해 찾은 약은 하나여도 확정하지 않는다 ('센트룸' → 다른 약 '펫트룸정').
     """
+    if any(c.is_corrected for c in found):
+        return None
     exact = [c for c in found if c.similarity >= EXACT_SIMILARITY]
     if len(exact) == 1:
         return exact[0]

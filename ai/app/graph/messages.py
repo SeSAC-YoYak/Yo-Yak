@@ -58,7 +58,7 @@ CLARIFY_REPLIES: dict[Topic, str] = {
 
 
 def product_name_needed_reply(name: str) -> str:
-    """[임시] 병용 확인 Agent 예외 상황: '감기약'처럼 종류만 말하면 어떤 제품인지 묻는다.
+    """[임시] 병용 확인 Agent 예외 상황: '감기약'처럼 종류나 성분만 말하면 어떤 제품인지 묻는다.
 
     평가 문항 Q-027(감기약 사왔는데), Q-041(새 영양제)
     """
@@ -74,10 +74,10 @@ def drug_not_found_reply(name: str) -> str:
 
 
 def drug_suggestion_reply(item_names: list[str]) -> str:
-    """[임시] REG-10 '유사 제품 여러 개': 임의로 고르지 않고 이름을 다시 말하게 한다."""
+    """[임시] REG-10 '유사 제품 여러 개'·'오타 보정': 임의로 고르지 않고 이름을 다시 말하게 한다."""
     return (
-        f"비슷한 이름의 약이 여러 개 있어요: {', '.join(item_names)}. "
-        "어떤 약인지 이름을 다시 알려 주세요."
+        f"비슷한 이름의 약을 찾았어요: {', '.join(item_names)}. "
+        "어떤 약인지 약 상자에 적힌 이름을 다시 알려 주세요."
     )
 
 

@@ -73,7 +73,8 @@ class DrugMention:
     """질문에서 찾은 약 이름 하나 (병용 확인)"""
 
     name: str  # 사용자 문장에 쓰인 그대로
-    is_product_name: bool  # '감기약', '영양제' 처럼 종류만 말했을 경우 False
+    # 제품 이름이면 True. '감기약' 같은 종류 이름, '아세트아미노펜' 같은 성분 이름은 False
+    is_product_name: bool
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,8 @@ class DrugCandidate:
     item_seq: str
     item_name: str
     similarity: float  # 0~1, 정확 일치는 1.0
+    # REG-10 isCorrected: 오타를 보정해 찾은 결과. 응답 전체 값이라 어댑터가 결과마다 같은 값을 넣는다
+    is_corrected: bool = False
 
 
 class Masker(Protocol):
