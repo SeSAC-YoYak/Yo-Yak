@@ -2,7 +2,8 @@
 
 순서 (앞 단계에서 찾으면 거기서 끝낸다)
 1. 정규화한 검색어가 품목명과 같거나, 품목명이 검색어로 시작하거나, 검색어를 포함
-2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정')
+2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정'). 이름은 그대로라 보정으로 치지 않는다
+   (isCorrected=false, correctedQuery=null). 화면이 isCorrected를 보고 '비슷한 이름으로 찾았어요'라고 안내한다
 3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
    일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 1·2에서 먼저 찾으므로 '안정'처럼
    일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는
@@ -240,7 +241,7 @@ class DrugSearchService:
         search_type: DrugSearchType,
         limit: int,
     ) -> tuple[list[DrugRow], str | None]:
-        """(검색 결과, 보정한 검색어). 보정하지 않았거나 결과가 없으면 보정한 검색어는 None."""
+        """(검색 결과, 오타를 보정한 이름). 함량만 뗐거나 결과가 없으면 보정한 이름은 None."""
         results = self._select(conn, name, name, search_type, limit)
         if results:
             return results, None
@@ -249,7 +250,7 @@ class DrugSearchService:
         if without_strength:
             results = self._select(conn, without_strength, name, search_type, limit)
             if results:
-                return results, without_strength
+                return results, None
 
         if is_common_word(query):
             return [], None

@@ -30,7 +30,8 @@ def get_drug_search_service(
     summary="의약품 이름 검색 (REG-10)",
     description=(
         "검색어를 정규화해 정확 일치 → 부분 일치 → 오타 보정 순으로 찾는다. "
-        "보정해서 찾았으면 isCorrected가 true이고 correctedQuery에 그 이름이 들어간다. "
+        "오타를 보정해서 찾았으면 isCorrected가 true이고 correctedQuery에 그 이름이 들어간다. "
+        "함량만 떼고 찾은 것은 보정이 아니다. "
         "허가가 끝난 약과 수출용은 뒤에 나온다. 결과가 없으면 빈 results (200)."
     ),
     response_model=ApiResponse[DrugSearchData],

@@ -153,7 +153,9 @@ def test_direct_match_is_not_corrected() -> None:
 def test_strength_is_removed_when_product_name_has_none() -> None:
     pool = FakePool({"코자정": [drug_row("코자정(로사르탄칼륨)")]})
     data = search(pool, "코자정 50밀리그램", ALL)
-    assert (data.is_corrected, data.corrected_query) == (True, "코자정")
+    # 이름은 맞게 넣었으므로 보정이 아니다. 화면에 "비슷한 이름으로 찾았어요"가 나오면 안 된다
+    assert (data.is_corrected, data.corrected_query) == (False, None)
+    assert len(data.results) == 1
     assert [name for name, _ in pool.calls] == ["코자정50mg", "코자정"]
     # 순서를 정하는 유사도는 처음 검색어로 잰다 (50mg에 가까운 약이 앞으로)
     assert pool.calls[1][1]["original"] == "코자정50mg"
@@ -166,6 +168,14 @@ def test_typo_is_corrected_within_the_same_type() -> None:
     assert data.is_corrected is True
     assert [name for name, _ in pool.calls] == ["타이래놀", "TYPO", "타이레놀"]
     assert {params["type"] for _, params in pool.calls} == {"OTC"}
+
+
+def test_typo_with_strength_is_still_corrected() -> None:
+    pool = FakePool({"타이레놀": [drug_row(TYLENOL)]}, typo_names=(TYLENOL,))
+    data = search(pool, "타이래놀 500mg")
+    assert (data.is_corrected, data.corrected_query) == (True, "타이레놀")
+    names = [name for name, _ in pool.calls]
+    assert names == ["타이래놀500mg", "타이래놀", "TYPO", "타이레놀"]
 
 
 def test_similar_brands_are_all_shown_in_turn() -> None:
@@ -334,7 +344,9 @@ def db_pool() -> Iterator[ConnectionPool]:
         ("노바스크 정 5 mg", ALL, None, "노바스크정5밀리그람"),
         ("코푸시럽에스", OTC, None, "코푸시럽에스"),
         ("타이래놀정 500mg", OTC, "타이레놀", "타이레놀정500밀리그람"),
-        ("코자정50mg", ALL, "코자정", "코자정(로사르탄칼륨)"),
+        ("코자정50mg", ALL, None, "코자정(로사르탄칼륨)"),
+        ("타이레놀 500mg", OTC, None, "타이레놀정500밀리그람"),
+        ("타이래놀 500mg", OTC, "타이레놀", "타이레놀정500밀리그람"),
         (
             "명문니트로글리세린설하정0.6mg",
             ALL,
