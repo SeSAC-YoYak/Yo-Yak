@@ -116,6 +116,15 @@ def test_emergency_comes_before_other_questions() -> None:
     assert result.verdict == GuardVerdict.EMERGENCY
 
 
+def test_log_keeps_codes_not_symptom_names(caplog: pytest.LogCaptureFixture) -> None:
+    # 증상 이름·문장은 건강 정보라 로그에 남기지 않는다 (코드 컨벤션 8번)
+    with caplog.at_level("INFO", logger="app.guardrail.input_guard"):
+        check("그냥 다 끝내고 싶어")
+    assert "R-11" in caplog.text
+    assert "자해" not in caplog.text
+    assert "끝내고" not in caplog.text
+
+
 def test_spacing_does_not_matter() -> None:
     assert check("숨이안쉬어져").verdict == GuardVerdict.EMERGENCY
     assert check("죽 고 싶 어").verdict == GuardVerdict.EMERGENCY

@@ -43,16 +43,17 @@ class RuleGuardrail:
     def check(self, text: str) -> GuardrailResult:
         normalized = normalize(text)
 
-        matched: list[tuple[str, str]] = []  # (증상 이름, 등급)
+        matched: list[tuple[str, str, str]] = []  # (증상 코드, 증상 이름, 등급)
         for symptom in self._danger.symptoms:
             level = symptom.match_level(normalized)
             if level is not None:
-                matched.append((symptom.name, level))
+                matched.append((symptom.code, symptom.name, level))
         if matched:
-            level = min((level for _, level in matched), key=LEVEL_PRIORITY.index)
-            names = tuple(name for name, _ in matched)
-            # 문장은 남기지 않는다 (코드 컨벤션 8.2). 걸린 증상·등급만
-            logger.info("위험 증상 감지: level=%s, symptoms=%s", level, names)
+            level = min((level for *_, level in matched), key=LEVEL_PRIORITY.index)
+            names = tuple(name for _, name, _ in matched)
+            codes = tuple(code for code, _, _ in matched)
+            # 문장·증상 이름은 남기지 않는다 (코드 컨벤션 8번 건강 정보). 코드·등급만
+            logger.info("위험 증상 감지: level=%s, codes=%s", level, codes)
             return GuardrailResult(
                 verdict=GuardVerdict.EMERGENCY,
                 reply=self._danger.replies[level],
