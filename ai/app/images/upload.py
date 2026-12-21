@@ -111,7 +111,9 @@ class _PartCollector:
         if disposition_type != b"form-data" or raw_name is None:
             raise _invalid_input()
         self._name = raw_name.decode("utf-8")
-        self._is_file = b"filename" in params
+        # 사진 칸은 파일명이 없어도 파일로 본다. 메인 서버가 파일명 없이 넘길 수 있다
+        # (예: Spring ByteArrayResource). 크기·장수·형식 검사는 파일명이 있을 때와 같다
+        self._is_file = b"filename" in params or self._name == self.policy.image_field
 
         if self._is_file:
             if self._name != self.policy.image_field:

@@ -2,10 +2,11 @@
 
 import io
 import math
+import struct
 
 import numpy as np
 import pytest
-from PIL import Image, ImageFile, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageFile, ImageOps
 
 from app.core.exceptions import AppException, ErrorCode
 from app.images.policy import MIB, PRESCRIPTION_IMAGE_POLICY, ImagePolicy, base64_size
@@ -15,6 +16,7 @@ from tests.image_fixtures import (
     RED,
     SECRET_MARKERS,
     apng_bytes,
+    fake_exif,
     jpeg_markers,
     jpeg_with_metadata,
     low_quality_noise_jpeg,
@@ -138,6 +140,85 @@ def test_exif_orientation_is_applied_to_pixels(
     _assert_clean_jpeg(clean)
 
 
+def _stored_pixels(upright: np.ndarray, orientation: int) -> np.ndarray:
+    """똑바로 본 그림이 upright일 때, 그 방향값으로 저장된 픽셀 (EXIF 정의대로 만든 정답)."""
+    return {
+        1: upright,
+        2: upright[:, ::-1],  # 좌우 반전
+        3: upright[::-1, ::-1],  # 180도
+        4: upright[::-1, :],  # 상하 반전
+        5: upright.swapaxes(0, 1),
+        6: np.rot90(upright, 1),  # 시계 방향 90도로 돌려야 똑바로
+        7: upright[::-1, ::-1].swapaxes(0, 1),
+        8: np.rot90(upright, -1),  # 반시계 방향 90도로 돌려야 똑바로
+    }[orientation]
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_every_orientation_becomes_upright(orientation: int) -> None:
+    # 어느 방향으로 돌리거나 뒤집어도 서로 다른 그림. PNG라 픽셀이 정확히 같아야 한다
+    upright = np.arange(6 * 4 * 3, dtype=np.uint8).reshape(4, 6, 3) * 3
+    stored = Image.fromarray(np.ascontiguousarray(_stored_pixels(upright, orientation)))
+    buffer = io.BytesIO()
+    stored.save(buffer, "PNG", exif=fake_exif(orientation).tobytes())
+
+    clean = _sanitize(buffer.getvalue(), "image/png")
+
+    assert np.array_equal(np.asarray(_decode(clean)), upright)
+    assert "eXIf" not in png_chunks(clean.data)
+
+
+@pytest.mark.parametrize("orientation", [0, 9, 65535])
+def test_undefined_orientation_is_left_as_is(orientation: int) -> None:
+    source = two_color_image()
+    clean = _sanitize(jpeg_with_metadata(source, orientation=orientation))
+
+    assert (clean.width, clean.height) == source.size
+    _assert_clean_jpeg(clean)
+
+
+def _jpeg_with_broken_exif(orientation: int) -> bytes:
+    """회전값은 정상이고 해상도 칸(XResolution)의 자료형만 숫자에서 글자로 바뀐 JPEG."""
+    exif = fake_exif(orientation)
+    exif[ExifTags.Base.XResolution] = (72, 1)
+    buffer = io.BytesIO()
+    two_color_image((40, 20)).save(buffer, "JPEG", quality=95, exif=exif.tobytes())
+    data = buffer.getvalue()
+    for order in ("<", ">"):
+        entry = struct.pack(f"{order}HHI", ExifTags.Base.XResolution, 5, 1)
+        broken = struct.pack(f"{order}HHI", ExifTags.Base.XResolution, 2, 1)
+        data = data.replace(entry, broken)
+    assert data != buffer.getvalue()
+    return data
+
+
+@pytest.mark.filterwarnings("ignore:Metadata Warning")
+def test_broken_exif_does_not_escape_as_server_error() -> None:
+    data = _jpeg_with_broken_exif(orientation=6)
+    # 이 사진은 Pillow의 exif_transpose를 실제로 멈추게 한다 (#52 리뷰)
+    with Image.open(io.BytesIO(data)) as image, pytest.raises(TypeError):
+        ImageOps.exif_transpose(image)
+
+    clean = _sanitize(data)
+
+    assert (clean.width, clean.height) == (20, 40)  # 회전값은 읽을 수 있어 반영한다
+    _assert_clean_jpeg(clean)
+
+
+def test_unreadable_exif_keeps_photo(monkeypatch, caplog) -> None:
+    def broken_getexif(self) -> None:
+        raise struct.error("secret-value")
+
+    data = jpeg_with_metadata(two_color_image((40, 20)), orientation=6)
+    with monkeypatch.context() as patch:
+        patch.setattr(Image.Image, "getexif", broken_getexif)
+        clean = _sanitize(data)
+
+    assert (clean.width, clean.height) == (40, 20)
+    _assert_clean_jpeg(clean)
+    assert "secret-value" not in caplog.text
+
+
 def test_upright_photo_keeps_size() -> None:
     clean = _sanitize(jpeg_with_metadata(two_color_image((40, 20)), orientation=1))
 
@@ -200,6 +281,48 @@ def test_grayscale_jpeg_stays_grayscale() -> None:
     Image.new("L", (16, 16), 128).save(buffer, "JPEG")
 
     assert _decode(_sanitize(buffer.getvalue())).mode == "L"
+
+
+def _sixteen_bit_png(values: np.ndarray, **save_options) -> bytes:
+    buffer = io.BytesIO()
+    Image.fromarray(values.astype(np.uint16)).save(buffer, "PNG", **save_options)
+    data = buffer.getvalue()
+    assert data[24] == 16  # IHDR의 비트 깊이. 정말 16비트로 저장됐는지
+    return data
+
+
+def test_sixteen_bit_grayscale_is_scaled_not_clipped() -> None:
+    values = np.array([[0, 1000, 30000, 65535]])
+
+    decoded = _decode(_sanitize(_sixteen_bit_png(values), "image/png"))
+
+    assert decoded.mode == "L"
+    # 255에서 자르면 [0, 255, 255, 255]가 된다
+    assert list(np.asarray(decoded)[0]) == [0, 4, 117, 255]
+
+
+def test_sixteen_bit_grayscale_text_stays_readable() -> None:
+    page = Image.new("L", (240, 60), 235)
+    ImageDraw.Draw(page).text((10, 15), "Tylenol 500mg 3 x 5", fill=40, font_size=22)
+    expected = np.asarray(page).astype(np.int32)
+
+    data = _sixteen_bit_png(expected * 257, exif=fake_exif(1).tobytes())
+    result = np.asarray(_decode(_sanitize(data, "image/png"))).astype(np.int32)
+
+    # 8비트 원본과 같다. 글자와 배경의 밝기 차이도 그대로다
+    assert np.array_equal(result, expected)
+    assert result.max() - result.min() >= 190
+
+
+def test_sixteen_bit_grayscale_orientation_is_applied() -> None:
+    values = np.zeros((20, 40))
+    values[:, :20] = 65535
+    data = _sixteen_bit_png(values, exif=fake_exif(6).tobytes())
+
+    result = np.asarray(_decode(_sanitize(data, "image/png")))
+
+    assert result.shape == (40, 20)
+    assert result[5, 10] == 255 and result[35, 10] == 0
 
 
 def test_png_transparency_is_kept() -> None:
@@ -268,6 +391,20 @@ def test_declared_other_image_type_is_invalid() -> None:
 @pytest.mark.parametrize("declared", [None, "application/octet-stream"])
 def test_unspecified_declared_type_uses_content(declared: str | None) -> None:
     assert _sanitize(jpeg_with_metadata(), declared).media_type == "image/jpeg"
+
+
+@pytest.mark.parametrize("alias", ["image/jpg", "image/pjpeg"])
+def test_jpeg_aliases_are_accepted_but_content_is_still_checked(alias: str) -> None:
+    clean = _sanitize(jpeg_with_metadata(), alias)
+    assert clean.media_type == "image/jpeg"
+    _assert_clean_jpeg(clean)
+
+    _assert_invalid_image(b"this is not an image", alias)
+    _assert_invalid_image(png_with_metadata(), alias)
+    png_only = ImagePolicy(
+        max_file_bytes=MIB, max_files=1, allowed_media_types=frozenset({"image/png"})
+    )
+    _assert_invalid_image(jpeg_with_metadata(), alias, policy=png_only)
 
 
 def test_type_not_allowed_by_policy_is_invalid() -> None:

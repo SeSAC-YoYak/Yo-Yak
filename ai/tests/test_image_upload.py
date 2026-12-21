@@ -138,6 +138,20 @@ def _big_jpeg() -> bytes:
     return data
 
 
+def _without_filename(
+    *images: bytes, name: str = "image", media_type: str = "application/octet-stream"
+) -> bytes:
+    """filename이 없는 사진 (Spring ByteArrayResource가 이렇게 보낼 수 있다)."""
+    parts = [
+        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="{name}"\r\n'
+        f"Content-Type: {media_type}\r\n\r\n".encode()
+        + data
+        + b"\r\n"
+        for data in images
+    ]
+    return b"".join(parts) + f"--{BOUNDARY}--\r\n".encode()
+
+
 # ---------- 크기 한도 ----------
 
 
@@ -405,4 +419,67 @@ def test_clean_endpoint_rejects_animated_png(client, disk_watch) -> None:
 
     assert response.status_code == 400
     assert _error_code(response) == "INVALID_IMAGE"
+    assert disk_watch.events == []
+
+
+# ---------- 파일명이 없는 사진. 검사와 메모리 처리가 파일명이 있을 때와 같아야 한다 ----------
+
+
+def _post_without_filename(client: TestClient, path: str, *images: bytes, **options):
+    body = _without_filename(*images, **options)
+    return client.post(path, content=body, headers=MULTIPART_HEADERS)
+
+
+def test_image_without_filename_is_cleaned_in_memory(client, disk_watch) -> None:
+    response = _post_without_filename(client, "/test/clean", _big_jpeg())
+
+    assert response.status_code == 200
+    image = response.json()["images"][0]
+    assert (image["width"], image["height"]) == (1100, 1400)  # 회전 6 반영
+    data = base64.b64decode(image["data"])
+    for marker in SECRET_MARKERS:
+        assert marker not in data
+    assert disk_watch.events == []
+
+
+def test_image_without_filename_has_the_same_size_limit(client, disk_watch) -> None:
+    ok = _post_without_filename(client, "/test/receive", b"\x00" * TEN_MB)
+    too_big = _post_without_filename(client, "/test/receive", b"\x00" * (TEN_MB + 1))
+
+    assert ok.json()["sizes"] == [TEN_MB]
+    assert ok.json()["fields"] == {}
+    assert _error_code(too_big) == "INVALID_IMAGE"
+    assert disk_watch.events == []
+
+
+def test_two_images_without_filename_is_invalid_image(client) -> None:
+    response = _post_without_filename(client, "/test/receive", b"1", b"2")
+
+    assert _error_code(response) == "INVALID_IMAGE"
+
+
+@pytest.mark.parametrize("media_type", ["application/octet-stream", "image/jpeg"])
+def test_fake_image_without_filename_is_invalid_image(client, media_type: str) -> None:
+    response = _post_without_filename(
+        client, "/test/clean", b"not an image", media_type=media_type
+    )
+
+    assert _error_code(response) == "INVALID_IMAGE"
+
+
+def test_other_field_without_filename_is_still_text(client) -> None:
+    # 사진 칸이 아니면 파일로 보지 않는다. 약봉투 정책은 글 칸을 받지 않는다
+    response = _post_without_filename(client, "/test/receive", b"1", name="photo")
+
+    assert _error_code(response) == "INVALID_INPUT"
+
+
+@pytest.mark.parametrize("alias", ["image/jpg", "image/pjpeg"])
+def test_jpeg_alias_goes_through_the_same_steps(client, disk_watch, alias: str) -> None:
+    response = client.post(
+        "/test/clean", files={"image": ("a.jpg", _big_jpeg(), alias)}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["images"][0]["mediaType"] == "image/jpeg"
     assert disk_watch.events == []
