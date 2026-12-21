@@ -39,6 +39,113 @@ UNION ALL
 -- 함량을 숫자로 못 바꾼 성분 (amount NULL)
 SELECT '함량 없는 성분', count(*), NULL FROM drug_ingredient WHERE amount IS NULL;
 
+\echo '== 3-1. 허가정보 문서 칸 (EE·UD·NB XML → 글, 12/15) =='
+-- 12/14 수집분: 42,670건 중 문서 XML이 빈 품목 1건씩, 깨진 XML 0건
+SELECT 'efficacy_doc 빈 값' AS check_name, count(*) AS cnt, count(*) <= 5 AS ok FROM drug WHERE efficacy_doc IS NULL
+UNION ALL
+SELECT 'usage_doc 빈 값', count(*), count(*) <= 5 FROM drug WHERE usage_doc IS NULL
+UNION ALL
+SELECT 'caution_doc 빈 값', count(*), count(*) <= 5 FROM drug WHERE caution_doc IS NULL
+UNION ALL
+-- 두 번 이스케이프된 HTML 태그(&lt;sup&gt; 등)가 글자로 남으면 안 된다 (permit_doc.ESCAPED_TAG)
+SELECT 'HTML 태그가 글자로 남음', count(*), count(*) = 0
+FROM drug
+WHERE concat_ws(' ', efficacy_doc, usage_doc, caution_doc) ~* '</?(sup|sub|br|strong|span|font)\M[^<>]*>'
+UNION ALL
+-- 표 칸 안 문단 경계 표시(제어 문자 U+001F)가 남으면 안 된다
+SELECT '칸 경계 표시 남음', count(*), count(*) = 0
+FROM drug
+WHERE strpos(concat_ws(' ', efficacy_doc, usage_doc, caution_doc), chr(31)) > 0;
+
+-- 시드 약 5개는 문서 3개가 모두 있어야 한다 (상담 검색 근거)
+SELECT item_seq, item_name,
+       length(efficacy_doc) AS efficacy_len,
+       length(usage_doc) AS usage_len,
+       length(caution_doc) AS caution_len,
+       efficacy_doc IS NOT NULL AND usage_doc IS NOT NULL AND caution_doc IS NOT NULL AS ok
+FROM drug
+WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
+ORDER BY item_seq;
+
+\echo '== 3-1b. 허가 상태 permit_status (load_drug.py, 12/18) =='
+-- 12/18 결과: 정상 35,179 / 유효기간만료 4,661 / 취하 2,703 / 폐업 80 / 행정(취소) 24 / 취소 23. 빈 칸은 0이어야 한다
+SELECT coalesce(permit_status, '(빈 칸)') AS permit_status, count(*) AS cnt FROM drug GROUP BY 1 ORDER BY cnt DESC;
+-- 문서 조각에 허가가 끝난 약이 없어야 한다
+SELECT '허가가 끝난 약의 조각' AS check_name, count(*) AS cnt, count(*) = 0 AS ok
+FROM doc_chunk c JOIN drug d USING (item_seq) WHERE d.permit_status IS DISTINCT FROM '정상';
+
+\echo '== 3-2. 문서 조각 doc_chunk (load_doc_chunk.py, 12/15) =='
+-- 범위: e약은요 전체 + 일반의약품 허가정보 + 시드 약 허가정보, 허가가 끝난 약 제외
+-- 12/15 적재 기준 66,949개 · 약 8,590개. embedding은 아직 비어 있음 (#15 다음 단계)
+SELECT '조각 수' AS check_name, count(*) AS cnt, count(*) BETWEEN 60000 AND 75000 AS ok FROM doc_chunk
+UNION ALL
+SELECT '조각이 있는 약', count(DISTINCT item_seq), count(DISTINCT item_seq) BETWEEN 8000 AND 9500 FROM doc_chunk
+UNION ALL
+-- chunking.CHUNK_MAX_CHARS
+SELECT '1,000자 넘는 조각', count(*), count(*) = 0 FROM doc_chunk WHERE length(content) > 1000
+UNION ALL
+SELECT '빈 조각', count(*), count(*) = 0 FROM doc_chunk WHERE btrim(content) = ''
+UNION ALL
+-- SRC-01 filters.sections 값만 있어야 한다
+SELECT '정해진 항목 밖', count(*), count(*) = 0
+FROM doc_chunk WHERE section NOT IN ('효능', '용법', '주의', '상호작용', '부작용')
+UNION ALL
+-- 전문의약품은 시드 약만 들어간다 (e약은요에 있는 지금은 전문의약품인 약 포함)
+SELECT '시드·e약은요 밖 전문의약품', count(DISTINCT c.item_seq), count(DISTINCT c.item_seq) = 0
+FROM doc_chunk c JOIN drug d USING (item_seq)
+WHERE d.etc_otc = 'ETC'
+  AND c.item_seq NOT IN ('200610660', '200410090', '198500321')
+  AND NOT EXISTS (SELECT 1 FROM drug_easy_info e WHERE e.item_seq = c.item_seq);
+
+SELECT source_type, section, count(*) AS cnt, round(avg(length(content))) AS avg_len
+FROM doc_chunk
+GROUP BY source_type, section
+ORDER BY source_type, section;
+
+-- 시드 약 5개는 모두 조각이 있어야 한다 (전문의약품 3개는 허가정보만, 일반의약품 2개는 e약은요도)
+SELECT item_seq, count(*) AS chunks, string_agg(DISTINCT source_type, ', ' ORDER BY source_type) AS sources
+FROM doc_chunk
+WHERE item_seq IN ('200610660', '200410090', '198500321', '198700405', '202106092')
+GROUP BY item_seq
+ORDER BY item_seq;
+
+\echo '== 3-3. 키워드 색인 content_tsv (Kiwi 토큰화, 12/16) =='
+-- ai/app/retrieval/tokenizer.py로 조사를 떼고 성분명은 사용자 사전으로 한 덩어리로 둔다
+SELECT 'content_tsv 빈 칸' AS check_name, count(*) AS cnt, count(*) = 0 AS ok FROM doc_chunk WHERE content_tsv IS NULL
+UNION ALL
+SELECT '토큰 0개 조각', count(*), count(*) = 0 FROM doc_chunk WHERE length(content_tsv) = 0
+UNION ALL
+-- 'simple'만 쓰면 '아세트아미노펜을'이 한 덩어리라 0건이던 검색
+SELECT '아세트아미노펜 검색', count(*), count(*) > 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '아세트아미노펜')
+UNION ALL
+-- 사전 단어 '산화마그네슘'을 쪼갠 조각도 색인해 '마그네슘'만으로 찾는다
+SELECT '마그네슘으로 산화마그네슘 조각 검색', count(*), count(*) > 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '마그네슘') AND content LIKE '%산화마그네슘%'
+UNION ALL
+-- 조사가 남은 토큰이 없어야 한다 (대표 예)
+SELECT '조사가 붙은 토큰', count(*), count(*) = 0
+FROM doc_chunk WHERE content_tsv @@ to_tsquery('simple', '아세트아미노펜을 | 복용하면');
+
+-- 시드 약 타이레놀: 본문에 이름이 없어도 접두어 토큰으로 찾는다 (상위 3개)
+SELECT item_seq, section, left(content, 40) AS content_head,
+       round(ts_rank_cd(content_tsv, q)::numeric, 3) AS rank
+FROM doc_chunk, to_tsquery('simple', '타이레놀 & 부작용') AS q
+WHERE content_tsv @@ q AND item_seq = '202106092'
+ORDER BY rank DESC
+LIMIT 3;
+
+\echo '== 3-4. 임베딩 embedding (embed_doc_chunk.py, 12/18) =='
+-- text-embedding-3-large, 1536차원 (12/14 결정). 빈 칸이 있으면 embed_doc_chunk.py를 다시 실행하면 이어서 채운다
+SELECT 'embedding 빈 칸' AS check_name, count(*) AS cnt, count(*) = 0 AS ok FROM doc_chunk WHERE embedding IS NULL
+UNION ALL
+SELECT '1536차원이 아닌 벡터', count(*), count(*) = 0 FROM doc_chunk WHERE vector_dims(embedding) <> 1536
+UNION ALL
+-- OpenAI 임베딩은 길이 1로 정규화되어 나온다. 크게 벗어나면 저장 형식이 잘못된 것
+SELECT '길이가 1이 아닌 벡터', count(*), count(*) = 0 FROM doc_chunk WHERE abs(vector_norm(embedding) - 1) > 0.01
+UNION ALL
+SELECT '임베딩 모델 종류', count(DISTINCT embedding_model), count(DISTINCT embedding_model) = 1 FROM doc_chunk;
+
 \echo '== 4. 시드 약 5개 (seed_test_prereq.sql · seed_persona.sql이 쓰는 품목) =='
 -- 시드와 같은 값이어야 시연 데이터 대조가 맞는다. atc_match가 false면 원본 ATC가 시드와 다른 것이므로 알린다.
 SELECT s.item_seq,

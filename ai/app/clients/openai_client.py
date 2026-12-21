@@ -35,12 +35,14 @@ from openai.types.responses import (
     Response,
     ResponseFormatTextJSONSchemaConfigParam,
     ResponseInputMessageContentListParam,
+    ResponseUsage,
 )
 from pydantic import BaseModel, ValidationError
 
 from app.clients.masking import PiiType, mask_text, mask_types
 from app.core.config import get_settings
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import get_langfuse
 
 logger = logging.getLogger(__name__)
 
@@ -89,13 +91,52 @@ def _resolve_model(model: str | None) -> str:
 
 
 async def _request[T](
-    operation: str, timeout: float, send: Callable[[AsyncOpenAI], Awaitable[T]]
+    operation: str,
+    timeout: float,
+    send: Callable[[AsyncOpenAI], Awaitable[T]],
+    model: str | None = None,
 ) -> T:
     """send를 제한 시간 안에 한 번 실행하고, 실패를 공통 예외로 바꾼다.
 
     operation은 로그에 남길 고정된 이름이다 (예: "generate_text").
     부르는 쪽이 작업을 취소하면(상담 10초 제한 등) 취소를 그대로 전달한다.
+    Langfuse 키가 있으면 호출마다 모델 이름과 토큰 수만 기록한다 (NFR-013 비용 기록).
+    입력·응답 글은 남기지 않는다 (코드 컨벤션 8번). 상담 중이면 chat_reply 기록 아래에 붙는다.
     """
+    langfuse = get_langfuse()
+    if langfuse is None:
+        return await _send_once(operation, timeout, send)
+    failure: Exception | None = None
+    with langfuse.start_as_current_observation(
+        name=operation, as_type="generation", model=model
+    ) as generation:
+        try:
+            response = await _send_once(operation, timeout, send)
+        except Exception as exc:  # noqa: BLE001 - 기록만 남기고 아래에서 그대로 다시 올린다
+            # 예외가 기록 밖으로 그대로 나가면 메시지(원문이 섞일 수 있음)가 Langfuse에 남는다.
+            # 타입 이름만 남기고, 기록을 닫은 뒤 다시 올린다 (코드 컨벤션 8번)
+            generation.update(level="ERROR", status_message=type(exc).__name__)
+            failure = exc
+        else:
+            generation.update(usage_details=_usage_details(response))
+    if failure is not None:
+        raise failure
+    return response
+
+
+def _usage_details(response: object) -> dict[str, int] | None:
+    """응답의 토큰 수. Langfuse가 모델 이름과 이 값으로 비용을 계산한다."""
+    usage = getattr(response, "usage", None)
+    if isinstance(usage, ResponseUsage):
+        return {"input": usage.input_tokens, "output": usage.output_tokens}
+    if isinstance(response, CreateEmbeddingResponse) and usage is not None:
+        return {"input": usage.prompt_tokens}
+    return None
+
+
+async def _send_once[T](
+    operation: str, timeout: float, send: Callable[[AsyncOpenAI], Awaitable[T]]
+) -> T:
     client = get_openai_client()
     started = time.perf_counter()
     try:
@@ -230,7 +271,7 @@ async def generate_text(
             store=False,
         )
 
-    response = await _request(operation, timeout, send)
+    response = await _request(operation, timeout, send, model=resolved_model)
     if reason := _unusable_reason(response):
         raise _reject_response(operation, reason)
     text = _final_text(response)
@@ -309,7 +350,7 @@ async def parse_structured[T: BaseModel](
             store=False,
         )
 
-    response = await _request(operation, timeout, send)
+    response = await _request(operation, timeout, send, model=resolved_model)
     if reason := _unusable_reason(response):
         raise _reject_response(operation, reason)
     text = _final_text(response)
@@ -355,7 +396,9 @@ async def embed_texts(
             encoding_format="float",
         )
 
-    response = await _request(operation, timeout, send)
+    response = await _request(
+        operation, timeout, send, model=settings.openai_embedding_model
+    )
     # 응답 순서를 믿지 않고 index로 입력 순서에 맞춘다
     data = response.data or []
     positions = range(len(inputs))

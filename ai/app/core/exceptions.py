@@ -44,6 +44,8 @@ class ErrorCode(StatusMessageEnum):
     """AI 서버 errorCode (git-convention 8.1). 새 코드는 API 명세서 확인 후 추가한다."""
 
     INVALID_INPUT = (400, "입력 값을 확인해 주세요.")
+    # 사진에서 약 이름을 하나도 읽지 못함 (REG-09)
+    RECOGNITION_FAILED = (400, "약 이름을 읽지 못했어요. 이름으로 검색해 주세요.")
     # 사용자에게 보이지 않는다. 메인 서버가 AI_UNAVAILABLE로 바꿔 안내한다 (8.1).
     INTERNAL_KEY_INVALID = (401, RETRY_LATER_MESSAGE)
     # 없는 경로·허용 안 된 메서드·서버 내부 오류 (12/14 백엔드 협의).
