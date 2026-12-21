@@ -7,6 +7,7 @@
 import asyncio
 import logging
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -21,6 +22,8 @@ from app.core.exceptions import DependencyUnavailableError
 from app.schemas.drug_search import DrugSearchType
 from app.services.common_words import is_common_word
 from app.services.drug_search_service import (
+    EXPORT_ONLY_PATTERN,
+    SEARCH_SQL,
     TYPO_SQL,
     DrugSearchService,
     _like_pattern,
@@ -239,6 +242,31 @@ def test_success_log_has_no_drug_name(caplog) -> None:
     assert "타이레놀" not in caplog.text
 
 
+# 품목명은 모두 실제 허가 품목이다
+@pytest.mark.parametrize(
+    ("item_name", "is_export_only"),
+    [
+        ("무코스타정100mg(레바미피드)(수출용)", True),
+        ("로카민시럽(수출용)(수출명:Kalomin syrup)", True),
+        ("카코나정(케토코나졸)[수출명 : 케토코나졸정](수출용)", True),
+        ("진맥톤연질캡슐(은행엽건조엑스, 수출용)(수출명:파메진맥톤연질캡슐)", True),
+        ("원비디(동남아수출용)", True),
+        ("하이퀸정(히드록시클로로퀸황산염)(수출\r\n용)", True),
+        ("게보린정(수출명:돌로린정)", False),
+        ("세니탈정(아세클로페낙)(수출명:하나세니탈정)", False),
+        ("스로펜정(이부프로펜) 수출명:Korus Ibuprofen Tab.", False),
+        ("케토톱플라스타(케토프로펜)(싱가폴수출명 : Ketotop Pain Relief)", False),
+        ("제놀골드플라스타(케토프로펜)(수출, 군납명:케넨서플라스타)", False),
+        (TYLENOL, False),
+    ],
+)
+def test_domestic_drug_with_export_name_is_not_export_only(
+    item_name: str, is_export_only: bool
+) -> None:
+    assert bool(re.search(EXPORT_ONLY_PATTERN, item_name)) is is_export_only
+    assert f"d.item_name ~ '{EXPORT_ONLY_PATTERN}'" in SEARCH_SQL
+
+
 # --- 통합 테스트 (실제 DB) ---
 
 TEST_DB = os.environ.get("SEARCH_TEST_DATABASE_URL")
@@ -285,6 +313,39 @@ def test_real_db_type_filter_applies_to_every_step(db_pool: ConnectionPool) -> N
     assert search(db_pool, "무코스타정", ALL).results[0].etc_otc == "ETC"
     for query in ("무코스타정", "무코스타정999mg", "무꼬스타정"):
         assert all(r.etc_otc == "OTC" for r in search(db_pool, query, OTC, 20).results)
+
+
+@needs_db
+def test_real_db_does_not_push_back_domestic_drug_with_export_name(
+    db_pool: ConnectionPool,
+) -> None:
+    names = [r.item_name for r in search(db_pool, "게보린", ALL).results]
+    assert names[0] == "게보린정(수출명:돌로린정)"
+    # 같은 '이름으로 시작' 순위 안에서 수출용은 국내 약보다 뒤에 온다
+    assert names.index("게보린에스정(수출용)") > names.index(
+        "게보린브이정(아세트아미노펜)"
+    )
+
+    # 이름이 같으면 국내용이 먼저다 (성분이 서로 다른 약)
+    names = [r.item_name for r in search(db_pool, "판피린큐액", ALL).results]
+    assert names[:2] == ["판피린큐액", "판피린큐액(수출용)"]
+
+
+@needs_db
+def test_real_db_export_only_pattern_covers_every_spelling(
+    db_pool: ConnectionPool,
+) -> None:
+    with db_pool.connection() as conn:
+        rows = conn.execute(
+            "SELECT item_name, item_name ~ %s FROM drug WHERE item_name ~ '수\\s*출'",
+            (EXPORT_ONLY_PATTERN,),
+        ).fetchall()
+    assert rows
+    for name, is_export_only in rows:
+        compact = "".join(name.split())
+        assert is_export_only is ("수출용" in compact), name
+        if not is_export_only:  # 남은 표기는 모두 다른 이름을 함께 적은 국내 품목이다
+            assert "수출명" in compact or "군납명" in compact, name
 
 
 @needs_db

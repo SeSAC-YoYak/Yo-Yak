@@ -44,6 +44,9 @@ MIN_BRAND_SIMILARITY = 0.7
 BRAND_TIE_MARGIN = 0.1
 MAX_SIMILAR_BRANDS = 5
 
+# 수출용 품목. '수출명'만 함께 적힌 약은 국내에서 파는 약이라 넣지 않는다. 낱말 사이에 줄바꿈이 낀 품목명이 있다
+EXPORT_ONLY_PATTERN = r"수\s*출\s*용"
+
 _TYPE_FILTER = "(%(type)s = 'ALL' OR d.etc_otc = 'OTC')"
 
 SEARCH_SQL = f"""
@@ -58,7 +61,7 @@ ORDER BY CASE WHEN d.item_name_norm = %(name)s THEN 0
               ELSE 2 END,
          -- 비어 있으면 시드 행이라 정상으로 본다
          COALESCE(d.permit_status, '정상') <> '정상',
-         d.item_name LIKE '%%수출%%',
+         d.item_name ~ '{EXPORT_ONLY_PATTERN}',
          -- 보정해서 찾은 약도 처음 검색어와 가까운 순으로 놓이게 자모로 비교한다 ('진쿠엑스' → 진코엑스)
          similarity(normalize(d.item_name_norm, NFD), normalize(%(original)s, NFD)) DESC,
          d.item_seq
