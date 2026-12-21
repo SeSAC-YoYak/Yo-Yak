@@ -6,6 +6,7 @@ import pytest
 
 from app.clients.openai_client import ChatTurn
 from app.graph.adapters import llm
+from app.graph.adapters.base import DrugMention
 from app.graph.adapters.llm import (
     INTENT_HISTORY_SIZE,
     INTENT_TIMEOUT_SECONDS,
@@ -18,7 +19,13 @@ from app.graph.deps import ChatDeps
 from app.graph.messages import CLARIFY_REPLIES
 from app.graph.routing import TOPIC_DEFAULT_INTENT, is_intent_allowed
 from app.schemas.chat import ChatRequest, HistoryItem, Intent, ResponseType, Topic
-from tests.chat_fake import BrokenClassifier, FakeLlm, make_deps, make_request
+from tests.chat_fake import (
+    BrokenClassifier,
+    FakeDrugNameExtractor,
+    FakeLlm,
+    make_deps,
+    make_request,
+)
 
 GRAPH = build_chat_graph()
 
@@ -100,7 +107,11 @@ async def test_llm_classifier_sends_only_recent_history(fake_llm: FakeLlm) -> No
 
 @pytest.mark.asyncio
 async def test_classifier_failure_falls_back_to_topic_default_intent() -> None:
-    deps = make_deps(intent_classifier=BrokenClassifier())
+    deps = make_deps(
+        intent_classifier=BrokenClassifier(),
+        # '감기약'은 먹는 약의 처방 이름이라 약 확정까지 지나간다
+        drug_name_extractor=FakeDrugNameExtractor([DrugMention("감기약", False)]),
+    )
 
     state = await run(
         make_request(Topic.COMBINATION, "감기약이랑 같이 먹어도 돼?"), deps
