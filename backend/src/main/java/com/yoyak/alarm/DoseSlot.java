@@ -17,6 +17,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Objects;
+
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -38,6 +40,8 @@ import org.hibernate.type.SqlTypes;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class DoseSlot {
+
+    private static final int LAST_ALARM_STEP = 4;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -86,4 +90,20 @@ public class DoseSlot {
         doseSlot.nextAlarmAt = scheduledAt;
         return doseSlot;
     }
+
+    public void advanceTo(int alarmStep, OffsetDateTime nextAlarmAt) {
+        if (alarmStep <= this.alarmStep || alarmStep > LAST_ALARM_STEP) {
+            throw new IllegalArgumentException("알림 단계는 지금 (" + this.alarmStep
+                + ")보다 크고 4 이하여야 합니다: " + alarmStep);
+        }
+
+        this.alarmStep = alarmStep;
+        this.nextAlarmAt = Objects.requireNonNull(nextAlarmAt);
+
+    }
+
+    public void stopAlarm() {
+        this.nextAlarmAt = null;
+    }
+
 }

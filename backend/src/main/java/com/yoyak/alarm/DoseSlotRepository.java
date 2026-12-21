@@ -5,9 +5,18 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface DoseSlotRepository extends JpaRepository<DoseSlot, Long> {
 
     Optional<DoseSlot> findByDeviceUserIdAndScheduledAt(Long deviceUserId, OffsetDateTime scheduledAt);
     List<DoseSlot> findAllByDeviceUserIdAndSlotDate(Long deviceUserId, LocalDate slotDate);
+
+    @Query("""
+        select s.id from DoseSlot s
+        where s.nextAlarmAt <= :now and s.alarmStep < :lastStep
+        order by s.nextAlarmAt
+           """)
+    List<Long> findDueSlotIds(@Param("now") OffsetDateTime now, @Param("lastStep") int lastStep);
 }
