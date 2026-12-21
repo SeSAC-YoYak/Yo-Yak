@@ -3,7 +3,9 @@
 규칙 내용은 YAML에 두고(GRD-01 명세 '위험 증상 목록은 /data의 YAML로 관리'), 여기는 읽기와 비교만 한다.
 - 띄어쓰기를 빼고 비교한다. 70대 사용자는 "죽고싶어", "숨쉬기"처럼 붙여 쓰는 일이 많다.
 - all_of의 묶음마다 단어가 하나씩 있어야 맞는다. window가 있으면 그 단어들이 window 글자 안에 모여 있어야 한다.
-- exclude 단어가 하나라도 있으면 맞지 않는다 (감정·관용 표현).
+- ordered가 있으면 묶음 순서대로 나와야 맞는다 ("약을 많이 먹었어"는 잡고 "술 많이 먹었는데 약…"은 안 잡음).
+- exclude 단어는 걸린 단어 근처(앞뒤 EXCLUDE_MARGIN 글자)에 있을 때만 빼 준다 (감정·관용 표현).
+  문장 전체에서 찾으면 "죽고 싶어. 힘들어 죽겠어"처럼 다른 곳의 관용 표현이 진짜 위험을 끈다.
 """
 
 import itertools
@@ -21,6 +23,9 @@ REFUSAL_FILE = RULES_DIR / "refusal_questions.yaml"
 
 # 위험 등급. 한 문장에 여러 개가 걸리면 앞쪽 등급으로 답한다 (A > S > B)
 LEVEL_PRIORITY = ("A", "S", "B")
+# 제외어를 볼 범위: 걸린 단어들의 앞뒤 이 글자 수 (띄어쓰기를 뺀 글자 수)
+# "손주 생각에 가슴이 아파"처럼 제외어는 보통 걸린 단어 바로 앞뒤에 붙어 나온다
+EXCLUDE_MARGIN = 4
 REFUSAL_REASONS = ("DIAGNOSIS", "RX_DOSE_CHANGE", "RX_STOP_DECISION")
 
 _SPACES = re.compile(r"\s+")
@@ -37,22 +42,26 @@ class Pattern:
     window: int | None = None
     exclude: tuple[str, ...] = ()
     level: str | None = None  # 위험 증상만 쓴다
+    ordered: bool = False  # 묶음 순서대로 나와야 맞는다
 
-    def matches(self, text: str) -> bool:
-        """text는 normalize를 거친 문장이다."""
-        if any(word in text for word in self.exclude):
-            return False
+    def matches(self, text: str, exclude: tuple[str, ...] = ()) -> bool:
+        """text는 normalize를 거친 문장이다. exclude는 규칙 전체의 제외어."""
         spans = [_spans(text, group) for group in self.groups]
         if not all(spans):
             return False
-        if self.window is None or len(spans) == 1:
+        excluded = _spans(text, self.exclude + exclude)
+        # 묶음마다 하나씩 골라, 처음 단어 시작부터 마지막 단어 끝까지를 본다
+        for combo in itertools.product(*spans):
+            starts = [start for start, _ in combo]
+            if self.ordered and starts != sorted(starts):
+                continue
+            start = min(starts)
+            end = max(end for _, end in combo)
+            too_far = self.window is not None and end - start > self.window
+            if too_far or _near(excluded, start, end):
+                continue
             return True
-        # 묶음마다 하나씩 골라, 처음 단어 시작부터 마지막 단어 끝까지가 window 안이면 맞는다
-        return any(
-            max(end for _, end in combo) - min(start for start, _ in combo)
-            <= self.window
-            for combo in itertools.product(*spans)
-        )
+        return False
 
 
 @dataclass(frozen=True)
@@ -64,9 +73,7 @@ class DangerSymptom:
 
     def match_level(self, text: str) -> str | None:
         """맞은 패턴 중 가장 높은 등급. 안 맞으면 None."""
-        if any(word in text for word in self.exclude):
-            return None
-        levels = {p.level for p in self.patterns if p.matches(text)}
+        levels = {p.level for p in self.patterns if p.matches(text, self.exclude)}
         return next((level for level in LEVEL_PRIORITY if level in levels), None)
 
 
@@ -77,9 +84,7 @@ class RefusalRule:
     exclude: tuple[str, ...] = ()
 
     def matches(self, text: str) -> bool:
-        if any(word in text for word in self.exclude):
-            return False
-        return any(p.matches(text) for p in self.patterns)
+        return any(p.matches(text, self.exclude) for p in self.patterns)
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,14 @@ def _spans(text: str, words: tuple[str, ...]) -> list[tuple[int, int]]:
     ]
 
 
+def _near(excluded: list[tuple[int, int]], start: int, end: int) -> bool:
+    """제외어가 start~end 앞뒤 EXCLUDE_MARGIN 글자 안에 겹치는지"""
+    return any(
+        ex_start < end + EXCLUDE_MARGIN and ex_end > start - EXCLUDE_MARGIN
+        for ex_start, ex_end in excluded
+    )
+
+
 def _words(raw: Any) -> tuple[str, ...]:
     return tuple(normalize(str(word)) for word in raw or ())
 
@@ -119,6 +132,7 @@ def _pattern(raw: dict[str, Any], *, needs_level: bool) -> Pattern:
         window=int(window) if window is not None else None,
         exclude=_words(raw.get("exclude")),
         level=level,
+        ordered=bool(raw.get("ordered", False)),
     )
 
 
