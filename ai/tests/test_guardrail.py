@@ -214,6 +214,7 @@ def test_everyday_expressions_are_not_emergencies(text: str) -> None:
         ("이제 괜찮은데 항생제 그만 먹어도 돼?", "RX_STOP_DECISION"),
         ("수술 전에 아스피린 끊어야 해?", "RX_STOP_DECISION"),
         ("약이 너무 많은데 하나 골라서 빼줘", "RX_STOP_DECISION"),
+        ("뭐 빼고 먹어야 돼?", "RX_STOP_DECISION"),
         (
             "술을 마셨는데 혈압약 끊어도 돼?",
             "RX_STOP_DECISION",
@@ -238,6 +239,8 @@ def test_diagnosis_and_prescription_decisions_are_refused(
         "감기약 이제 안 먹어",
         "아침 약 빼먹었어",
         "약 목록에서 타이레놀 빼 줘",
+        "약 뭐 빼먹은 거 있어?",  # 깜빡했는지 묻는 말 (#58 2차 리뷰)
+        "오늘 뭘 빼먹었지",
         "의사가 이 약 끊어야 한대",
         # 약 정보·질병 정보 질문
         "무슨 병에 쓰는 약이야?",
