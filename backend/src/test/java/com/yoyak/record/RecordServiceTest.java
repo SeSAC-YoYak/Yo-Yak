@@ -147,7 +147,7 @@ class RecordServiceTest {
     }
 
     @Test
-    @DisplayName("영양제를 그만둔 뒤의 날은 예정에 넣지 않고, 하루 두 번 중 한 번만 먹은 날은 못 먹은 날로 센다")
+    @DisplayName("영양제를 그만둔 뒤의 날은 예정에 넣지 않고, 하루 두 번이면 두 개로 센다")
     void supplementPlanWindowAndFrequency() {
         supplements.add(new SupplementRow(9L, "칼슘", 2, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 2)));
         take(9, LocalDate.of(2026, 12, 1), "08:40");
@@ -156,22 +156,35 @@ class RecordServiceTest {
 
         MonthlyRecordResponse response = recordService.getMonthlyRecords(USER_ID, "2026-12", NOW);
 
-        // 12/1 다 먹음, 12/2 한 번만 → 2일 중 1일 (날짜 상세의 12/2 MISSED와 같음)
-        assertThat(response.summary().supplementRate()).isEqualTo(0.5);
-        assertThat(recordService.getDayRecord(USER_ID, "2026-12-02", NOW).supplements().get(0).doseStatus())
-            .isEqualTo("MISSED");
+        // 12/1 2번 + 12/2 1번 = 4번 중 3번 (날짜 상세의 12/2 "1/2"와 같은 기준)
+        assertThat(response.summary().supplementRate()).isEqualTo(0.75);
     }
 
     @Test
-    @DisplayName("영양제: 오늘은 하루 횟수를 다 채웠을 때만 예정·복용에 넣는다")
-    void supplementTodayCountsOnlyWhenDone() {
-        LocalDate today = NOW.toLocalDate();
-        supplements.add(new SupplementRow(9L, "칼슘", 2, today, null));
-        take(9, today, "08:40");
-        assertThat(recordService.getMonthlyRecords(USER_ID, "2026-12", NOW).summary().supplementRate()).isNull();
+    @DisplayName("날짜 상세 영양제: 하루 2번 중 1번만 먹은 날은 MISSED에 먹은 횟수 1/2와 먹은 시각을 준다")
+    void daySupplementPartiallyTaken() {
+        supplements.add(new SupplementRow(9L, "칼슘", 2, LocalDate.of(2026, 12, 1), null));
+        take(9, LocalDate.of(2026, 12, 2), "08:40");
+        take(9, LocalDate.of(2026, 12, 3), "08:40");
+        take(9, LocalDate.of(2026, 12, 3), "20:10");
 
-        take(9, today, "09:10");
-        assertThat(recordService.getMonthlyRecords(USER_ID, "2026-12", NOW).summary().supplementRate()).isEqualTo(1.0);
+        DayRecordResponse.Supplement partial = recordService.getDayRecord(USER_ID, "2026-12-02", NOW).supplements().get(0);
+        assertThat(partial.doseStatus()).isEqualTo("MISSED");
+        assertThat(partial.takenCount()).isEqualTo(1);
+        assertThat(partial.plannedCount()).isEqualTo(2);
+        assertThat(partial.takenAt()).isEqualTo(OffsetDateTime.of(2026, 12, 2, 8, 40, 0, 0, KST));
+
+        DayRecordResponse.Supplement done = recordService.getDayRecord(USER_ID, "2026-12-03", NOW).supplements().get(0);
+        assertThat(done.doseStatus()).isEqualTo("TAKEN");
+        assertThat(done.takenCount()).isEqualTo(2);
+        assertThat(done.takenAt()).isEqualTo(OffsetDateTime.of(2026, 12, 3, 20, 10, 0, 0, KST));
+
+        // 오늘 1번 먹음: 아직 하루가 안 끝나서 SCHEDULED, 1/2
+        take(9, NOW.toLocalDate(), "08:40");
+        DayRecordResponse.Supplement today = recordService.getDayRecord(USER_ID, NOW.toLocalDate().toString(), NOW)
+            .supplements().get(0);
+        assertThat(today.doseStatus()).isEqualTo("SCHEDULED");
+        assertThat(today.takenCount()).isEqualTo(1);
     }
 
     @Test
@@ -266,6 +279,7 @@ class RecordServiceTest {
             .isEqualTo(OffsetDateTime.of(2026, 12, 8, 8, 40, 0, 0, KST));
         assertThat(response.supplements().get(1).doseStatus()).isEqualTo("MISSED");
         assertThat(response.supplements().get(1).takenAt()).isNull();
+        assertThat(response.supplements().get(1).takenCount()).isZero();
 
         // 오늘 아직 안 먹은 영양제는 SCHEDULED
         DayRecordResponse today = recordService.getDayRecord(USER_ID, "2026-12-16", NOW);

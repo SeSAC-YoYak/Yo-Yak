@@ -24,6 +24,13 @@ public record DayRecordResponse(
     public record Item(String displayName, String doseStatus, OffsetDateTime takenAt, String checkedVia) {
     }
 
-    public record Supplement(String displayName, String doseStatus, OffsetDateTime takenAt) {
+    // takenAt: 마지막으로 먹은 시각 (일부만 먹었어도 채움). takenCount/plannedCount: 그날 먹은 횟수/먹을 횟수
+    public record Supplement(
+        String displayName,
+        String doseStatus,
+        OffsetDateTime takenAt,
+        int takenCount,
+        int plannedCount
+    ) {
     }
 }
