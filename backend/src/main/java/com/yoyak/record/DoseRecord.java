@@ -109,4 +109,10 @@ public class DoseRecord {
         }
     }
 
+    public void markMissed() {
+        if( doseStatus == DoseStatus.REMINDING) {
+            doseStatus = DoseStatus.MISSED;
+        }
+    }
+
 }

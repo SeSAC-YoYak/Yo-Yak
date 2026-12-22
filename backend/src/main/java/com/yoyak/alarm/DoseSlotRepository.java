@@ -18,10 +18,10 @@ public interface DoseSlotRepository extends JpaRepository<DoseSlot, Long> {
 
     @Query("""
         select s.id from DoseSlot s
-        where s.nextAlarmAt <= :now and s.alarmStep < :lastStep
+        where s.nextAlarmAt <= :now
         order by s.nextAlarmAt
            """)
-    List<Long> findDueSlotIds(@Param("now") OffsetDateTime now, @Param("lastStep") int lastStep);
+    List<Long> findDueSlotIds(@Param("now") OffsetDateTime now);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from DoseSlot s where s.id = :id")
