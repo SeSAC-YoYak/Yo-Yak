@@ -64,10 +64,12 @@ URL: /ai/v1/drugs/{itemSeq}
       {
         "mtralCode": "M000001",
         "ingredientName": "아세트아미노펜",
-        "activeAmount": null,
+        "activeAmount": 500,
         "saltAmount": 500,
         "itemNameAmount": 500,
-        "unit": "mg"
+        "unit": "mg",
+        "perAmount": 1,
+        "perUnit": "정"
       }
     ],
     "info": {
@@ -94,10 +96,12 @@ URL: /ai/v1/drugs/{itemSeq}
 | etcOtc | String | Y | `ETC` / `OTC` |
 | atcCode | String | N | ATC 코드 |
 | ingredients[] | Object[] | Y | 주성분과 함량 (`drug_ingredient`). 추가 복용 계산에 씀 |
-| ingredients[].activeAmount | Number | N | 유효성분 기준 함량. 성분정보의 "○○으로서 N mg"에서만 채움. 없으면 null |
+| ingredients[].activeAmount | Number | N | 유효성분 기준 함량. 성분정보의 "○○으로서 N mg"에서 채움. 그 문구가 없고 염이 아닌 성분(성분명이 DUR 성분명과 같음)이면 `saltAmount`와 같은 값. 그 밖은 null |
 | ingredients[].saltAmount | Number | N | 염 기준 원료 함량. `drug_ingredient.amount`, 없으면 성분정보의 "분량". 둘 다 없으면 null |
 | ingredients[].itemNameAmount | Number | N | 품목명에 적힌 함량. 단일 성분 약만 채우고, 복합제는 null. 기준(유효성분·염)을 알 수 없어 합산에 쓰지 않음 |
 | ingredients[].unit | String | N | 세 값의 공통 단위. 환산할 수 있으면 `mg`로 통일 (마이크로그램·그램 → mg). 환산할 수 없는 단위(아이유 등)면 원래 단위이고, 그 단위로 맞출 수 없는 값은 null |
+| ingredients[].perAmount | Number | N | 함량의 기준 분량. 허가정보 성분정보의 '총량'에서 읽음 (예: 1정 → 1, 100mL 중 → 100). 읽을 수 없거나 총량이 여러 개인 약이면 null |
+| ingredients[].perUnit | String | N | 기준 단위. `정` / `캡슐` / `포` / `mL` / `g` / `회`. 복용량 단위(`medication.dose_unit`)와 같은 말. `회`는 '1회 4그램'처럼 1회분 기준 |
 | info.efficacy | String | N | 효능 |
 | info.usage | String | N | 용법 |
 | info.caution | String | N | 주의사항 (경고 포함) |
@@ -110,7 +114,10 @@ URL: /ai/v1/drugs/{itemSeq}
 ### 성분 함량 (12/22 결정)
 
 - `drug_ingredient.amount`는 염 기준 원료 함량이라 품목명·약봉투 함량과 다를 수 있다 (리피토정20밀리그램: 품목명 20mg, amount 21.7 / 노바스크정5밀리그람: 5mg, 6.944). 그래서 출처별로 나눠 주고, 하나로 합치지 않는다.
-- 품목명 함량도 유효성분 기준이라고 볼 수 없다. 코자정50mg처럼 품목명이 염 기준인 약이 있다 ("로사르탄으로서 45.8mg").
+- 품목명 함량도 유효성분 기준이라고 볼 수 없다. 로자딘정50mg(로사르탄칼륨)처럼 품목명이 염 기준인 약이 있다 ("로사르탄으로서 45.8mg").
+- 염이 아닌 성분에는 "○○으로서" 문구가 없다 (아세트아미노펜 1,171건 중 0건, 12/22 유지수 실측). 그래서 성분명이 DUR 성분명과 같으면 염이 아닌 것으로 보고 `activeAmount`에 `saltAmount`를 넣는다. 아세트아미노펜·이부프로펜·나프록센은 모든 행이 DUR 성분명과 같고, 로사르탄칼륨·아토르바스타틴칼슘삼수화물은 0행이다 (12/22 로컬 DB).
+- `perAmount`·`perUnit`은 허가정보 `material_name`의 '총량'을 적재할 때 읽어 `drug_ingredient`에 저장한다 (12/22 결정). 정상 약 기준 개수(1정·1포) 27,354 · 부피·무게(100mL 중) 6,113 · 1회분 651 · 그 밖 998로 약 97%를 읽을 수 있다. 한 약에 총량이 여러 개(내수용·수출용, 패치 크기별 등)면 함량이 어느 총량 기준인지 알 수 없어 null이다.
+- 복용한 성분 양 = 함량 × (복용량 ÷ `perAmount`). 복용량 단위가 `perUnit`과 다르거나 `perAmount`가 null이면 계산하지 않는다.
 - 합산·비교 방법은 DRG-02 '성분 하루 최대 용량'을 따른다.
 
 ### Status Code
@@ -134,4 +141,5 @@ URL: /ai/v1/drugs/{itemSeq}
 
 - 약 상세에서 메인 서버가 `drug`·`drug_easy_info` 테이블을 JPA로 직접 읽을지, 이 API를 부를지 (유지수). 직접 읽으면 이 API는 상담용으로만 쓴다.
 - `DRUG_NOT_FOUND` errorCode를 공통 ErrorCode에 추가 (정종일).
-- 여러 약의 같은 성분을 묶는 열쇠. 지금은 성분 이름으로 묶는다. 제품 ↔ DUR 성분(D코드) 연결(#51)이 끝나면 코드로 바꾼다.
+- 여러 약의 같은 성분을 묶는 열쇠. 제품 ↔ DUR 성분(D코드) 연결(#51)에 맞춰 D코드가 있으면 D코드, 없으면 M코드(`mtralCode`)로 묶는다. 응답에 D코드 필드를 넣을지는 추가 복용 계산 구현 때 정한다.
+- `drug_ingredient`에 `per_amount`·`per_unit` 칸 추가 (DB 변경, 정종일 확인 필요).
