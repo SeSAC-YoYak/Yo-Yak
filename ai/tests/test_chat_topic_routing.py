@@ -102,12 +102,6 @@ def test_suggested_topic_answers_that_intent() -> None:
     [
         (
             Topic.COMBINATION,
-            Intent.COMBINATION_CHECK,
-            Agent.COMBINATION,
-            {RetrievalRoute.SAFETY_CHECK, RetrievalRoute.DOCUMENT_SEARCH},
-        ),
-        (
-            Topic.COMBINATION,
             Intent.ALCOHOL_CHECK,
             Agent.COMBINATION,
             {RetrievalRoute.ALCOHOL_CAUTION},

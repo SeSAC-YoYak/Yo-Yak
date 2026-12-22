@@ -6,6 +6,8 @@ from typing import Any
 
 from app.graph.adapters.base import (
     DependencyUnavailableError,
+    DrugCandidate,
+    DrugMention,
     GuardrailResult,
     SafetyCheckOutcome,
 )
@@ -120,6 +122,33 @@ class BrokenClassifier:
         self, text: str, topic: Topic, history: list[HistoryItem]
     ) -> Intent:
         raise DependencyUnavailableError("openai")
+
+
+class FakeDrugNameExtractor:
+    def __init__(self, mentions: list[DrugMention] | None = None) -> None:
+        self.mentions = mentions or []
+        self.texts: list[str] = []
+
+    async def extract(self, text: str) -> list[DrugMention]:
+        self.texts.append(text)
+        return self.mentions
+
+
+class BrokenDrugNameExtractor:
+    async def extract(self, text: str) -> list[DrugMention]:
+        raise DependencyUnavailableError("openai")
+
+
+class FakeDrugFinder:
+    """이름마다 돌려줄 후보를 정해 둔다. 정하지 않은 이름은 빈 리스트"""
+
+    def __init__(self, results: dict[str, list[DrugCandidate]] | None = None) -> None:
+        self.results = results or {}
+        self.names: list[str] = []
+
+    async def find(self, name: str) -> list[DrugCandidate]:
+        self.names.append(name)
+        return self.results.get(name, [])
 
 
 class FakeSearcher:
