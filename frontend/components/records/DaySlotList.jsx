@@ -105,7 +105,26 @@ export function DaySlotList({ slots }) {
   );
 }
 
-// SCR-051 영양제 복용 (REC-02 supplements). 목업처럼 안 먹은 것은 '건너뜀'
+// 영양제 한 줄의 태그·설명. 하루 2번 중 1번만 먹은 날은 "1/2 복용" (REC-02 takenCount/plannedCount)
+function summarizeSupplement(supplement) {
+  const { doseStatus, takenAt, takenCount = 0, plannedCount = 1 } = supplement;
+  const takenTime = takenAt ? `${formatTime(takenAt)} 복용` : null;
+  if (doseStatus === "TAKEN") {
+    return { tone: "green", label: "복용", detail: takenTime };
+  }
+  const isScheduled = ["SCHEDULED", "REMINDING"].includes(doseStatus);
+  if (takenCount > 0) {
+    return {
+      tone: isScheduled ? "gray" : "orange",
+      label: `${takenCount}/${plannedCount} 복용`,
+      detail: [takenTime, `하루 ${plannedCount}번 중 ${takenCount}번`].filter(Boolean).join(" · "),
+    };
+  }
+  // 목업처럼 안 먹은 것은 '건너뜀'
+  return { tone: "gray", label: isScheduled ? "예정" : "건너뜀", detail: null };
+}
+
+// SCR-051 영양제 복용 (REC-02 supplements)
 export function DaySupplementList({ supplements }) {
   return (
     <Card variant="list">
@@ -113,18 +132,15 @@ export function DaySupplementList({ supplements }) {
         <span className="text-[15px] font-bold text-ink2">영양제</span>
       </CardRow>
       {supplements.map((supplement, index) => {
-        const isTaken = supplement.doseStatus === "TAKEN";
-        const isScheduled = ["SCHEDULED", "REMINDING"].includes(supplement.doseStatus);
+        const { tone, label, detail } = summarizeSupplement(supplement);
         return (
           <CardRow key={`${supplement.displayName}-${index}`}>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span>{supplement.displayName}</span>
-              {isTaken && supplement.takenAt && (
-                <span className="text-sm text-sub">{formatTime(supplement.takenAt)} 복용</span>
-              )}
+              {detail && <span className="text-sm text-sub">{detail}</span>}
             </div>
-            <Tag tone={isTaken ? "green" : "gray"} className="flex-none self-center">
-              {isTaken ? "복용" : isScheduled ? "예정" : "건너뜀"}
+            <Tag tone={tone} className="flex-none self-center">
+              {label}
             </Tag>
           </CardRow>
         );
