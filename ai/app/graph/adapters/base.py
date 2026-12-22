@@ -15,6 +15,8 @@
 | ActionPlanner | 확인 카드 payload (CHT-04와 맞춤) | 김규리 | 5주차 말로 복용 체크 |
 | QueryPlanner | 질문 분해·경로 선택 (에이전트형 RAG) | 김규리 | 12/15 |
 | IntentClassifier | 의도 분류 (clients/ Structured Outputs + prompts/) | 김규리 | 12/16 |
+| DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
+| DrugFinder | REG-10 /ai/v1/drugs/search (이름 정규화 + pg_trgm) | 유지수 | 12/23 이름 검색 이후 |
 """
 
 from dataclasses import dataclass
@@ -66,6 +68,26 @@ class SafetyCheckOutcome:
     ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
 
 
+@dataclass(frozen=True)
+class DrugMention:
+    """질문에서 찾은 약 이름 하나 (병용 확인)"""
+
+    name: str  # 사용자 문장에 쓰인 그대로
+    # 제품 이름이면 True. '감기약' 같은 종류 이름, '아세트아미노펜' 같은 성분 이름은 False
+    is_product_name: bool
+
+
+@dataclass(frozen=True)
+class DrugCandidate:
+    """REG-10 results[]중 그래프가 사용하는 값"""
+
+    item_seq: str
+    item_name: str
+    similarity: float  # 0~1, 정확 일치는 1.0
+    # REG-10 isCorrected: 오타를 보정해 찾은 결과. 응답 전체 값이라 어댑터가 결과마다 같은 값을 넣는다
+    is_corrected: bool = False
+
+
 class Masker(Protocol):
     async def mask(self, text: str) -> str: ...
 
@@ -80,6 +102,18 @@ class IntentClassifier(Protocol):
     async def classify(
         self, text: str, topic: Topic, history: list[HistoryItem]
     ) -> Intent: ...
+
+
+class DrugNameExtractor(Protocol):
+    """질문에 쓰인 약 이름만 뽑는다. 없으면 빈 리스트. itemSeq 확정은 하지 않는다."""
+
+    async def extract(self, text: str) -> list[DrugMention]: ...
+
+
+class DrugFinder(Protocol):
+    """REG-10. 이름 하나로 DB 약 후보를 찾는다 (type=ALL: 전문·일반 전체). 없으면 빈 리스트."""
+
+    async def find(self, name: str) -> list[DrugCandidate]: ...
 
 
 class DocumentSearcher(Protocol):

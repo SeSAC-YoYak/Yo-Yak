@@ -85,6 +85,8 @@ class ChatState(TypedDict, total=False):
     # 의도 분류·주제 확인, 담당 Agent
     intent: Intent
     agent: Agent
+    # 병용 확인: 질문 속 약을 DB 약으로 확정한 것 (SAF-01 candidateItemSeqs)
+    candidate_item_seqs: list[str]
     # 질문 분해 및 경로 선택, 근거
     sub_questions: list[SubQuestion]
     evidence: list[Evidence]

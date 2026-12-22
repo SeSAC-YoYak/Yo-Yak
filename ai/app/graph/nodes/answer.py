@@ -83,26 +83,40 @@ def current_item_seqs(request: ChatRequest) -> tuple[str, ...]:
     )
 
 
+def combination_item_seqs(
+    candidates: tuple[str, ...], item_seqs: tuple[str, ...]
+) -> tuple[str, ...]:
+    """병용 확인 문서 검색 범위: 확정한 약 + 먹는 약 (중복 없이, 확정한 약 먼저)"""
+    return tuple(dict.fromkeys((*candidates, *item_seqs)))
+
+
 def plan_sub_questions(
-    intent: Intent, text: str, request: ChatRequest
+    intent: Intent,
+    text: str,
+    request: ChatRequest,
+    candidates: tuple[str, ...] = (),
 ) -> list[SubQuestion]:
-    """의도별 기본 경로 (규칙). 질문 분해 결과가 없을 때와 필수 경로를 채울 때 쓴다."""
+    """의도별 기본 경로 (규칙). 질문 분해 결과가 없을 때와 필수 경로를 채울 때 쓴다.
+
+    candidates: 병용 확인에서 resolve_drug_names가 확정한 약 (SAF-01 candidateItemSeqs)
+    """
     current = current_item_seqs(request)
     match intent:
         case Intent.COMBINATION_CHECK:
             return [
-                # TODO(김규리, 4주차 병용 확인): 질문 속 약 이름 → itemSeq를 찾아 candidate에 넣는다
                 SubQuestion(
                     text,
                     RetrievalRoute.SAFETY_CHECK,
+                    candidate_item_seqs=candidates,
                     checks=COMBINATION_CHECKS,
                 ),
+                # DUR에 없는 일반의약품 조합은 설명서의 상호작용 문장으로 보완한다 (병용 확인 Agent)
                 SubQuestion(
                     text,
                     RetrievalRoute.DOCUMENT_SEARCH,
                     search_type="NAME",
                     sections=("상호작용",),
-                    item_seqs=current,
+                    item_seqs=combination_item_seqs(candidates, current),
                 ),
             ]
         case Intent.ALCOHOL_CHECK:
@@ -145,30 +159,42 @@ def plan_sub_questions(
 
 
 def apply_route_rules(
-    planned: list[SubQuestion], intent: Intent, request: ChatRequest
+    planned: list[SubQuestion],
+    intent: Intent,
+    request: ChatRequest,
+    candidates: tuple[str, ...] = (),
 ) -> list[SubQuestion]:
     """LLM이 나눈 하위 질문을 정책 범위 안으로 다시 맞춘다. LLM 출력은 그대로 믿지 않는다."""
     allowed = ALLOWED_ROUTES.get(intent, DEFAULT_ALLOWED_ROUTES)
     current = current_item_seqs(request)
+    known = set(current) | set(candidates)
     checked: list[SubQuestion] = []
     for q in planned:
         if q.route not in allowed or not q.text.strip():
             continue
-        # 먹는 약(영양제 제외)에 없는 품목기준코드는 버린다
-        item_seqs = tuple(s for s in q.item_seqs if s in current)
+        # 먹는 약(영양제 제외)과 확정한 약에 없는 품목기준코드는 버린다
+        item_seqs = tuple(s for s in q.item_seqs if s in known)
         if intent in OWN_MEDICATION_INTENTS and not item_seqs:
             item_seqs = current
+        if (
+            intent == Intent.COMBINATION_CHECK
+            and q.route == RetrievalRoute.DOCUMENT_SEARCH
+        ):
+            # 병용 확인은 확정한 약과 먹는 약의 설명서 안에서만 찾는다
+            item_seqs = combination_item_seqs(candidates, item_seqs or current)
         etc_otc = q.etc_otc
         if intent == Intent.SYMPTOM_INQUIRY and not item_seqs:
             # 정책정의서 4번: 증상 문의는 일반의약품만 안내. 먹는 약 안에서 찾는 것만 예외
             etc_otc = "OTC"
+        is_safety_check = q.route == RetrievalRoute.SAFETY_CHECK
         fixed = replace(
             q,
             item_seqs=item_seqs,
             sections=tuple(s for s in q.sections if s in SEARCH_SECTIONS),
             etc_otc=etc_otc,
-            # SAF-01 checks는 LLM이 아니라 코드가 정한다
-            checks=COMBINATION_CHECKS if q.route == RetrievalRoute.SAFETY_CHECK else (),
+            # SAF-01 후보 약과 checks는 LLM이 아니라 코드가 정한다
+            candidate_item_seqs=candidates if is_safety_check else (),
+            checks=COMBINATION_CHECKS if is_safety_check else (),
         )
         if fixed not in checked:
             checked.append(fixed)
@@ -195,7 +221,8 @@ async def plan_retrieval(
     intent = state["intent"]
     text = state["masked_content"]
     request = state["request"]
-    default = plan_sub_questions(intent, text, request)
+    candidates = tuple(state.get("candidate_item_seqs", ()))
+    default = plan_sub_questions(intent, text, request, candidates)
     try:
         planned = await runtime.context.query_planner.plan(text, intent, request)
     except DependencyUnavailableError:
@@ -206,7 +233,7 @@ async def plan_retrieval(
             intent.value,
         )
         return {"sub_questions": default}
-    checked = apply_route_rules(planned, intent, request)
+    checked = apply_route_rules(planned, intent, request, candidates)
     if not checked:
         return {"sub_questions": default}
     # 필수 경로를 앞에 붙인 뒤에 자르므로 필수 경로는 잘리지 않는다
@@ -243,10 +270,13 @@ async def _retrieve_one(
             # SAF-01 candidateItemSeqs는 1개 이상
             if not sub_question.candidate_item_seqs:
                 return SafetyCheckOutcome()
+            candidates = list(sub_question.candidate_item_seqs)
+            # 먹는 약을 물으면 후보와 먹는 약 양쪽에 들어가 자기 자신과 같은 성분으로 잡힌다
+            current = [s for s in current_item_seqs(request) if s not in candidates]
             return await deps.safety_checker.check(
                 request.context.profile,
-                list(current_item_seqs(request)),
-                list(sub_question.candidate_item_seqs),
+                current,
+                candidates,
                 list(sub_question.checks),
             )
         case RetrievalRoute.ALCOHOL_CAUTION:
