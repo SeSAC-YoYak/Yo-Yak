@@ -182,7 +182,7 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 | `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
 | `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
 | `(:Drug {itemSeq, itemName, etcOtc, atcCode, mtralCodes})` | `drug` 중 `permit_status = '정상'` 한 행. `mtralCodes`는 `drug_ingredient` M코드 목록(없으면 `[]`) | 35,179 (12/22) |
-| `(:Drug)-[:CONTAINS]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나 | 29,127 (약 22,501) |
+| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 29,127 (약 22,501) |
 
 - 제약조건: `Ingredient.code`, `Series.name`, `Drug.itemSeq` UNIQUE (Community는 UNIQUE만 지원).
 - 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
@@ -208,6 +208,11 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
   - D코드 여러 개에 이어지는 M코드 24개: 한 약 성분이 `CONTAINS` 여러 개가 된다.
 - 이슈 #51 본문의 26,850은 허가 상태를 거르기 전 수이고, '정상'만 넣으면 22,501이다.
 - 허가 상태가 '정상'에서 바뀐 약은 다시 적재할 때 노드째 지운다.
+- AI 서버 조회 (`ai/app/retrieval/dur_graph.py`):
+  - `find_contraindications_by_items`: 서로 다른 두 약 사이의 병용금기만 찾는다. 한 약 안의 성분끼리는 경고하지 않는다 (12/22 실측으로는 그런 약이 0개).
+  - `find_duplicate_ingredients`: 겹치는 D코드와, D코드로 이어지지 않으면서 겹치는 M코드를 함께 돌려준다. M코드 성분명은 그래프에 없어 `drug_ingredient`에서 찾는다.
+  - 그래프에 없는 약은 `DRUG_NOT_FOUND`, 성분 행이 없는 약은 `NO_INGREDIENT_DATA`로 돌려준다. 허가 상태가 '정상'이 아닌 약도 그래프에 없어 `DRUG_NOT_FOUND`가 된다.
+- 12/22 확인: 시드 약 5개와 평가용 약봉투 11묶음에서는 금기·중복 0건. 평가용 40개 전체로는 같은 성분 중복 4건 (리피토정20·40밀리그램, 울트라셋정·타이레놀정500·타이레놀8시간이알서방정의 아세트아미노펜). 평가용 약 3개(200410869·200700634·202502560)는 성분 행이 없어 `NO_INGREDIENT_DATA`.
 
 ## 12/11 결정 반영
 

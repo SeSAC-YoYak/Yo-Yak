@@ -12,8 +12,9 @@ data/load 폴더에서 실행 (PostgreSQL에 load_drug.py·load_dur.py 적재가
         dur_rule 병용금기 한 행 = 관계 하나. 방향은 원본(ingredient_code → partner_ingredient_code) 그대로
     (:Drug {itemSeq, itemName, etcOtc, atcCode, mtralCodes})          허가 상태 '정상'인 drug 한 행, itemSeq UNIQUE
         mtralCodes는 drug_ingredient의 M코드 목록 (없으면 []). DUR 성분과 이어지지 않는 약도 노드를 만든다
-    (:Drug)-[:CONTAINS]->(:Ingredient)
-        drug_ingredient의 M코드를 dur_ingredient_map으로 D코드에 이은 것. 약·성분 쌍마다 하나
+    (:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)
+        drug_ingredient의 M코드를 dur_ingredient_map으로 D코드에 이은 것. 약·성분 쌍마다 하나.
+        mtralCodes는 이 D코드로 이어진 그 약의 M코드들 (염이 다른 M코드 둘이 한 D코드로 갈 수 있음)
 
 같은 성분 중복은 둘 다 본다 (12/22): D코드가 있으면 CONTAINS로 염·표기 차이까지 묶고,
 없으면 mtralCodes로 비교한다. M코드만 쓰면 염만 다른 같은 성분을 놓치고(D코드 하나에 M코드 여럿인 경우 444개),
@@ -87,15 +88,18 @@ GROUP BY d.item_seq
 ORDER BY d.item_seq
 """
 
-# 한 약의 M코드 둘이 같은 D코드로 이어질 수 있어 DISTINCT로 쌍을 하나로 만든다.
+# 한 약의 M코드 둘이 같은 D코드로 이어질 수 있어 약·D코드로 묶고 M코드는 배열로 모은다.
+# 같은 성분 중복을 볼 때 D코드로 이미 비교된 M코드를 M코드 쪽에서 다시 세지 않으려고 M코드를 남긴다.
 # Drug 노드가 없는 약(정상 아님)의 행은 MATCH에서 조용히 빠지므로 여기서 같은 조건으로 거른다
 CONTAINS_SQL = """
-SELECT DISTINCT i.item_seq AS "itemSeq",
-       m.ingredient_code AS "ingredientCode"
+SELECT i.item_seq AS "itemSeq",
+       m.ingredient_code AS "ingredientCode",
+       array_agg(DISTINCT i.mtral_code ORDER BY i.mtral_code) AS "mtralCodes"
 FROM drug_ingredient i
 JOIN dur_ingredient_map m USING (mtral_code)
 JOIN drug d USING (item_seq)
 WHERE d.permit_status = '정상'
+GROUP BY i.item_seq, m.ingredient_code
 ORDER BY "itemSeq", "ingredientCode"
 """
 
@@ -199,7 +203,7 @@ CONTAINS_QUERY = """
 UNWIND $rows AS row
 MATCH (d:Drug {itemSeq: row.itemSeq})
 MATCH (i:Ingredient {code: row.ingredientCode})
-CREATE (d)-[:CONTAINS]->(i)
+CREATE (d)-[:CONTAINS {mtralCodes: row.mtralCodes}]->(i)
 """
 
 DELETE_EMPTY_SERIES_QUERY = """
