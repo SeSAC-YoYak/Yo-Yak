@@ -29,7 +29,6 @@ import java.time.OffsetDateTime;
 public class Alarm {
 
     private static final int FIRST_STEP = 1;
-    private static final int LAST_STEP = 4;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -81,7 +80,7 @@ public class Alarm {
     private OffsetDateTime createdAt;
 
     public static Alarm dose(DoseSlot doseSlot, int alarmStep, OffsetDateTime deliverAt) {
-        if (alarmStep < FIRST_STEP || alarmStep > LAST_STEP) {
+        if (alarmStep < FIRST_STEP || alarmStep > DoseSlot.LAST_ALARM_STEP) {
             throw new IllegalArgumentException("복용 알림 단계는 1~4입니다: " + alarmStep);
         }
         Alarm alarm = new Alarm();

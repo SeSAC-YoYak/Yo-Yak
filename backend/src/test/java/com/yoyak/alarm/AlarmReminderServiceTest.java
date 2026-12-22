@@ -193,6 +193,33 @@ class AlarmReminderServiceTest {
         assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
     }
 
+    @Test
+    @DisplayName("미복용 처리 시각(14:15)이 지난 16:00에 처음 처리하면 지난 알림은 만들지 않고 4단계·다음 14:15로 맞춘다")
+    void pastMissedTime() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+
+        processAt(at(16, 0));
+
+        assertSlot(4, at(14, 15));
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.REMINDING);
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("3단계까지 보낸 뒤 밀려서 14:20에 처리하면 4단계 알림은 만들지 않는다")
+    void pastMissedTimeAfterSomeSteps() {
+        addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        processAt(at(13, 0));
+        processAt(at(13, 15));
+        processAt(at(13, 30));
+
+        processAt(at(14, 20));
+
+        assertSlot(4, at(14, 15));
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId()))
+            .extracting(Alarm::getAlarmStep).containsExactlyInAnyOrder(1, 2, 3);
+    }
+
     // "지금"을 정해서 서비스를 부른다. 같은 테스트 트랜잭션 안에서 돈다
     private void processAt(OffsetDateTime now) {
         Clock clock = Clock.fixed(now.toInstant(), ClockConfig.KST);

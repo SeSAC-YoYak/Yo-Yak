@@ -33,7 +33,7 @@ public class AlarmReminderService {
     // 회차 하나 = 트랜잭션 하나. 알림 저장, 기록 상태, 회차 단계·시각이 함께 저장되거나 함께 취소된다
     @Transactional
     public void process(Long doseSlotId) {
-        DoseSlot doseSlot = doseSlotRepository.findById(doseSlotId).orElse(null);
+        DoseSlot doseSlot = doseSlotRepository.findByIdForUpdate(doseSlotId).orElse(null);
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (doseSlot == null || !isDue(doseSlot, now)) {
             return;
@@ -56,8 +56,10 @@ public class AlarmReminderService {
         }
         AlarmStep alarmStep = dueStep.get();
 
+        boolean isPastMissedTime = !now.isBefore(alarmStepPolicy.missedAt(doseSlot.getScheduledAt()));
+
         // 정책정의서 3번 (12/11): 알림을 끄면 알림만 멈추고 단계·상태는 켰을 때와 같이 진행한다
-        if (doseSlot.getDeviceUser().isAlarmEnabled()) {
+        if (doseSlot.getDeviceUser().isAlarmEnabled() && !isPastMissedTime) {
             alarmRepository.save(Alarm.dose(doseSlot, alarmStep.step(), alarmStep.deliverAt()));
         }
         untaken.forEach(DoseRecord::startReminding);

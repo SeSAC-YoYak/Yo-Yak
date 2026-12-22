@@ -62,6 +62,12 @@ class AlarmStepPolicyTest {
             .isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    @DisplayName("미복용 처리 시각은 첫 알림 + 75분 (13:00 → 14:15)")
+    void missedAt() {
+        assertThat(policy.missedAt(SCHEDULED_AT)).isEqualTo(at(14, 15));
+    }
+
     private static void assertStep(Optional<AlarmStep> actual, int step,
                                    OffsetDateTime deliverAt, OffsetDateTime nextAlarmAt) {
         assertThat(actual).contains(new AlarmStep(step, deliverAt, nextAlarmAt));

@@ -41,7 +41,9 @@ import org.hibernate.type.SqlTypes;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class DoseSlot {
 
-    private static final int LAST_ALARM_STEP = 4;
+    // 정책정의서 3번·9번: 첫 알림 + 0·15·30·60분(마지막) = 4단계. schema.sql CHECK (alarm_step BETWEEN 0 AND 4)
+    // 단계 수가 바뀌면 이 값과 app.alarm.reminder-minutes, schema.sql CHECK를 같이 바꾼다
+    public static final int LAST_ALARM_STEP = 4;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
