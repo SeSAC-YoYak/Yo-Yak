@@ -1,6 +1,6 @@
 # DRG-02
 
-> 원본: 노션 'DRG-02' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRG-02' 페이지 · 2026-12-22 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /ai/v1/drugs/{itemSeq}/dosage-limits
@@ -72,7 +72,17 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
     },
     "limits": [],
     "ingredientDailyMax": [
-      { "ingredientName": "아세트아미노펜", "maxDailyQty": "4g", "sourceName": "식약처 DUR 성분정보(용량주의)" }
+      {
+        "ingredientName": "아세트아미노펜",
+        "maxDailyQty": "아세트아미노펜 4,000밀리그램",
+        "maxAmount": 4000,
+        "maxUnit": "mg",
+        "basis": "ACTIVE",
+        "period": "DAY",
+        "condition": null,
+        "formName": "정제",
+        "sourceName": "식약처 DUR 성분정보(용량주의)"
+      }
     ]
   }
 }
@@ -89,8 +99,37 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 | applied.limitSource | String | Y | `DUR_CAPACITY` / `UD_DOC` / `CALCULATED` |
 | applied.sourceText | String | N | 근거 원문 |
 | limits[] | Object[] | Y | `age`가 없을 때 나이별 범위 전체 (`applied`와 같은 구조) |
-| ingredientDailyMax[] | Object[] | Y | 성분 기준 하루 최대 용량 (DUR 용량주의). 같은 성분 합산 비교에 씀 |
+| ingredientDailyMax[] | Object[] | Y | 성분 기준 하루 최대 용량 (DUR 용량주의). 같은 성분 합산 비교에 씀. 복합제 규칙은 성분별로 항목을 나눠 줌 |
+| ingredientDailyMax[].maxDailyQty | String | N | DUR 원문 (MAX_QTY) |
+| ingredientDailyMax[].maxAmount | Number | N | 최대량 숫자. 숫자 하나로 만들 수 없으면 null (판정에 쓰지 않음) |
+| ingredientDailyMax[].maxUnit | String | N | 단위. 마이크로그램·그램은 `mg`로 환산. 아이유·메가베크렐 등은 원래 단위 |
+| ingredientDailyMax[].basis | String | Y | `SALT`(염 이름으로 적힘) / `ACTIVE`(유효성분 이름으로 적힘) / `UNKNOWN`(숫자만 있음) |
+| ingredientDailyMax[].period | String | Y | `DAY` / `WEEK`(주1회 등). WEEK는 하루 합계 비교에 쓰지 않음 |
+| ingredientDailyMax[].condition | String | N | 적용 조건 원문 ("고령자", "남성", "조현병" 등). 있으면 판정에 쓰지 않고 '확인 필요' |
+| ingredientDailyMax[].formName | String | N | 규칙의 제형 원문. 서버가 이 약의 제형에 맞는 규칙만 내림 |
 - 앱은 용량을 정해주지 않고 허가 정보만 보여준다. 범위를 넘는 선택을 막는 것(`DOSAGE_LIMIT_EXCEEDED`)은 메인 서버가 이 값으로 검사한다.
+
+### 성분 하루 최대 용량 (12/22 결정)
+
+**MAX_QTY 나누기** (DUR 용량주의 632건, 12/22 로컬 DB)
+
+| 형태 | 건수 | 처리 |
+| --- | --- | --- |
+| 성분명 + 숫자 + 단위 하나 (`독세핀 6밀리그램`) | 543 | maxAmount·maxUnit으로 나눔 |
+| 복합제 `/` (`캅토프릴 100 밀리그램/히드로클로로티아지드 50밀리그램`) | 55 | 성분별 항목으로 나눔. 성분을 알 수 없는 `N/N/N`은 null |
+| 주 단위 (`둘라글루타이드 주1회 1.5밀리그램`) | 7 | `period: WEEK` |
+| 조건 괄호 (`(고령자)멕사졸람 1.5밀리그램`) | 4 | `condition`에 원문. `(18F)`·`(미분화)`는 성분 이름의 일부라 조건 아님 |
+| 값 없음·"비고 참고"·그 밖 | 23 | maxAmount null |
+
+**제형별 규칙**: 같은 성분인데 제형에 따라 값이 다른 단일제가 24개 있다 (플레카이니드 정제 400 / 주사 600). 서버가 이 약의 제형에 맞는 규칙만 내린다. `drug`에 제형 칸이 없어 품목명(정·캡슐·주 등)으로 맞추고, 맞출 수 없으면 그 성분의 maxAmount는 null이다.
+
+**추가 복용 판정** (DRG-01 성분 함량과 함께 쓸 때, 12/21·12/22 결정)
+
+- 오늘 먹은 약과 더 먹으려는 약의 같은 성분을 더해 비교한다. 판정은 확실히 말할 수 있는 만큼만 하고 추정하지 않는다.
+- `basis`가 `SALT`면 `saltAmount` 합계, `ACTIVE`면 `activeAmount` 합계를 최대량과 비교한다.
+- `UNKNOWN`이면: 염 합계 ≤ 최대량이면 '초과 아님', 유효성분 합계 > 최대량이면 '초과', 그 밖은 '확인 필요'. (염 함량 ≥ 유효성분 함량이라 어느 기준이든 맞는 판정)
+- 더하는 약 중 하나라도 필요한 값이 null이면 그 기준의 합계는 쓰지 않는다. 단위가 서로 다르고 환산할 수 없어도 같다.
+- `maxAmount`가 null이거나, `period`가 `WEEK`이거나, `condition`이 있으면 '확인 필요'.
 
 ### Status Code
 
@@ -113,3 +152,5 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 
 - (12/9 결정) 용법 범위를 만들지 못한 일반의약품은 등록하지 않는다. 보호자 대신 등록·상담 등록도 같다.
 - 처방약도 이 API로 하루 최대 용량을 볼지. 지금은 추가 복용 계산에서 처방약 용량은 판단하지 않는다.
+- 조건이 붙은 규칙 중 "(고령자)"는 나이로 적용 여부를 정할 수 있다. 지금은 4건뿐이라 모두 '확인 필요'로 둔다.
+- 품목명으로 제형을 맞추는 규칙은 구현하면서 건수를 확인해 여기 적는다.

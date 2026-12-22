@@ -1,6 +1,6 @@
 # DRG-01
 
-> 원본: 노션 'DRG-01' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRG-01' 페이지 · 2026-12-22 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /ai/v1/drugs/{itemSeq}
@@ -24,7 +24,7 @@ URL: /ai/v1/drugs/{itemSeq}
 | 호출 시점 | 약 상세에 들어갈 때, 상담에서 특정 약 정보가 필요할 때 |
 | 인증 | 서버 간 호출 |
 | 관련 요구사항 | REQ-045, REQ-039, REQ-031, REQ-072 |
-| 설명 | 품목기준코드 하나의 허가 정보, 성분·함량, 효능·용법·주의사항 문서를 돌려준다. 일반의약품은 e약은요, 처방약은 허가정보 상세 문서를 쓰고 출처를 함께 준다. |
+| 설명 | 품목기준코드 하나의 허가 정보, 성분·함량, 효능·용법·주의사항 문서를 돌려준다. 일반의약품은 e약은요, 처방약은 허가정보 상세 문서를 쓰고 출처를 함께 준다. 성분 함량은 출처별 세 값으로 나눠 준다 (12/22 결정, 아래 '성분 함량'). |
 
 ### Request Header
 
@@ -61,7 +61,14 @@ URL: /ai/v1/drugs/{itemSeq}
     "etcOtc": "OTC",
     "atcCode": "N02BE01",
     "ingredients": [
-      { "mtralCode": "M000001", "ingredientName": "아세트아미노펜", "amount": 500, "unit": "mg" }
+      {
+        "mtralCode": "M000001",
+        "ingredientName": "아세트아미노펜",
+        "activeAmount": null,
+        "saltAmount": 500,
+        "itemNameAmount": 500,
+        "unit": "mg"
+      }
     ],
     "info": {
       "efficacy": "이 약은 두통, 치통, 발열 등에 사용합니다.",
@@ -87,6 +94,10 @@ URL: /ai/v1/drugs/{itemSeq}
 | etcOtc | String | Y | `ETC` / `OTC` |
 | atcCode | String | N | ATC 코드 |
 | ingredients[] | Object[] | Y | 주성분과 함량 (`drug_ingredient`). 추가 복용 계산에 씀 |
+| ingredients[].activeAmount | Number | N | 유효성분 기준 함량. 성분정보의 "○○으로서 N mg"에서만 채움. 없으면 null |
+| ingredients[].saltAmount | Number | N | 염 기준 원료 함량. `drug_ingredient.amount`, 없으면 성분정보의 "분량". 둘 다 없으면 null |
+| ingredients[].itemNameAmount | Number | N | 품목명에 적힌 함량. 단일 성분 약만 채우고, 복합제는 null. 기준(유효성분·염)을 알 수 없어 합산에 쓰지 않음 |
+| ingredients[].unit | String | N | 세 값의 공통 단위. 환산할 수 있으면 `mg`로 통일 (마이크로그램·그램 → mg). 환산할 수 없는 단위(아이유 등)면 원래 단위이고, 그 단위로 맞출 수 없는 값은 null |
 | info.efficacy | String | N | 효능 |
 | info.usage | String | N | 용법 |
 | info.caution | String | N | 주의사항 (경고 포함) |
@@ -95,6 +106,12 @@ URL: /ai/v1/drugs/{itemSeq}
 | source.sourceType | String | Y | `EASY` (일반의약품) / `PERMIT` (처방약, 허가정보 상세 문서) |
 | source.sourceName | String | Y | 출처 이름. 약 상세에 그대로 표시 |
 | source.updatedDate | String (date) | N | 원본 수정일 |
+
+### 성분 함량 (12/22 결정)
+
+- `drug_ingredient.amount`는 염 기준 원료 함량이라 품목명·약봉투 함량과 다를 수 있다 (리피토정20밀리그램: 품목명 20mg, amount 21.7 / 노바스크정5밀리그람: 5mg, 6.944). 그래서 출처별로 나눠 주고, 하나로 합치지 않는다.
+- 품목명 함량도 유효성분 기준이라고 볼 수 없다. 코자정50mg처럼 품목명이 염 기준인 약이 있다 ("로사르탄으로서 45.8mg").
+- 합산·비교 방법은 DRG-02 '성분 하루 최대 용량'을 따른다.
 
 ### Status Code
 
@@ -117,3 +134,4 @@ URL: /ai/v1/drugs/{itemSeq}
 
 - 약 상세에서 메인 서버가 `drug`·`drug_easy_info` 테이블을 JPA로 직접 읽을지, 이 API를 부를지 (유지수). 직접 읽으면 이 API는 상담용으로만 쓴다.
 - `DRUG_NOT_FOUND` errorCode를 공통 ErrorCode에 추가 (정종일).
+- 여러 약의 같은 성분을 묶는 열쇠. 지금은 성분 이름으로 묶는다. 제품 ↔ DUR 성분(D코드) 연결(#51)이 끝나면 코드로 바꾼다.
