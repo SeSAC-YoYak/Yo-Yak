@@ -120,18 +120,22 @@ async def test_required_route_is_kept_when_planner_misses_it() -> None:
     planner = FakeQueryPlanner(
         [
             SubQuestion(
-                "하루 최대 몇 알", RetrievalRoute.DOCUMENT_SEARCH, sections=("용법",)
+                "술과 같이 먹을 때 주의",
+                RetrievalRoute.DOCUMENT_SEARCH,
+                sections=("주의",),
             )
         ]
     )
     deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.EXTRA_DOSE_CHECK),
+        intent_classifier=FakeClassifier(Intent.ALCOHOL_CHECK),
         query_planner=planner,
     )
-    state = await run(make_request(Topic.EXTRA_DOSE, "감기약 하나 더 먹어도 돼?"), deps)
+    state = await run(
+        make_request(Topic.COMBINATION, "감기약 먹는데 술 마셔도 돼?"), deps
+    )
 
     assert [q.route for q in state["sub_questions"]] == [
-        RetrievalRoute.MY_RECORD,
+        RetrievalRoute.ALCOHOL_CAUTION,
         RetrievalRoute.DOCUMENT_SEARCH,
     ]
     # 먹는 약 안에서만 찾는 의도라 약을 못 골라도 먹는 약 전체로 찾는다
@@ -142,19 +146,21 @@ async def test_required_route_is_kept_when_planner_misses_it() -> None:
 async def test_sub_questions_are_capped_after_required_route_is_added() -> None:
     planner = FakeQueryPlanner(
         [
-            SubQuestion(f"질문 {i}", RetrievalRoute.DOCUMENT_SEARCH, sections=("용법",))
+            SubQuestion(f"질문 {i}", RetrievalRoute.DOCUMENT_SEARCH, sections=("주의",))
             for i in range(MAX_SUB_QUESTIONS)
         ]
     )
     deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.EXTRA_DOSE_CHECK),
+        intent_classifier=FakeClassifier(Intent.ALCOHOL_CHECK),
         query_planner=planner,
     )
-    state = await run(make_request(Topic.EXTRA_DOSE, "감기약 하나 더 먹어도 돼?"), deps)
+    state = await run(
+        make_request(Topic.COMBINATION, "감기약 먹는데 술 마셔도 돼?"), deps
+    )
 
     routes = [q.route for q in state["sub_questions"]]
     assert len(routes) == MAX_SUB_QUESTIONS
-    assert routes[0] == RetrievalRoute.MY_RECORD
+    assert routes[0] == RetrievalRoute.ALCOHOL_CAUTION
 
 
 @pytest.mark.asyncio

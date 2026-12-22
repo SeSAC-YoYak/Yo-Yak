@@ -281,30 +281,6 @@ async def test_alcohol_question_checks_current_medicines_without_supplements() -
 
 
 @pytest.mark.asyncio
-async def test_extra_dose_uses_today_records_as_evidence() -> None:
-    today = [
-        {
-            "doseRecordId": 9020,
-            "medicationId": 31,
-            "slotId": 88,
-            "slotType": "LUNCH",
-            "doseStatus": "TAKEN",
-            "takenAt": "2026-12-21T13:05:00+09:00",
-            "doseAmount": 1,
-            "doseUnit": "정",
-        }
-    ]
-    deps = make_deps(intent_classifier=FakeClassifier(Intent.EXTRA_DOSE_CHECK))
-    state = await run(
-        make_request(Topic.EXTRA_DOSE, "하나 더 먹어도 돼?", todayDoses=today), deps
-    )
-
-    assert [e.evidence_id for e in state["evidence"]] == ["REC:9020"]
-    assert state["content"].startswith("오늘 ○○정 1정 복용 기록이 있어요.")
-    assert state["sources"] == []
-
-
-@pytest.mark.asyncio
 async def test_default_stub_deps_run_to_the_end() -> None:
     state = await run(make_request(Topic.COMBINATION, "같이 먹어도 돼?"), ChatDeps())
 
