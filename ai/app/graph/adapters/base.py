@@ -17,9 +17,12 @@
 | IntentClassifier | 의도 분류 (clients/ Structured Outputs + prompts/) | 김규리 | 12/16 |
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
 | DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
+| DosageLimitFinder | DRG-02 /ai/v1/drugs/{itemSeq}/dosage-limits | 한수민 | DRG-02 구현 이후 |
+| IngredientFinder | DRG-01 /ai/v1/drugs/{itemSeq} ingredients | 한수민 | DRG-01 구현 이후 |
 """
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Protocol
 
 # 정의는 core/exceptions.py에 있다. 기존 import 경로를 유지하려고 여기서도 내보낸다.
@@ -90,6 +93,65 @@ class DrugCandidate:
     etc_otc: str | None = None
 
 
+@dataclass(frozen=True)
+class IngredientAmount:
+    """DRG-01 ingredients[] 하나. perAmount perUnit(1정, 100mL 등)에 든 양을 출처별로 받는다 (12/22 결정)
+
+    itemNameAmount는 기준을 알 수 없어 합산에 쓰지 않으므로 받지 않는다.
+    """
+
+    # mtralCode. 여러 약의 같은 성분은 이 코드로 묶는다 (DRG-01, D코드가 생기면 D코드)
+    ingredient_code: str
+    ingredient_name: str  # DUR 규칙(ingredientDailyMax)과는 이 이름으로 맞춘다
+    # 유효성분 기준. 염이 아닌 성분(성분명 = DUR 성분명)은 saltAmount와 같은 값
+    active_amount: float | None
+    salt_amount: float | None  # 염 기준 원료 함량
+    unit: str | None  # 두 값의 공통 단위. 환산할 수 있으면 mg
+    per_amount: float | None  # 함량의 기준 분량 (1정 → 1, 100mL 중 → 100)
+    per_unit: str | None  # 정 / 캡슐 / 포 / mL / g / 회. 복용량 단위와 같은 말
+
+
+class MaxBasis(str, Enum):
+    """DRG-02 ingredientDailyMax[].basis: 최대량이 어느 함량 기준으로 적혔는지"""
+
+    SALT = "SALT"
+    ACTIVE = "ACTIVE"
+    UNKNOWN = "UNKNOWN"
+
+
+class MaxPeriod(str, Enum):
+    DAY = "DAY"
+    WEEK = "WEEK"
+
+
+@dataclass(frozen=True)
+class IngredientDailyMax:
+    """DRG-02 ingredientDailyMax[] 하나 (DUR 용량주의). 복합제 규칙은 성분별로 나눠 온다"""
+
+    ingredient_name: str
+    max_daily_qty: str | None  # DUR 원문 (MAX_QTY)
+    max_amount: float | None  # 숫자 하나로 만들 수 없으면 None
+    max_unit: str | None  # 환산할 수 있으면 mg
+    basis: MaxBasis
+    period: MaxPeriod
+    condition: str | None  # 적용 조건 원문 ('고령자' 등)
+    source_name: str
+
+
+@dataclass(frozen=True)
+class DosageLimit:
+    """DRG-02 data 중 추가 복용 계산에 쓰는 값. 범위 값은 나이에 맞는 applied에서 가져온다"""
+
+    item_seq: str
+    item_name: str
+    dose_unit: str | None = None  # applied.doseUnit (정 / 캡슐 / 포 / mL)
+    dose_max: float | None = None  # applied.doseMax: 1회 최대량
+    daily_max: float | None = None  # applied.dailyMax
+    daily_max_unit: str | None = None
+    limit_source: str | None = None  # DUR_CAPACITY / UD_DOC / CALCULATED
+    ingredient_daily_max: tuple[IngredientDailyMax, ...] = ()
+
+
 class Masker(Protocol):
     async def mask(self, text: str) -> str: ...
 
@@ -116,6 +178,18 @@ class DrugFinder(Protocol):
     """REG-10. 이름 하나로 DB 약 후보를 찾는다 (type=ALL: 전문·일반 전체). 없으면 빈 리스트."""
 
     async def find(self, name: str) -> list[DrugCandidate]: ...
+
+
+class DosageLimitFinder(Protocol):
+    """DRG-02. 나이에 맞는 허가 용법과 하루 최대 용량. DB에 없는 약이면 None"""
+
+    async def find(self, item_seq: str, age: int | None) -> DosageLimit | None: ...
+
+
+class IngredientFinder(Protocol):
+    """DRG-01 ingredients. 약마다 주성분과 함량. 모르는 약은 결과에서 뺀다"""
+
+    async def find(self, item_seqs: list[str]) -> dict[str, list[IngredientAmount]]: ...
 
 
 class DocumentSearcher(Protocol):

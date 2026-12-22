@@ -12,9 +12,11 @@ from app.graph.adapters.base import (
     AlcoholCautionFinder,
     AnswerWriter,
     DocumentSearcher,
+    DosageLimitFinder,
     DrugFinder,
     DrugNameExtractor,
     Guardrail,
+    IngredientFinder,
     IntentClassifier,
     Masker,
     QueryPlanner,
@@ -24,7 +26,9 @@ from app.graph.adapters.base import (
 from app.graph.adapters.stubs import (
     EmptyAlcoholCautionFinder,
     EmptyDocumentSearcher,
+    EmptyDosageLimitFinder,
     EmptyDrugFinder,
+    EmptyIngredientFinder,
     EmptySafetyChecker,
     EvidenceEchoAnswerWriter,
     NoActionPlanner,
@@ -46,6 +50,10 @@ class ChatDeps:
     )
     drug_name_extractor: DrugNameExtractor = field(default_factory=NoDrugNameExtractor)
     drug_finder: DrugFinder = field(default_factory=EmptyDrugFinder)
+    dosage_limit_finder: DosageLimitFinder = field(
+        default_factory=EmptyDosageLimitFinder
+    )
+    ingredient_finder: IngredientFinder = field(default_factory=EmptyIngredientFinder)
     document_searcher: DocumentSearcher = field(default_factory=EmptyDocumentSearcher)
     safety_checker: SafetyChecker = field(default_factory=EmptySafetyChecker)
     alcohol_caution_finder: AlcoholCautionFinder = field(
