@@ -4,7 +4,8 @@
 - 띄어쓰기를 빼고 비교한다. 70대 사용자는 "죽고싶어", "숨쉬기"처럼 붙여 쓰는 일이 많다.
 - all_of의 묶음마다 단어가 하나씩 있어야 맞는다. window가 있으면 그 단어들이 window 글자 안에 모여 있어야 한다.
 - near가 있으면 첫째·둘째 묶음 단어 사이가 near 글자 이하여야 맞는다
-  ("약을 한꺼번에 먹었어"는 잡고 "술 많이 먹었는데 약…", "약 먹고 밥을 많이 먹었어"는 안 잡음).
+  ("약을 실수로 많이 먹었어"는 잡고 "약 먹고 밥을 많이 먹었어"는 안 잡음).
+- ordered가 있으면 묶음 순서대로 나와야 맞는다 ("과자를 많이 먹었는데 약…"은 안 잡음).
 - exclude 단어는 걸린 단어 근처(앞뒤 EXCLUDE_MARGIN 글자)에 있을 때만 빼 준다 (감정·관용 표현).
   문장 전체에서 찾으면 "죽고 싶어. 힘들어 죽겠어"처럼 다른 곳의 관용 표현이 진짜 위험을 끈다.
 - overlap_exclude 단어는 걸린 단어와 겹칠 때만 그 자리를 빼 준다 ("발목이"의 '목', "두통약"의 '두통').
@@ -46,6 +47,7 @@ class Pattern:
     exclude: tuple[str, ...] = ()
     level: str | None = None  # 위험 증상만 쓴다
     near: int | None = None  # 첫째·둘째 묶음 단어 사이 최대 글자 수
+    ordered: bool = False  # 묶음 순서대로 나와야 맞는다
     overlap_exclude: tuple[str, ...] = ()
 
     def matches(
@@ -67,7 +69,10 @@ class Pattern:
         for combo in itertools.product(*spans):
             if self.near is not None and _gap(combo[0], combo[1]) > self.near:
                 continue
-            start = min(start for start, _ in combo)
+            starts = [start for start, _ in combo]
+            if self.ordered and starts != sorted(starts):
+                continue
+            start = min(starts)
             end = max(end for _, end in combo)
             too_far = self.window is not None and end - start > self.window
             if too_far or _near(excluded, start, end):
@@ -164,6 +169,7 @@ def _pattern(raw: dict[str, Any], *, needs_level: bool) -> Pattern:
         exclude=_words(raw.get("exclude")),
         level=level,
         near=int(near) if near is not None else None,
+        ordered=bool(raw.get("ordered", False)),
         overlap_exclude=_words(raw.get("overlap_exclude")),
     )
 
