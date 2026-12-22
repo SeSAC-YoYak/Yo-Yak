@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 // REC-01·02 본인의 복용 기록 (SCR-050 캘린더, SCR-051 날짜 상세).
 // 계산 기준 (정책정의서 6번, 12/9 결정): 시간이 지난 회차(예정 시각이 지난 회차)만 색과 복용률에 넣는다.
 // 날짜 색은 약(처방약·일반의약품) 기준이고, 영양제 복용률은 따로 계산한다.
+// 약 복용률은 회차 기준이다 (보호자 주간 복용률 GDN-06과 같은 단위, PR #70 리뷰).
 // 영양제는 회차가 없어서, 예정 = 먹는 기간의 날마다 하루 횟수, 복용 = 그날 '먹었음' 기록 수로 센다.
 // 오늘은 하루가 끝나지 않았으므로 먹은 만큼만 예정에 넣는다 (안 먹었다고 복용률이 내려가지 않게).
 @Service
@@ -155,13 +156,18 @@ public class RecordService {
         return taken == 0 ? "NOT_TAKEN" : "PARTIAL_MISSED";
     }
 
-    // 복용률 = TAKEN 개수 ÷ 지난 예정 개수 (약 하나하나 기준). 소수 둘째 자리까지
+    // 복용률 = 약을 모두 먹은 회차 ÷ 시간이 지난 회차 (회차 기준, 보호자 주간 복용률 GDN-06과 같은 단위).
+    // 한 회차에 약이 여러 개면 하나라도 안 먹은 회차는 먹지 않은 회차로 센다. 소수 둘째 자리까지
     static Double rate(List<SlotRecordRow> elapsed) {
         if (elapsed.isEmpty()) {
             return null;
         }
-        long taken = elapsed.stream().filter(row -> row.doseStatus() == DoseStatus.TAKEN).count();
-        return ratio(taken, elapsed.size());
+        Map<Long, List<SlotRecordRow>> bySlot = elapsed.stream()
+            .collect(Collectors.groupingBy(SlotRecordRow::slotId));
+        long taken = bySlot.values().stream()
+            .filter(rows -> rows.stream().allMatch(row -> row.doseStatus() == DoseStatus.TAKEN))
+            .count();
+        return ratio(taken, bySlot.size());
     }
 
     // 소수 둘째 자리까지. 예정이 없으면 null

@@ -110,15 +110,18 @@ class RecordServiceTest {
     }
 
     @Test
-    @DisplayName("약 복용률은 약 하나하나 기준. 영양제를 섞으면 안 된다")
-    void medicationRatePerItem() {
+    @DisplayName("약 복용률은 회차 기준: 약을 하나라도 안 먹은 회차는 못 먹은 회차. 영양제는 섞지 않는다")
+    void medicationRatePerSlot() {
         LocalDate d1 = LocalDate.of(2026, 12, 1);
         add(d1, SlotType.BREAKFAST, "08:30",
             medication(1, DoseStatus.TAKEN), medication(2, DoseStatus.TAKEN), medication(3, DoseStatus.MISSED),
             supplement(9, DoseStatus.MISSED));
+        add(d1, SlotType.LUNCH, "12:30", medication(1, DoseStatus.TAKEN), supplement(9, DoseStatus.MISSED));
+        add(d1, SlotType.DINNER, "19:00", medication(1, DoseStatus.TAKEN), medication(2, DoseStatus.TAKEN));
 
         MonthlyRecordResponse response = recordService.getMonthlyRecords(USER_ID, "2026-12", NOW);
 
+        // 회차 3개 중 2개 (약 하나하나로 세면 5/6 = 0.83). 점심의 영양제 MISSED는 영향 없음
         assertThat(response.summary().medicationRate()).isEqualTo(0.67);
         assertThat(statusOf(response, d1)).isEqualTo("PARTIAL_MISSED");
     }
