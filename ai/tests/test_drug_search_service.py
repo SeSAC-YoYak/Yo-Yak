@@ -24,6 +24,7 @@ from app.schemas.drug_search import DrugSearchType
 from app.services.common_words import is_common_word
 from app.services.drug_search_service import (
     EXPORT_ONLY_PATTERN,
+    PRESCRIPTION_NAME_SQL,
     SEARCH_SQL,
     TYPO_SQL,
     DrugSearchService,
@@ -53,9 +54,11 @@ class FakePool:
         by_name: dict[str, list[tuple[Any, ...]]] | None = None,
         typo_names: tuple[str, ...] = (),
         error: Exception | None = None,
+        prescription_names: tuple[str, ...] = (),
     ) -> None:
         self.by_name = by_name or {}
         self.typo_names = typo_names
+        self.prescription_names = prescription_names
         self.error = error
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -65,6 +68,13 @@ class FakePool:
         return nullcontext(self)
 
     def execute(self, sql: str, params: dict[str, Any]) -> "FakePool":
+        if sql == PRESCRIPTION_NAME_SQL:
+            self.calls.append(("ETC", params))
+            prefixes = (params["name_prefix"][:-1], params["stripped_prefix"][:-1])
+            self.rows = [
+                (1,) for name in self.prescription_names if name.startswith(prefixes)
+            ][:1]
+            return self
         is_typo = sql == TYPO_SQL
         self.calls.append(("TYPO" if is_typo else params["name"], params))
         self.rows = (
@@ -167,8 +177,9 @@ def test_typo_is_corrected_within_the_same_type() -> None:
     data = search(pool, "타이래놀", OTC)
     assert (data.query, data.corrected_query) == ("타이래놀", "타이레놀")
     assert data.is_corrected is True
-    assert [name for name, _ in pool.calls] == ["타이래놀", "TYPO", "타이레놀"]
-    assert {params["type"] for _, params in pool.calls} == {"OTC"}
+    # 일반의약품만 찾을 때는 보정 전에 전문의약품 이름인지 본다 (#63)
+    assert [name for name, _ in pool.calls] == ["타이래놀", "ETC", "TYPO", "타이레놀"]
+    assert {p["type"] for name, p in pool.calls if name != "ETC"} == {"OTC"}
 
 
 def test_typo_with_strength_is_still_corrected() -> None:
@@ -176,7 +187,34 @@ def test_typo_with_strength_is_still_corrected() -> None:
     data = search(pool, "타이래놀 500mg")
     assert (data.is_corrected, data.corrected_query) == (True, "타이레놀")
     names = [name for name, _ in pool.calls]
-    assert names == ["타이래놀500mg", "타이래놀", "TYPO", "타이레놀"]
+    assert names == ["타이래놀500mg", "타이래놀", "ETC", "TYPO", "타이레놀"]
+
+
+@pytest.mark.parametrize("query", ["무코스타정", "무코스타", "무코스타정100mg"])
+def test_prescription_drug_name_is_not_corrected_in_otc_search(query: str) -> None:
+    # 전문의약품 이름을 맞게 넣었는데 비슷한 일반의약품('메코스파')으로 안내하면 안 된다 (#63)
+    pool = FakePool(
+        {"메코스파": [drug_row("메코스파정")]},
+        typo_names=("메코스파정",),
+        prescription_names=("무코스타정", "무코스타정100mg"),
+    )
+    data = search(pool, query, OTC)
+    assert (data.is_corrected, data.corrected_query, data.results) == (False, None, [])
+    assert "TYPO" not in [name for name, _ in pool.calls]
+
+
+def test_prescription_name_check_is_only_for_otc_search() -> None:
+    # 전체 검색(약봉투 확인)에서는 전문의약품도 결과에 나오므로 이 확인을 하지 않는다
+    pool = FakePool({"무코스타정": [drug_row("무코스타정(레바미피드)")]})
+    assert len(search(pool, "무코스타정", ALL).results) == 1
+    assert "ETC" not in [name for name, _ in pool.calls]
+
+
+def test_prescription_name_check_escapes_like_wildcards() -> None:
+    pool = FakePool()
+    search(pool, "5%포도당", OTC)
+    params = next(p for name, p in pool.calls if name == "ETC")
+    assert params["name_prefix"] == "5\\%포도당%"
 
 
 def test_similar_brands_are_all_shown_in_turn() -> None:
@@ -366,6 +404,28 @@ def test_real_db_finds_expected_drug_first(
     data = search(db_pool, query, search_type)
     assert data.corrected_query == corrected
     assert data.results[0].item_name.startswith(first)
+
+
+@needs_db
+@pytest.mark.parametrize(
+    "query", ["무코스타정", "무코스타정100mg", "노바스크정", "리피토"]
+)
+def test_real_db_prescription_name_is_not_corrected_in_otc_search(
+    db_pool: ConnectionPool, query: str
+) -> None:
+    data = search(db_pool, query, OTC)
+    assert (data.is_corrected, data.results) == (False, [])
+    assert search(db_pool, query, ALL).results  # 전체 검색에서는 그 약이 나온다
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("query", "corrected"), [("타이래놀", "타이레놀"), ("게보랜", "게보린")]
+)
+def test_real_db_otc_typo_is_still_corrected(
+    db_pool: ConnectionPool, query: str, corrected: str
+) -> None:
+    assert search(db_pool, query, OTC).corrected_query == corrected
 
 
 @needs_db
