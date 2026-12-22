@@ -102,4 +102,11 @@ public class DoseRecord {
         doseRecord.doseUnit = medication.getDoseUnit();
         return doseRecord;
     }
+
+    public void startReminding() {
+        if (doseStatus == DoseStatus.SCHEDULED) {
+            doseStatus = DoseStatus.REMINDING;
+        }
+    }
+
 }
