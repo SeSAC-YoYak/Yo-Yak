@@ -16,7 +16,7 @@
 | QueryPlanner | 질문 분해·경로 선택 (에이전트형 RAG) | 김규리 | 12/15 |
 | IntentClassifier | 의도 분류 (clients/ Structured Outputs + prompts/) | 김규리 | 12/16 |
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
-| DrugFinder | REG-10 /ai/v1/drugs/search (이름 정규화 + pg_trgm) | 유지수 | 12/23 이름 검색 이후 |
+| DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
 """
 
 from dataclasses import dataclass
@@ -86,6 +86,8 @@ class DrugCandidate:
     similarity: float  # 0~1, 정확 일치는 1.0
     # REG-10 isCorrected: 오타를 보정해 찾은 결과. 응답 전체 값이라 어댑터가 결과마다 같은 값을 넣는다
     is_corrected: bool = False
+    # REG-10 etcOtc: OTC / ETC. 모르면 None (추가 복용에서는 처방약처럼 거절한다)
+    etc_otc: str | None = None
 
 
 class Masker(Protocol):

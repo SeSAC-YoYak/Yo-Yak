@@ -71,7 +71,7 @@ class NoDrugNameExtractor:
 
 
 class EmptyDrugFinder:
-    """찾은 약이 없다고 돌려준다. REG-10 이름 검색이 들어오면 교체"""
+    """찾은 약이 없다고 돌려준다. 실제 구현은 drug_search.SearchDrugFinder (DB 연결 풀이 필요)"""
 
     async def find(self, name: str) -> list[DrugCandidate]:
         return []
