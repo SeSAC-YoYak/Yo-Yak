@@ -16,6 +16,11 @@ load_dotenv(ROOT_DIR / ".env")
 SERVICE_KEY = os.environ.get("DATA_GO_KR_SERVICE_KEY", "")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://yoyak:yoyak@localhost:5432/yoyak")
 
+NEO4J_URI = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.environ.get("NEO4J_USER", "neo4j")
+NEO4J_PASSWORD = os.environ.get("NEO4J_PASSWORD", "yoyak-local")
+
+
 def mask_secret(text: str) -> str:
     """URL·오류 메시지에 섞인 서비스키를 가린다."""
     text = re.sub(r"(serviceKey=)[^&\s]+", r"\1***", text)

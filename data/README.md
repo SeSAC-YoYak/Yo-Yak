@@ -159,6 +159,38 @@ psql -d yoyak -f verify.sql
   - 연령은 생년월일에 `age_value`만큼 `age_unit`을 더한 날짜로 비교한다 (일 단위로 바꾸지 않음).
   - 제품 매핑이 없는 D코드 320개(단일제 행 없음 70 + M코드 없음 250)의 규칙은 제품과 이어지지 않는다.
 
+## DUR 성분 그래프 적재 (data/load, 12/21)
+
+PostgreSQL의 `dur_ingredient`와 `dur_rule` 병용금기를 Neo4j로 옮긴다. 원본은 PostgreSQL이고 Neo4j는 연결 조회용 복사본이라, DUR을 다시 적재하면 이것도 다시 돌린다. **DUR 성분정보 적재를 먼저** 해야 한다.
+
+```bash
+# 0) 준비: Neo4j 띄우기 (루트에서 docker compose up -d neo4j). 접속은 NEO4J_URI·NEO4J_USER·NEO4J_PASSWORD,
+#    없으면 bolt://localhost:7687, neo4j, 루트 .env의 NEO4J_PASSWORD (그것도 없으면 yoyak-local)
+cd data/load
+
+# 1) 적재. 노드는 MERGE(원본에 없는 노드는 지움), 관계는 한 트랜잭션에서 지우고 다시 만듦 → 여러 번 실행해도 같은 결과
+python load_graph.py --dry-run               # Neo4j에 쓰지 않고 PostgreSQL에서 읽은 건수만
+python load_graph.py                         # 끝나면 노드·관계 수를 출력. 원본과 다르면 ERROR, 종료 코드 1
+# 원본(성분·계열·병용금기) 중 하나라도 0행이면 Neo4j에 쓰지 않고 종료 코드 1 (DUR 적재 전, DATABASE_URL 오입력)
+```
+
+| 그래프 | 원본 | 12/21 건수 |
+|---|---|---|
+| `(:Ingredient {code, nameKr, nameEn})` | `dur_ingredient` 한 행 | 1,477 |
+| `(:Series {name})` | `dur_ingredient.series_name` (R9: 효능군중복에서만 채워짐) | 62 |
+| `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
+| `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
+
+- 제약조건: `Ingredient.code`, `Series.name` UNIQUE (Community는 UNIQUE만 지원).
+- 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
+- `ruleId`는 `dur_rule.id`인데 `load_dur.py`를 다시 돌리면 번호가 바뀐다. 추적용으로만 쓰고, 규칙을 찾을 때는 성분 코드로 찾는다.
+- 쓰는 쪽에서 알아둘 것:
+  - 금기는 방향 없이 `(a)-[:CONTRAINDICATED]-(b)`로 찾는다. 개수를 셀 때는 방향(`->`)을 넣어야 두 배가 되지 않는다.
+  - 한 쌍에 관계가 여러 개일 수 있다 (128쌍, 최대 메트포르민↔이오딕사놀 24개). 금기 사유가 다르거나 MIX 조건이 다른 별개 규칙이다 (예: 에르고타민→수마트립탄은 D001266 복합제일 때, 수마트립탄→에르고타민은 조건 없이 사유가 다름).
+  - `prohibitContent`가 없는 관계가 33개 있다.
+  - 요청한 성분 코드가 그래프에 없으면 '금기 없음'이 아니라 적재 누락이다. AI 서버 `find_contraindications`는 이런 코드를 `missing_codes`로 돌려주고, 확인 API는 그 성분이 든 약을 확인하지 못한 약(`uncheckedItems`)으로 다룬다.
+  - MIX 조건 코드 105개 중 25개는 `dur_ingredient`에 없어(예: D001266) 노드로 잇지 않고 코드 문자열로만 둔다.
+
 ## 12/11 결정 반영
 
 - 질환은 칩 16개에서만 고른다 (직접 입력 없음 → `user_disease.custom_name` 삭제). 목업 12개에 e약은요 주의사항에 많이 나오는 통풍·혈액 질환·뇌혈관 질환·뇌전증을 더했다. 근거는 `seed/seed_common.sql` 머리말.

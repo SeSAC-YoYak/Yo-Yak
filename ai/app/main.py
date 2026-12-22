@@ -9,9 +9,10 @@ from app.clients.openai_client import close_openai_client
 from app.core.config import get_settings
 from app.core.db import close_db_pool, create_db_pool
 from app.core.exceptions import register_exception_handlers
+from app.core.graph_db import close_neo4j_driver, create_neo4j_driver
 from app.core.logging_config import setup_logging
 from app.core.tracing import shutdown_langfuse
-from app.routers import chat, health, search
+from app.routers import chat, drugs, health, prescriptions, search
 from app.services.search_service import start_search_preparation
 
 logger = logging.getLogger(__name__)
@@ -19,10 +20,10 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """시작: DB 연결 풀을 열고 검색기 준비를 뒤에서 시작한다.
-    종료: 검색기 준비를 멈추고 DB 풀·OpenAI 클라이언트를 닫고 남은 Langfuse 기록을 보낸다.
+    """시작: DB 연결 풀과 Neo4j 드라이버를 만들고 검색기 준비를 뒤에서 시작한다.
+    종료: 검색기 준비를 멈추고 DB 풀·Neo4j 드라이버·OpenAI 클라이언트를 닫고 남은 Langfuse 기록을 보낸다.
 
-    DB가 없거나 꺼져 있어도 서버는 뜬다 (SYS-01로 상태 확인, DB를 쓰는 기능은 503).
+    DB·Neo4j가 없거나 꺼져 있어도 서버는 뜬다 (SYS-01로 상태 확인, 그것을 쓰는 기능은 503).
     종료 단계는 하나가 실패해도 다음 단계를 계속한다. 쓰지 않은 클라이언트는 만들지 않는다.
     """
     try:
@@ -30,6 +31,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:  # noqa: BLE001 - DB 설정 오류가 서버 시작을 막지 않게 한다
         logger.warning("DB 연결 풀 생성 실패: type=%s", type(exc).__name__)
         app.state.db_pool = None
+    try:
+        app.state.neo4j_driver = create_neo4j_driver()
+    except Exception as exc:  # noqa: BLE001 - Neo4j 설정 오류(잘못된 URI 등)가 서버 시작을 막지 않게 한다
+        logger.warning("Neo4j 드라이버 생성 실패: type=%s", type(exc).__name__)
+        app.state.neo4j_driver = None
     search_task = start_search_preparation(app)
     try:
         yield
@@ -43,6 +49,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await asyncio.to_thread(close_db_pool, app.state.db_pool)
         except Exception as exc:  # noqa: BLE001 - 풀 닫기 실패가 다른 종료 단계를 막지 않게 한다
             logger.warning("DB 연결 풀 종료 실패: type=%s", type(exc).__name__)
+        try:
+            await close_neo4j_driver(app.state.neo4j_driver)
+        except Exception as exc:  # noqa: BLE001 - 드라이버 닫기 실패가 다른 종료 단계를 막지 않게 한다
+            logger.warning("Neo4j 드라이버 종료 실패: type=%s", type(exc).__name__)
         try:
             await close_openai_client()
         except Exception as exc:  # noqa: BLE001 - 연결 닫기 실패가 서버 종료를 막지 않게 한다
@@ -66,6 +76,8 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(chat.router)
     app.include_router(search.router)
+    app.include_router(drugs.router)
+    app.include_router(prescriptions.router)
     return app
 
 

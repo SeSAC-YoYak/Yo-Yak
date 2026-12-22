@@ -39,6 +39,8 @@ public class AiServerClient {
     public AiServerClient(AppProperties properties) {
         this.properties = properties;
         this.httpClient = HttpClient.newBuilder()
+            // 기본값은 HTTP/2 전환(Upgrade: h2c)을 시도하는데, AI 서버(uvicorn)는 이를 지원하지 않아 POST 본문이 비어 도착한다 (#71)
+            .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(CONNECT_TIMEOUT)
             .build();
         this.healthClient = createRestClient(HEALTH_READ_TIMEOUT);
