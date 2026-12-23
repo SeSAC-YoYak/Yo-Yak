@@ -21,10 +21,10 @@ public interface DoseRecordRepository extends JpaRepository<DoseRecord, Long> {
         join fetch r.medication m
         where r.doseSlot.id = :doseSlotId
           and m.medicationType in :types
-          and m.medicationStatus = :status
+          and m.medicationStatus in :statuses
         """)
     List<DoseRecord> findAlarmTargets(@Param("doseSlotId") Long doseSlotId,
                                       @Param("types") Collection<MedicationType> types,
-                                      @Param("status") MedicationStatus status);
+                                      @Param("statuses") Collection<MedicationStatus> statuses);
 }
 

@@ -45,6 +45,8 @@ public class DoseSlot {
     // 단계 수가 바뀌면 이 값과 app.alarm.reminder-minutes, schema.sql CHECK를 같이 바꾼다
     public static final int LAST_ALARM_STEP = 4;
 
+    private static final int LATE_CREATION_GRACE_MINUTES = 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -106,6 +108,10 @@ public class DoseSlot {
 
     public void stopAlarm() {
         this.nextAlarmAt = null;
+    }
+
+    public boolean isCreatedLate() {
+        return createdAt.isAfter(scheduledAt.plusMinutes(LATE_CREATION_GRACE_MINUTES));
     }
 
     public boolean isGuardianNotified() {
