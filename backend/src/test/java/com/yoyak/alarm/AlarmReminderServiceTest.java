@@ -75,6 +75,8 @@ class AlarmReminderServiceTest {
     void setUp() {
         deviceUser = deviceUserRepository.save(DeviceUser.create(deviceTokenProvider.hash("alarm-reminder-test")));
         doseSlot = doseSlotRepository.save(DoseSlot.create(deviceUser, TODAY, SlotType.LUNCH, SCHEDULED_AT));
+        // created_at은 실제 시각으로 들어가서, 00:00에 만들어진 회차로 맞춘다
+        createdAt(at(0, 0));
     }
 
     @Test
@@ -381,12 +383,72 @@ class AlarmReminderServiceTest {
         assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).extracting(Alarm::getAlarmType)
             .containsExactly(AlarmType.GUARDIAN_MISSED);
     }
+
+    @Test
+    @DisplayName("16:00에 늦게 만들어진 회차는 MISSED로 기록만 하고 복용 알림·보호자 알림을 만들지 않는다")
+    void createdLateAfterMissedTime() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        connectGuardian();
+        createdAt(at(16, 0));
+
+        processAt(at(16, 0));
+        processAt(at(16, 0).plusSeconds(30));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+        assertThat(doseSlot.getMissedProcessedAt()).isEqualTo(at(16, 0).plusSeconds(30));
+        assertSlot(4, null);
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("미복용 시각 전인 13:40에 늦게 만들어진 회차도 알림 없이 단계만 진행하고 14:15에 MISSED가 된다")
+    void createdLateBeforeMissedTime() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        connectGuardian();
+        createdAt(at(13, 40));
+
+        processAt(at(13, 40));
+        assertSlot(3, at(14, 0));
+        processAt(at(14, 0));
+        processAt(at(14, 15));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+        assertThat(doseSlot.isGuardianNotified()).isFalse();
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("알림 중에 약이 기간 종료(COMPLETED)돼도 마지막 알림과 미복용 처리까지 한다")
+    void completedDuringReminding() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        connectGuardian();
+        processAt(at(13, 0));
+        processAt(at(13, 15));
+        processAt(at(13, 30));
+        // 23:00 회차라면 00:00 회차 생성 작업이 여기서 완료 처리한다
+        doseRecord.getMedication().complete();
+
+        processAt(at(14, 0));
+        processAt(at(14, 15));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId()))
+            .filteredOn(alarm -> alarm.getAlarmType() == AlarmType.DOSE)
+            .extracting(Alarm::getAlarmStep).containsExactlyInAnyOrder(1, 2, 3, 4);
+        assertThat(guardianAlarms()).extracting(Alarm::getAlarmType)
+            .containsExactlyInAnyOrder(AlarmType.GUARDIAN_UNCHECKED, AlarmType.GUARDIAN_MISSED);
+    }
+
     // "지금"을 정해서 서비스를 부른다. 같은 테스트 트랜잭션 안에서 돈다
     private void processAt(OffsetDateTime now) {
         Clock clock = Clock.fixed(now.toInstant(), ClockConfig.KST);
         new AlarmReminderService(doseSlotRepository, doseRecordRepository, alarmRepository,
             guardianLinkRepository, deviceUserRepository, alarmStepPolicy, clock)
             .process(doseSlot.getId());
+    }
+
+    private void createdAt(OffsetDateTime createdAt) {
+        ReflectionTestUtils.setField(doseSlot, "createdAt", createdAt);
     }
 
     private void assertSlot(int alarmStep, OffsetDateTime nextAlarmAt) {

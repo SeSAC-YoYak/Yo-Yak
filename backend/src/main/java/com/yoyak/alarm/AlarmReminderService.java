@@ -29,6 +29,9 @@ public class AlarmReminderService {
     private static final Set<MedicationType> ALARM_TARGET_TYPES =
         EnumSet.of(MedicationType.PRESCRIPTION, MedicationType.OTC);
 
+    private static final Set<MedicationStatus> ALARM_TARGET_STATUSES =
+        EnumSet.of(MedicationStatus.ACTIVE, MedicationStatus.COMPLETED);
+
     private final DoseSlotRepository doseSlotRepository;
     private final DoseRecordRepository doseRecordRepository;
     private final AlarmRepository alarmRepository;
@@ -46,9 +49,9 @@ public class AlarmReminderService {
             return;
         }
 
-        // 중단(STOPPED)·기간 종료(COMPLETED) 약은 남은 알림에서 빠진다 (ALM-03)
+        // 중단(STOPPED)된 약은 남은 알림에서 빠진다.
         List<DoseRecord> targets = doseRecordRepository.findAlarmTargets(
-            doseSlotId, ALARM_TARGET_TYPES, MedicationStatus.ACTIVE);
+            doseSlotId, ALARM_TARGET_TYPES, ALARM_TARGET_STATUSES);
         List<DoseRecord> untaken = targets.stream()
             .filter(doseRecord -> doseRecord.getDoseStatus() != DoseStatus.TAKEN)
             .toList();
@@ -72,13 +75,15 @@ public class AlarmReminderService {
         boolean isAlarmEnabled =doseSlot.getDeviceUser().isAlarmEnabled();
 
         // 정책정의서 3번 (12/11): 알림을 끄면 알림만 멈추고 단계·상태는 켰을 때와 같이 진행한다
-        if (isAlarmEnabled && !isPastMissedTime) {
+        // 늦게 만들어진 회차도 알림 없이 단계,상태만 진행한다.
+        if (isAlarmEnabled && !isPastMissedTime && !doseSlot.isCreatedLate()) {
             alarmRepository.save(Alarm.dose(doseSlot, alarmStep.step(), alarmStep.deliverAt()));
         }
 
         OffsetDateTime guardianNotifyAt = alarmStepPolicy.guardianNotifyAt(doseSlot.getScheduledAt());
 
-        if(!doseSlot.isGuardianNotified() && !now.isBefore(guardianNotifyAt) && !isPastMissedTime) {
+        if(!doseSlot.isGuardianNotified() && !now.isBefore(guardianNotifyAt)
+            && !isPastMissedTime && !doseSlot.isCreatedLate()) {
             findGuardianLink(doseSlot).ifPresent(guardianLink -> {
                 if(isAlarmEnabled) {
                     alarmRepository.save(Alarm.guardianUnchecked(
@@ -98,7 +103,8 @@ public class AlarmReminderService {
             doseRecord.markMissed();
         });
 
-        if(doseSlot.getDeviceUser().isAlarmEnabled()) {
+        // 늦게 만든 회차는 복용 알림 없어서, 보하자에게 알림 안 감
+        if(doseSlot.getDeviceUser().isAlarmEnabled() && !doseSlot.isCreatedLate()) {
             OffsetDateTime missedAt = alarmStepPolicy.missedAt(doseSlot.getScheduledAt());
             findGuardianLink(doseSlot).ifPresent(guardianLink -> alarmRepository.save(
                 Alarm.guardianMissed(doseSlot, guardianOf(guardianLink), guardianLink, missedAt)));

@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 // DB 없이 엔티티 메서드만 확인하는 단위 테스트
 class DoseSlotTest {
@@ -79,6 +80,19 @@ class DoseSlotTest {
 
         assertThat(doseSlot.getNextAlarmAt()).isNull();
         assertThat(doseSlot.getAlarmStep()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("복용 시각보다 1분 넘게 늦게 만들어진 회차만 늦은 회차다")
+    void isCreatedLate() {
+        ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.minusHours(13));
+        assertThat(doseSlot.isCreatedLate()).isFalse();
+
+        ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.plusSeconds(30));
+        assertThat(doseSlot.isCreatedLate()).isFalse();
+
+        ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.plusMinutes(2));
+        assertThat(doseSlot.isCreatedLate()).isTrue();
     }
 
     @Test
