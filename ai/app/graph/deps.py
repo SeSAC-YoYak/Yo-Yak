@@ -7,6 +7,7 @@
 
 from dataclasses import dataclass, field
 
+from app.clients.masking import RegexMasker
 from app.graph.adapters.base import (
     ActionPlanner,
     AlcoholCautionFinder,
@@ -31,7 +32,6 @@ from app.graph.adapters.stubs import (
     NoDrugNameExtractor,
     NoQueryPlanner,
     PassGuardrail,
-    PassThroughMasker,
     SubstringVerifier,
     TopicDefaultIntentClassifier,
 )
@@ -39,7 +39,7 @@ from app.graph.adapters.stubs import (
 
 @dataclass(frozen=True)
 class ChatDeps:
-    masker: Masker = field(default_factory=PassThroughMasker)
+    masker: Masker = field(default_factory=RegexMasker)
     guardrail: Guardrail = field(default_factory=PassGuardrail)
     intent_classifier: IntentClassifier = field(
         default_factory=TopicDefaultIntentClassifier
