@@ -91,4 +91,32 @@ public class Alarm {
         alarm.deliverAt = deliverAt;
         return alarm;
     }
+
+    // 정책정의서 3번: 첫 알림 후 30분까지 체크하지 않은 약이 있으면 보호자에게 알린다
+    public static Alarm guardianUnchecked(DoseSlot doseSlot, DeviceUser guardian,
+                                          GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        return guardian(AlarmType.GUARDIAN_UNCHECKED, doseSlot, guardian, guardianLink, deliverAt);
+    }
+
+    // 정책정의서 3번: 마지막 알림 후 15분까지 체크가 없어 미복용 처리하면 보호자에게 알린다
+    public static Alarm guardianMissed(DoseSlot doseSlot, DeviceUser guardian,
+                                       GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        return guardian(AlarmType.GUARDIAN_MISSED, doseSlot, guardian, guardianLink, deliverAt);
+    }
+
+    // 받는 사람은 보호자. alarm CHECK: DOSE가 아니면 guardian_link_id 필수, NUDGE가 아니면 sender 없음
+    private static Alarm guardian(AlarmType alarmType, DoseSlot doseSlot, DeviceUser guardian,
+                                  GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        if (!guardianLink.isConnected()) {
+            throw new IllegalArgumentException("연결이 해제된 보호자에게는 알림을 만들지 않습니다: " + guardianLink.getId());
+        }
+        Alarm alarm = new Alarm();
+        alarm.receiver = guardian;
+        alarm.doseSlot = doseSlot;
+        alarm.guardianLink = guardianLink;
+        alarm.alarmType = alarmType;
+        alarm.deliverAt = deliverAt;
+        return alarm;
+    }
+
 }

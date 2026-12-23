@@ -45,6 +45,8 @@ public class DoseSlot {
     // 단계 수가 바뀌면 이 값과 app.alarm.reminder-minutes, schema.sql CHECK를 같이 바꾼다
     public static final int LAST_ALARM_STEP = 4;
 
+    private static final int LATE_CREATION_GRACE_MINUTES = 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -108,4 +110,26 @@ public class DoseSlot {
         this.nextAlarmAt = null;
     }
 
+    public boolean isCreatedLate() {
+        return createdAt.isAfter(scheduledAt.plusMinutes(LATE_CREATION_GRACE_MINUTES));
+    }
+
+    public boolean isGuardianNotified() {
+        return guardianNotifiedAt != null;
+    }
+
+    public void markGuardianNotified(OffsetDateTime notifiedAt) {
+        if(isGuardianNotified()) {
+            throw new IllegalStateException("이미 보호자 알림을 보낸 회차입니다: " + id);
+        }
+        this.guardianNotifiedAt = Objects.requireNonNull(notifiedAt);
+    }
+
+    public void markMissedProcessed(OffsetDateTime processedAt) {
+        if(alarmStep != LAST_ALARM_STEP) {
+            throw new IllegalStateException("미복용 처리는 마지막 알림(4단계) 뒤에만 합니다: " + alarmStep);
+        }
+        this.missedProcessedAt = Objects.requireNonNull(processedAt);
+        this.nextAlarmAt = null;
+    }
 }

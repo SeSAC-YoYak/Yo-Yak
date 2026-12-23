@@ -25,6 +25,8 @@ public class DoseSlotGenerator {
                            LocalDate slotDate,
                            List<AlarmTime> alarmTimes) {
 
+        int createdCount = 0;
+
         for (AlarmTime alarmTime : alarmTimes) {
             OffsetDateTime scheduledAt = slotDate.atTime(alarmTime.alarmTime())
                 .atZone(ClockConfig.KST)
@@ -35,10 +37,14 @@ public class DoseSlotGenerator {
                 .orElseGet(() ->
                     doseSlotRepository
                         .save(DoseSlot.create(deviceUser, slotDate, alarmTime.slotType(), scheduledAt)));
+            if (doseRecordRepository.existsByDoseSlotIdAndMedicationId(doseSlot.getId(), medication.getId())) {
+                continue;
+            }
             doseRecordRepository.save(DoseRecord.scheduled(doseSlot, medication));
+            createdCount++;
         }
 
-        return  alarmTimes.size();
+        return createdCount;
 
     }
 

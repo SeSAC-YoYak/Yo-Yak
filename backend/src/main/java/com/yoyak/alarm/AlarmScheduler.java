@@ -23,8 +23,7 @@ public class AlarmScheduler {
 
     @Scheduled(fixedDelayString = "${app.alarm.poll-seconds}", timeUnit = TimeUnit.SECONDS)
     public void processDueSlots() {
-        List<Long> doseSlotIds = doseSlotRepository.findDueSlotIds(
-            OffsetDateTime.now(clock), DoseSlot.LAST_ALARM_STEP);
+        List<Long> doseSlotIds = doseSlotRepository.findDueSlotIds(OffsetDateTime.now(clock));
         for(Long doseSlotId : doseSlotIds) {
             try{
                 alarmReminderService.process(doseSlotId);
