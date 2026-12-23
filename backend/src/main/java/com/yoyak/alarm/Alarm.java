@@ -13,6 +13,7 @@ import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 
 @Entity
 @Table(
@@ -117,6 +118,35 @@ public class Alarm {
         alarm.alarmType = alarmType;
         alarm.deliverAt = deliverAt;
         return alarm;
+    }
+
+    public void markDelivered(OffsetDateTime displayedAt) {
+        if(deliveredAt == null) {
+            this.deliveredAt = Objects.requireNonNull(displayedAt);
+        }
+    }
+
+    public boolean isForGuardian() {
+        return alarmType == AlarmType.GUARDIAN_UNCHECKED || alarmType == AlarmType.GUARDIAN_MISSED;
+    }
+
+    public boolean isResponded() {
+        return response != null;
+    }
+
+    public boolean canSnooze() {
+        return alarmType == AlarmType.DOSE && alarmStep < DoseSlot.LAST_ALARM_STEP;
+    }
+
+    public void snooze(OffsetDateTime snoozedAt) {
+        if(!canSnooze()) {
+            throw new IllegalStateException("미룰 수 없는 알림입니다." + id);
+        }
+        if(isResponded()) {
+            throw new IllegalStateException("이미 응답한 알림입니다." + id);
+        }
+        this.response = AlarmResponse.SNOOZE;
+        this.respondedAt = Objects.requireNonNull(snoozedAt);
     }
 
 }
