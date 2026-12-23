@@ -19,6 +19,7 @@ from app.services.drug_matching_service import (
     check_strength,
     decide,
     envelope_strengths,
+    trailing_number,
 )
 from app.services.drug_strength import (
     IngredientAmounts,
@@ -110,6 +111,20 @@ def test_material_blocks_read_quantity_and_active_amount() -> None:
         {mg("50"), mg("45.8"), mg("10"), mg("9")},  # 같은 성분은 하나로 합친다
         {mg("0.25")},
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("부루펜정400", Decimal(400)),
+        ("위고비프리필드펜0.5", Decimal("0.5")),
+        ("리피토정10밀리그램", None),
+        ("코자정", None),
+        (None, None),
+    ],
+)
+def test_trailing_number(name: str | None, expected: Decimal | None) -> None:
+    assert trailing_number(name) == expected
 
 
 def test_envelope_strength_prefers_separate_field() -> None:
@@ -327,6 +342,50 @@ def test_real_db_cases(
     else:
         assert result.item_name is not None
         assert result.item_name.startswith(item_name)
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("name", "strength", "status", "item_name"),
+    [
+        # 함량이 이름과 따로 적혀 있으면 그 함량으로 판단한다 (#74 리뷰)
+        ("리피토정10밀리그램", "20", NameStatus.NOT_FOUND, None),
+        ("노바스크정5밀리그램", "10", NameStatus.NOT_FOUND, None),
+        ("지미아이시럽", "30%", NameStatus.NOT_FOUND, None),
+        # 단위가 없어 확인할 수 없으면 자동 확정하지 않고 사용자가 [맞아요]로 확인한다
+        ("무코스타정", "999", NameStatus.CORRECTED, "무코스타정(레바미피드)"),
+        ("리피토정", "20mg", NameStatus.MATCHED, "리피토정20밀리그램"),
+        # 함량이 이름 중간에 있는 같은 이름 약도 후보에 넣는다 (#74 리뷰)
+        ("글루코파지엑스알서방정", None, NameStatus.NOT_FOUND, None),
+        ("구멘틴정", None, NameStatus.NOT_FOUND, None),
+        ("디페렐린피알주", None, NameStatus.NOT_FOUND, None),
+        # 같은 이름의 다른 함량이 후보에 와도 맞는 함량은 그대로 확정한다
+        ("크라몬정625밀리그램", None, NameStatus.MATCHED, "크라몬정625밀리그램"),
+        ("위고비프리필드펜0.5", None, NameStatus.MATCHED, "위고비프리필드펜0.5"),
+        ("타박신주4.5그램", None, NameStatus.MATCHED, "타박신주4.5그램"),
+    ],
+)
+def test_real_db_review_cases(
+    matcher: DrugMatchingService,
+    name: str,
+    strength: str | None,
+    status: NameStatus,
+    item_name: str | None,
+) -> None:
+    (result,) = matcher.match_all([medication(name, strength)])
+    assert result.name_status is status
+    if item_name is None:
+        assert result.item_seq is None
+    else:
+        assert result.item_name is not None
+        assert result.item_name.startswith(item_name)
+
+
+@needs_db
+def test_real_db_same_name_candidates_are_shown(matcher: DrugMatchingService) -> None:
+    (result,) = matcher.match_all([medication("글루코파지엑스알서방정")])
+    names = [c.item_name for c in result.candidates]
+    assert any(n.startswith("글루코파지엑스알1000밀리그램서방정") for n in names)
 
 
 @needs_db

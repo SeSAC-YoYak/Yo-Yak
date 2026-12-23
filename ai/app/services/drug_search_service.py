@@ -292,6 +292,17 @@ class DrugSearchService:
         return [row for _, row in merged], merged[0][0] if merged else None
 
     @staticmethod
+    def select_rows(
+        conn: psycopg.Connection,
+        name: str,
+        original: str,
+        search_type: DrugSearchType,
+        limit: int,
+    ) -> list[DrugRow]:
+        """정규화한 이름을 포함하는 약을 이름 검색과 같은 순서로. 약봉투 매칭이 같은 연결로 쓴다."""
+        return DrugSearchService._select(conn, name, original, search_type, limit)
+
+    @staticmethod
     def _select(
         conn: psycopg.Connection,
         name: str,

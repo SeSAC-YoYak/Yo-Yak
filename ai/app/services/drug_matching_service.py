@@ -2,7 +2,8 @@
 
 기준: data/mapping/tables/drug_name_normalization.yaml match (#69, 12/21 협의)
 1. 후보는 이름 검색(REG-10)과 같은 방법으로 찾는다: 완전 일치 → 시작·포함 → 함량을 떼고 → 오타 보정.
-   허가가 끝난 약과 수출용은 뒤로 간다.
+   허가가 끝난 약과 수출용은 뒤로 간다. 함량이 이름 중간에 있는 약('글루코파지엑스알1000밀리그램서방정')은
+   이 검색에 걸리지 않아, 함량을 뗀 이름이 약봉투와 같은 약을 한 번 더 찾아 더한다.
 2. 이름과 함량을 나눠 비교한다. 이름은 양쪽에서 함량을 떼고 pg_trgm으로, 함량은 후보마다
    네 필드(품목명, 성분정보 '○○으로서', 분량, drug_ingredient.amount) 중 하나라도 같으면 맞다.
 3. 자동 확정은 이름과 함량이 모두 맞는 후보가 하나이고, 이름 유사도 0.6 이상, 2위와 0.1 이상 차이일 때만.
@@ -19,6 +20,7 @@
 """
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -55,6 +57,14 @@ MIN_CANDIDATE_SIMILARITY = 0.3
 CANDIDATE_LIMIT = 3
 # 이름 검색에서 가져와 함량을 볼 후보 수. 같은 이름에 함량이 다른 약을 놓치지 않을 만큼 넉넉히
 SEARCH_LIMIT = 20
+# 함량을 뗀 이름이 같은 약을 다시 찾을 때 볼 수 (같은 브랜드의 다른 제품까지 넉넉히)
+SAME_NAME_SEARCH_LIMIT = 60
+# 약봉투 이름 끝의 제형. 떼고 남은 이름으로 찾아야 함량이 제형 앞에 있는 약('디페렐린피알3.75mg주')도 걸린다
+DOSAGE_FORM_SUFFIX = re.compile(
+    "(연질캡슐|경질캡슐|장용캡슐|서방캡슐|캡슐|서방정|장용정|설하정|츄어블정|구강붕해정|발포정|"
+    "필름코팅정|확산정|정|시럽|현탁액|건조시럽|내용액|액|과립|산|주사액|주사|주|연고|크림|겔|"
+    "점안액|패취|패치|좌제|캅셀)$"
+)
 
 DETAIL_SQL = """
 SELECT d.item_seq, d.material_name,
@@ -245,16 +255,42 @@ def _strength_of(
     row: DrugRow,
     *,
     is_exact: bool,
+    has_separate_strength: bool,
+    name_number: Decimal | None,
     details: tuple[str | None, Sequence[str | None], Sequence[str]],
 ) -> StrengthCheck:
     checked = check_strength(
         wanted, name_strengths(row.item_name), _ingredients(*details)
     )
-    # 정규화 이름이 품목명과 완전히 같으면 함량도 적힌 그대로다 ('마도파확산정125').
-    # 다만 함량이 다르다고 확인된 경우는 그대로 둔다
-    if is_exact and checked is not StrengthCheck.MISMATCH:
+    # 함량이 이름과 따로 적혀 있으면 그 함량으로만 판단한다
+    # ('리피토정10밀리그램' + 함량 칸 '20'을 이름만 보고 10mg으로 확정하면 안 된다)
+    if checked is StrengthCheck.MISMATCH or has_separate_strength:
+        return checked
+    # 정규화 이름이 품목명과 완전히 같으면 이름에 붙은 함량도 품목명 그대로다 ('마도파확산정125')
+    if is_exact:
         return StrengthCheck.MATCH
+    # 품목명에 함량이 적힌 후보는 품목명 함량으로 가린다. 같은 이름에 함량만 다른 제품(크라몬정625 / 375밀리그램,
+    # 위고비프리필드펜0.5 / 1.0)이 함께 후보에 오는데, 복합제는 성분별 비교가 '확인 불가'라 경쟁 후보로 남기 때문이다
+    labeled = name_strengths(row.item_name)
+    same_unit = bool(wanted and {w.unit for w in wanted} & {s.unit for s in labeled})
+    if checked is StrengthCheck.UNKNOWN and same_unit:
+        return StrengthCheck.MISMATCH  # 같다면 check_strength가 이미 MATCH로 봤다
+    # 이름 끝에 단위 없이 붙은 숫자('부루펜정400')는 품목명 함량이나 품목명 끝 숫자와 비교한다
+    if name_number is not None:
+        numbers = {strength.value for strength in labeled}
+        if (row_number := trailing_number(row.item_name)) is not None:
+            numbers.add(row_number)
+        if numbers:
+            if name_number in numbers:
+                return StrengthCheck.MATCH
+            return StrengthCheck.MISMATCH
     return checked
+
+
+def trailing_number(name: str | None) -> Decimal | None:
+    """약봉투 이름 끝에 단위 없이 붙은 숫자 ('부루펜정400' → 400). 없으면 None."""
+    found = TRAILING_NUMBER.search(STRENGTH_PATTERN.sub("", strip_brackets(name or "")))
+    return Decimal(found.group().strip().replace(",", "")) if found else None
 
 
 class DrugMatchingService:
@@ -293,9 +329,36 @@ class DrugMatchingService:
         envelope_base = base_name(name)
         if not rows or not envelope_base:
             return DrugMatch(NameStatus.NOT_FOUND)
+        rows = rows + self._same_name_rows(conn, name, envelope_base, rows)
         return decide(
             envelope_base, self._candidates(conn, medication, envelope_base, rows)
         )
+
+    @staticmethod
+    def _same_name_rows(
+        conn: psycopg.Connection, name: str, envelope_base: str, rows: list[DrugRow]
+    ) -> list[DrugRow]:
+        """함량을 뗀 이름이 약봉투와 같은데 아직 후보에 없는 약.
+
+        이름 검색은 시작·포함 일치라 함량이 이름 중간에 있는 약을 놓친다. 그러면 약봉투에 함량이 없을 때
+        같은 이름에 함량이 다른 약이 있는지 알 수 없어 한 제품으로 확정하게 된다 ('글루코파지엑스알서방정' →
+        500mg만 보이고 1000mg은 안 보임). 끝의 제형을 뗀 이름으로 다시 찾아 함량을 뗀 이름이 같은 약만 더한다.
+        """
+        stem = DOSAGE_FORM_SUFFIX.sub("", envelope_base)
+        if len(stem) < 2:
+            stem = envelope_base
+        seen = {row.item_seq for row in rows}
+        return [
+            row
+            for row in DrugSearchService.select_rows(
+                conn,
+                stem,
+                normalize_drug_name(name),
+                DrugSearchType.ALL,
+                SAME_NAME_SEARCH_LIMIT,
+            )
+            if row.item_seq not in seen and base_name(row.item_name) == envelope_base
+        ]
 
     @staticmethod
     def _candidates(
@@ -319,6 +382,7 @@ class DrugMatchingService:
         )
         wanted = envelope_strengths(medication)
         exact_name = normalize_drug_name(medication.recognized_name or "")
+        name_number = trailing_number(medication.recognized_name)
         return [
             Candidate(
                 item_seq=row.item_seq,
@@ -330,6 +394,8 @@ class DrugMatchingService:
                     row,
                     is_exact=bool(exact_name)
                     and normalize_drug_name(row.item_name) == exact_name,
+                    has_separate_strength=bool(medication.strength),
+                    name_number=name_number,
                     details=details.get(row.item_seq, (None, [], [])),
                 ),
                 is_demoted=row.demotion > 0,
