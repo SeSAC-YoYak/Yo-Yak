@@ -32,16 +32,6 @@ SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 MAX_ECHO_EVIDENCE = 3
 
 
-class PassThroughMasker:
-    """그대로 돌려준다. 상담 질문은 메인 서버가 AI 서버로 보내기 전에 가린다 (정책정의서 4번, 12/11).
-
-    유지수 담당 마스킹 모듈이 들어오면 교체해 AI 서버에서도 한 번 더 가린다.
-    """
-
-    async def mask(self, text: str) -> str:
-        return text
-
-
 class PassGuardrail:
     """항상 PASS. GRD-01(김성은)이 들어오기 전까지만 쓴다."""
 
