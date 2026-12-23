@@ -43,6 +43,8 @@ class StatusMessageEnum(Enum):
 class ErrorCode(StatusMessageEnum):
     """AI 서버 errorCode (git-convention 8.1). 새 코드는 API 명세서 확인 후 추가한다."""
 
+    # JPG·PNG가 아님, 10MB 초과, 장수 초과 (REG-01·REG-09, 메인 서버 ErrorCode와 같은 문구)
+    INVALID_IMAGE = (400, "사진 파일(JPG, PNG)만 올릴 수 있어요.")
     INVALID_INPUT = (400, "입력 값을 확인해 주세요.")
     # 사진에서 약 이름을 하나도 읽지 못함 (REG-09)
     RECOGNITION_FAILED = (400, "약 이름을 읽지 못했어요. 이름으로 검색해 주세요.")

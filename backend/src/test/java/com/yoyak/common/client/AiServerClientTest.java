@@ -34,6 +34,7 @@ class AiServerClientTest {
             """;
 
     private final AtomicReference<String> receivedApiKey = new AtomicReference<>();
+    private final AtomicReference<String> receivedUpgrade = new AtomicReference<>();
     private HttpServer fakeAiServer;
     private AiServerClient aiServerClient;
 
@@ -61,6 +62,16 @@ class AiServerClientTest {
         assertThat(health.components().neo4j()).isEqualTo("UP");
         assertThat(health.components().openaiKey()).isEqualTo("CONFIGURED");
         assertThat(receivedApiKey.get()).isEqualTo(TEST_INTERNAL_API_KEY);
+    }
+
+    @Test
+    @DisplayName("#71: HTTP/2 전환(Upgrade: h2c)을 요청하지 않는다. uvicorn에서는 POST 본문이 비어 도착한다")
+    void doesNotRequestHttp2Upgrade() {
+        respondHealth(200, UP_BODY);
+
+        aiServerClient.checkHealth();
+
+        assertThat(receivedUpgrade.get()).isNull();
     }
 
     @Test
@@ -99,6 +110,7 @@ class AiServerClientTest {
     private void respondHealth(int status, String body) {
         fakeAiServer.createContext("/ai/v1/health", exchange -> {
             receivedApiKey.set(exchange.getRequestHeaders().getFirst("X-Internal-Api-Key"));
+            receivedUpgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, bytes.length);

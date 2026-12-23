@@ -6,16 +6,28 @@ import pytest
 
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
-from app.graph.messages import ACTION_TARGET_UNKNOWN_REPLY, CLARIFY_REPLIES
+from app.graph.messages import (
+    ACTION_TARGET_UNKNOWN_REPLY,
+    CLARIFY_REPLIES,
+    OUT_OF_SCOPE_REPLY,
+    off_topic_reply,
+)
 from app.graph.routing import (
     AGENT_ENTRY_NODES,
     ALWAYS_ALLOWED_INTENTS,
     INTENT_AGENT,
     TOPIC_INTENTS,
+    suggest_topic,
 )
 from app.graph.state import Agent, RetrievalRoute
-from app.schemas.chat import ChatRequest, Intent, ResponseType, Topic
-from tests.chat_fake import FakeClassifier, make_deps, make_request
+from app.schemas.chat import CardType, ChatRequest, Intent, ResponseType, Topic
+from tests.chat_fake import (
+    FakeClassifier,
+    FakeSearcher,
+    FakeWriter,
+    make_deps,
+    make_request,
+)
 
 GRAPH = build_chat_graph()
 
@@ -29,6 +41,14 @@ EXPECTED_TOPIC_AGENTS: dict[Topic, set[Agent]] = {
     Topic.SYMPTOM: {Agent.SYMPTOM, Agent.SIDE_EFFECT},
     Topic.OTHER: {Agent.INFO_SEARCH},
 }
+
+# 고른 주제가 답하지 않는 의도 = 주제 바꾸기 안내 대상
+OFF_TOPIC_CASES = [
+    (topic, intent)
+    for topic in Topic
+    for intent in Intent
+    if intent not in TOPIC_INTENTS[topic] and intent not in ALWAYS_ALLOWED_INTENTS
+]
 
 
 async def run(request: ChatRequest, deps: ChatDeps) -> dict[str, Any]:
@@ -61,6 +81,18 @@ def test_every_topic_has_clarify_reply() -> None:
     assert set(CLARIFY_REPLIES) == set(Topic)
 
 
+def test_each_intent_belongs_to_one_topic() -> None:
+    # 주제 바꾸기 안내가 갈 주제가 하나로 정해져야 한다
+    for intent in set(Intent) - ALWAYS_ALLOWED_INTENTS:
+        topics = [t for t, intents in TOPIC_INTENTS.items() if intent in intents]
+        assert len(topics) == 1, intent
+
+
+def test_suggested_topic_answers_that_intent() -> None:
+    for intent in set(Intent) - ALWAYS_ALLOWED_INTENTS:
+        assert intent in TOPIC_INTENTS[suggest_topic(intent)], intent
+
+
 # ---------- 그래프 ----------
 
 
@@ -68,12 +100,6 @@ def test_every_topic_has_clarify_reply() -> None:
 @pytest.mark.parametrize(
     ("topic", "intent", "agent", "routes"),
     [
-        (
-            Topic.COMBINATION,
-            Intent.COMBINATION_CHECK,
-            Agent.COMBINATION,
-            {RetrievalRoute.SAFETY_CHECK, RetrievalRoute.DOCUMENT_SEARCH},
-        ),
         (
             Topic.COMBINATION,
             Intent.ALCOHOL_CHECK,
@@ -101,6 +127,18 @@ def test_every_topic_has_clarify_reply() -> None:
         (
             Topic.OTHER,
             Intent.GENERAL,
+            Agent.INFO_SEARCH,
+            {RetrievalRoute.DOCUMENT_SEARCH},
+        ),
+        (
+            Topic.OTHER,
+            Intent.DRUG_INFO,
+            Agent.INFO_SEARCH,
+            {RetrievalRoute.DOCUMENT_SEARCH},
+        ),
+        (
+            Topic.OTHER,
+            Intent.DISEASE_INFO,
             Agent.INFO_SEARCH,
             {RetrievalRoute.DOCUMENT_SEARCH},
         ),
@@ -153,10 +191,46 @@ async def test_unclear_question_asks_again_for_that_topic(topic: Topic) -> None:
 
 
 @pytest.mark.asyncio
-async def test_off_topic_question_does_not_pick_agent() -> None:
-    deps = make_deps(intent_classifier=FakeClassifier(Intent.RECORD_DOSE))
+@pytest.mark.parametrize(("topic", "intent"), OFF_TOPIC_CASES)
+async def test_off_topic_question_guides_to_its_topic(
+    topic: Topic, intent: Intent
+) -> None:
+    searcher = FakeSearcher()
+    deps = make_deps(
+        intent_classifier=FakeClassifier(intent), document_searcher=searcher
+    )
 
-    state = await run(make_request(Topic.COMBINATION, "점심 약 먹었어"), deps)
+    state = await run(make_request(topic, "질문"), deps)
 
+    suggested = suggest_topic(intent)
+    assert suggested != topic
     assert state["response_type"] == ResponseType.OFF_TOPIC
+    assert state["content"] == off_topic_reply(suggested)
+    assert [(c.card_type, c.topic) for c in state["cards"]] == [
+        (CardType.TOPIC_SWITCH, suggested)
+    ]
     assert "agent" not in state
+    assert searcher.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic", list(Topic))
+async def test_unrelated_question_gets_scope_notice_in_any_topic(
+    topic: Topic,
+) -> None:
+    searcher = FakeSearcher()
+    writer = FakeWriter("만든 답변")
+    deps = make_deps(
+        intent_classifier=FakeClassifier(Intent.OUT_OF_SCOPE),
+        document_searcher=searcher,
+        answer_writer=writer,
+    )
+
+    state = await run(make_request(topic, "오늘 날씨 어때?"), deps)
+
+    assert state["agent"] == Agent.GUIDE
+    assert state["response_type"] == ResponseType.REFUSAL
+    assert state["content"] == OUT_OF_SCOPE_REPLY
+    assert state["cards"] == []
+    assert searcher.calls == []
+    assert writer.call_count == 0

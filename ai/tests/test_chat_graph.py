@@ -10,6 +10,7 @@ from app.graph.adapters.stubs import SubstringVerifier
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
 from app.graph.messages import (
+    CLARIFY_REPLIES,
     CLOSING_NOTICE,
     NO_EVIDENCE_REPLY,
     REGISTER_GUIDE_REPLY,
@@ -95,6 +96,17 @@ async def test_masked_text_is_used_after_masking() -> None:
     assert state["masked_content"] == "[연락처] 머리 아파"
     assert guardrail.texts == ["[연락처] 머리 아파"]
     assert classifier.texts == ["[연락처] 머리 아파"]
+
+
+@pytest.mark.asyncio
+async def test_default_masker_hides_personal_info() -> None:
+    # 실제 서버는 기본 ChatDeps를 쓴다. maskedContent는 메인 서버 DB와 Langfuse에 남는다 (CHT-06, NFR-001)
+    state = await run(
+        make_request(Topic.COMBINATION, "제 이름은 홍길동이고 010-1234-5678이에요"),
+        ChatDeps(),
+    )
+
+    assert state["masked_content"] == "제 이름은 [이름]이고 [연락처]이에요"
 
 
 # ---------- ② 위험 증상·거절 ----------
@@ -280,24 +292,6 @@ async def test_alcohol_question_checks_current_medicines_without_supplements() -
 
 
 @pytest.mark.asyncio
-async def test_safety_check_is_skipped_until_candidate_drug_is_known() -> None:
-    checker = FakeSafetyChecker(
-        SafetyCheckOutcome(warnings=({"warningType": "DUPLICATE_INGREDIENT"},))
-    )
-    deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.COMBINATION_CHECK),
-        safety_checker=checker,
-    )
-    state = await run(
-        make_request(Topic.COMBINATION, "감기약이랑 같이 먹어도 돼?"), deps
-    )
-
-    # 약 이름 → itemSeq 찾기 전이라 SAF-01은 부르지 않는다 (candidateItemSeqs 필수)
-    assert checker.calls == []
-    assert state["response_type"] == ResponseType.NO_EVIDENCE
-
-
-@pytest.mark.asyncio
 async def test_extra_dose_uses_today_records_as_evidence() -> None:
     today = [
         {
@@ -325,8 +319,10 @@ async def test_extra_dose_uses_today_records_as_evidence() -> None:
 async def test_default_stub_deps_run_to_the_end() -> None:
     state = await run(make_request(Topic.COMBINATION, "같이 먹어도 돼?"), ChatDeps())
 
+    # 임시 어댑터는 약 이름을 찾지 않으므로 같이 드시려는 약 이름을 되묻는다
     assert state["intent"] == Intent.COMBINATION_CHECK
-    assert state["response_type"] == ResponseType.NO_EVIDENCE
+    assert state["response_type"] == ResponseType.ANSWER
+    assert state["content"] == CLARIFY_REPLIES[Topic.COMBINATION]
 
 
 # ---------- 임시 검증기 ----------

@@ -211,9 +211,23 @@ function buildExampleDayRecord(date, status) {
       },
     ],
     supplements: [
-      buildRecordItem("예시 영양제", status === "NOT_TAKEN" ? "MISSED" : "TAKEN", breakfastAt),
-    ].map(({ displayName, doseStatus, takenAt }) => ({ displayName, doseStatus, takenAt })),
+      {
+        ...pickSupplement(
+          buildRecordItem("예시 영양제", status === "NOT_TAKEN" ? "MISSED" : "TAKEN", breakfastAt),
+        ),
+        plannedCount: 1,
+        takenCount: status === "NOT_TAKEN" ? 0 : 1,
+      },
+      // 일부 놓친 날: 하루 2번 영양제를 아침 1번만 먹음 (REC-02 takenCount/plannedCount)
+      ...(status === "PARTIAL_MISSED"
+        ? [{ displayName: "예시 칼슘", doseStatus: "MISSED", takenAt: breakfastAt, takenCount: 1, plannedCount: 2 }]
+        : []),
+    ],
   };
+}
+
+function pickSupplement({ displayName, doseStatus, takenAt }) {
+  return { displayName, doseStatus, takenAt };
 }
 
 // 오늘 화면 예시(yoyakMock.seedToday)가 있으면 오늘 기록은 그 데이터로 만든다
@@ -240,6 +254,8 @@ function buildTodayRecordFromFixture(date, fixture) {
         displayName: item.displayName,
         doseStatus: item.doseStatus,
         takenAt: item.doseStatus === "TAKEN" ? addMinutes(slot.scheduledAt, 10) : null,
+        takenCount: item.doseStatus === "TAKEN" ? 1 : 0,
+        plannedCount: 1,
       })),
   );
   return { date, slots, supplements };

@@ -21,3 +21,4 @@ app:
     reminder-minutes: 15,30,60
     guardian-notify-minutes: 30
     missed-after-last-minutes: 15
+    scheduler-enabled: ${ALARM_SCHEDULER_ENABLED:true}

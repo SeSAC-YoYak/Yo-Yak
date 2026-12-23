@@ -9,6 +9,7 @@ from app.core.exceptions import DependencyUnavailableError
 from app.graph.deps import ChatDeps
 from app.graph.messages import (
     CLARIFY_REPLIES,
+    OUT_OF_SCOPE_REPLY,
     RECOMMENDATION_REFUSAL_REPLY,
     REGISTER_GUIDE_REPLY,
     off_topic_reply,
@@ -78,6 +79,12 @@ def reply_guide(state: ChatState) -> dict[str, Any]:
         return {
             "response_type": ResponseType.REFUSAL,
             "content": RECOMMENDATION_REFUSAL_REPLY,
+        }
+    if intent == Intent.OUT_OF_SCOPE:
+        # 약과 관계없는 말은 어느 주제에서든 답변 범위를 안내한다 (주제 바꾸기 안내 아님)
+        return {
+            "response_type": ResponseType.REFUSAL,
+            "content": OUT_OF_SCOPE_REPLY,
         }
     return {
         "response_type": ResponseType.ANSWER,

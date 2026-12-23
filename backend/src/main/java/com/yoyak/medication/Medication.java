@@ -159,4 +159,10 @@ public class Medication {
         this.registeredBy = registeredBy;
         this.medicationStatus = MedicationStatus.ACTIVE;
     }
+
+    public void complete() {
+        if(medicationStatus == MedicationStatus.ACTIVE) {
+            medicationStatus = MedicationStatus.COMPLETED;
+        }
+    }
 }

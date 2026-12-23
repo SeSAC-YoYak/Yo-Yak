@@ -7,11 +7,14 @@
 
 from dataclasses import dataclass, field
 
+from app.clients.masking import RegexMasker
 from app.graph.adapters.base import (
     ActionPlanner,
     AlcoholCautionFinder,
     AnswerWriter,
     DocumentSearcher,
+    DrugFinder,
+    DrugNameExtractor,
     Guardrail,
     IntentClassifier,
     Masker,
@@ -22,11 +25,12 @@ from app.graph.adapters.base import (
 from app.graph.adapters.stubs import (
     EmptyAlcoholCautionFinder,
     EmptyDocumentSearcher,
+    EmptyDrugFinder,
     EmptySafetyChecker,
     EvidenceEchoAnswerWriter,
     NoActionPlanner,
+    NoDrugNameExtractor,
     NoQueryPlanner,
-    PassThroughMasker,
     SubstringVerifier,
     TopicDefaultIntentClassifier,
 )
@@ -35,11 +39,13 @@ from app.guardrail.input_guard import LlmGuardrail
 
 @dataclass(frozen=True)
 class ChatDeps:
-    masker: Masker = field(default_factory=PassThroughMasker)
+    masker: Masker = field(default_factory=RegexMasker)
     guardrail: Guardrail = field(default_factory=LlmGuardrail)
     intent_classifier: IntentClassifier = field(
         default_factory=TopicDefaultIntentClassifier
     )
+    drug_name_extractor: DrugNameExtractor = field(default_factory=NoDrugNameExtractor)
+    drug_finder: DrugFinder = field(default_factory=EmptyDrugFinder)
     document_searcher: DocumentSearcher = field(default_factory=EmptyDocumentSearcher)
     safety_checker: SafetyChecker = field(default_factory=EmptySafetyChecker)
     alcohol_caution_finder: AlcoholCautionFinder = field(

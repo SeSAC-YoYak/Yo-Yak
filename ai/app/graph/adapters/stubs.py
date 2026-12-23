@@ -6,7 +6,13 @@
 import re
 from typing import Any
 
-from app.graph.adapters.base import GuardrailResult, SafetyCheckOutcome, VerifyResult
+from app.graph.adapters.base import (
+    DrugCandidate,
+    DrugMention,
+    GuardrailResult,
+    SafetyCheckOutcome,
+    VerifyResult,
+)
 from app.graph.routing import TOPIC_DEFAULT_INTENT
 from app.graph.state import Evidence, GuardVerdict, SubQuestion
 from app.schemas.chat import (
@@ -24,16 +30,6 @@ FORBIDDEN_PHRASES = ("먹어도 돼요", "이 약 드세요", "마셔도 돼요"
 SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 # 임시 답변에 넣는 근거 개수
 MAX_ECHO_EVIDENCE = 3
-
-
-class PassThroughMasker:
-    """그대로 돌려준다. 상담 질문은 메인 서버가 AI 서버로 보내기 전에 가린다 (정책정의서 4번, 12/11).
-
-    유지수 담당 마스킹 모듈이 들어오면 교체해 AI 서버에서도 한 번 더 가린다.
-    """
-
-    async def mask(self, text: str) -> str:
-        return text
 
 
 class PassGuardrail:
@@ -55,6 +51,20 @@ class TopicDefaultIntentClassifier:
         self, text: str, topic: Topic, history: list[HistoryItem]
     ) -> Intent:
         return TOPIC_DEFAULT_INTENT[topic]
+
+
+class NoDrugNameExtractor:
+    """약 이름을 찾지 않는다. 그래프는 약 이름을 되묻는다. 실제 구현은 llm.LlmDrugNameExtractor"""
+
+    async def extract(self, text: str) -> list[DrugMention]:
+        return []
+
+
+class EmptyDrugFinder:
+    """찾은 약이 없다고 돌려준다. REG-10 이름 검색이 들어오면 교체"""
+
+    async def find(self, name: str) -> list[DrugCandidate]:
+        return []
 
 
 class EmptyDocumentSearcher:

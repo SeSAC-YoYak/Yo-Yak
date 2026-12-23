@@ -17,6 +17,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Objects;
+
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -38,6 +40,12 @@ import org.hibernate.type.SqlTypes;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class DoseSlot {
+
+    // 정책정의서 3번·9번: 첫 알림 + 0·15·30·60분(마지막) = 4단계. schema.sql CHECK (alarm_step BETWEEN 0 AND 4)
+    // 단계 수가 바뀌면 이 값과 app.alarm.reminder-minutes, schema.sql CHECK를 같이 바꾼다
+    public static final int LAST_ALARM_STEP = 4;
+
+    private static final int LATE_CREATION_GRACE_MINUTES = 1;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -85,5 +93,43 @@ public class DoseSlot {
         doseSlot.alarmStep = 0;
         doseSlot.nextAlarmAt = scheduledAt;
         return doseSlot;
+    }
+
+    public void advanceTo(int alarmStep, OffsetDateTime nextAlarmAt) {
+        if (alarmStep <= this.alarmStep || alarmStep > LAST_ALARM_STEP) {
+            throw new IllegalArgumentException("알림 단계는 지금 (" + this.alarmStep
+                + ")보다 크고 4 이하여야 합니다: " + alarmStep);
+        }
+
+        this.alarmStep = alarmStep;
+        this.nextAlarmAt = Objects.requireNonNull(nextAlarmAt);
+
+    }
+
+    public void stopAlarm() {
+        this.nextAlarmAt = null;
+    }
+
+    public boolean isCreatedLate() {
+        return createdAt.isAfter(scheduledAt.plusMinutes(LATE_CREATION_GRACE_MINUTES));
+    }
+
+    public boolean isGuardianNotified() {
+        return guardianNotifiedAt != null;
+    }
+
+    public void markGuardianNotified(OffsetDateTime notifiedAt) {
+        if(isGuardianNotified()) {
+            throw new IllegalStateException("이미 보호자 알림을 보낸 회차입니다: " + id);
+        }
+        this.guardianNotifiedAt = Objects.requireNonNull(notifiedAt);
+    }
+
+    public void markMissedProcessed(OffsetDateTime processedAt) {
+        if(alarmStep != LAST_ALARM_STEP) {
+            throw new IllegalStateException("미복용 처리는 마지막 알림(4단계) 뒤에만 합니다: " + alarmStep);
+        }
+        this.missedProcessedAt = Objects.requireNonNull(processedAt);
+        this.nextAlarmAt = null;
     }
 }

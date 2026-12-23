@@ -39,4 +39,6 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // 테스트 중에 30초 알림 스케줄러가 로컬 DB를 건드리지 않게 끈다 (AlarmScheduler)
+    systemProperty "app.alarm.scheduler-enabled", "false"
 }

@@ -1,4 +1,5 @@
 """data/raw의 허가정보·e약은요를 drug → drug_easy_info → drug_ingredient 순서로 적재.
+허가정보 문서 XML(효능효과·용법용량·사용상의주의사항)은 글로 풀어 drug의 *_doc 칸에 넣는다 (permit_doc.py).
 
 data/load 폴더에서 실행 (DB가 떠 있어야 함):
     python load_drug.py            # 적재
@@ -8,22 +9,27 @@ data/load 폴더에서 실행 (DB가 떠 있어야 함):
 import argparse
 import json
 import logging
+import re
 from collections import Counter
 from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from xml.etree import ElementTree as ET
 
 import psycopg
 
 from api_client import extract_items
 from config import DATABASE_URL, RAW_DIR
 from normalize import normalize_drug_name
+from permit_doc import doc_xml_to_text
 
 log = logging.getLogger(__name__)
 
 BATCH_SIZE = 1000                                      # 한 번에 DB로 보낼 행 수
 ETC_OTC_MAP = {"전문의약품": "ETC", "일반의약품": "OTC"}  # drug.etc_otc CHECK 제약 값
 MAX_AMOUNT = Decimal("1e10")                           # drug_ingredient.amount NUMERIC(14,4) 한도
+# 함량 원본(QNT): 숫자 하나(천 단위 쉼표 허용) + 괄호 설명(선택). 예: '1,000', '250(역가)', '5 (5밀리그램)'
+AMOUNT_PATTERN = re.compile(r"(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)\s*(?:\([^()]*\))?")
 
 
 def iter_items(folder: str) -> Iterator[dict]:
@@ -44,9 +50,20 @@ def clean_text(value: object) -> str | None:
 
 
 def to_decimal(value: object) -> Decimal | None:
-    """함량 문자열 → Decimal. 숫자가 아니거나 너무 크면 None."""
+    """함량 문자열 → Decimal. 숫자 하나로 정할 수 없거나 너무 크면 None.
+
+    '250(역가)', '20(티몰롤로서 25)'처럼 숫자 하나 뒤에 괄호 설명이 붙은 값은 앞 숫자를 쓴다.
+    '20 이상', '740~7400', '250, 500, 1000', '적량'은 숫자 하나로 정할 수 없어 None.
+    쉼표는 '1,000'처럼 천 단위일 때만 지운다. '1,2'를 12로 읽지 않는다 (#67).
+    """
+    text = clean_text(value)
+    if text is None:
+        return None
+    match = AMOUNT_PATTERN.fullmatch(text)
+    if match is None:
+        return None
     try:
-        amount = Decimal(str(value).replace(",", "").strip())
+        amount = Decimal(match["number"].replace(",", ""))
     except InvalidOperation:
         return None
     return amount if amount.is_finite() and abs(amount) < MAX_AMOUNT else None
@@ -60,9 +77,26 @@ def to_date(value: object) -> date | None:
         return None
      
 
+# 허가정보 문서 XML 칸 → drug 칸 (효능효과 / 용법용량 / 사용상의주의사항)
+DOC_FIELDS = (("EE_DOC_DATA", "efficacy_doc"), ("UD_DOC_DATA", "usage_doc"), ("NB_DOC_DATA", "caution_doc"))
+
+
+def build_docs(item: dict, broken: Counter) -> list[str | None]:
+    """품목 하나의 문서 XML 3개를 글로 바꾼다. XML이 깨진 문서는 None으로 두고 건수를 센다."""
+    docs = []
+    for xml_field, column in DOC_FIELDS:
+        try:
+            docs.append(doc_xml_to_text(item.get(xml_field)))
+        except ET.ParseError:
+            broken[column] += 1
+            docs.append(None)
+    return docs
+
+
 def build_drug_rows() -> list[tuple]:
     rows: dict[str, tuple] = {}
     skipped: Counter = Counter()
+    broken_docs: Counter = Counter()
     for item in iter_items("permit_detail"):
         item_seq = clean_text(item.get("ITEM_SEQ"))
         item_name = clean_text(item.get("ITEM_NAME"))
@@ -82,15 +116,20 @@ def build_drug_rows() -> list[tuple]:
             clean_text(item.get("ATC_CODE")),
             clean_text(item.get("EDI_CODE")),    # 🚨 최대 139자 > VARCHAR(100) (아래 결정 필요)
             clean_text(item.get("MATERIAL_NAME")),
+            *build_docs(item, broken_docs),
+            clean_text(item.get("CANCEL_NAME")),
         )
     if skipped:
         log.warning("drug 건너뜀: %s", dict(skipped))
+    if broken_docs:
+        log.warning("문서 XML 깨짐 (칸은 비워 둠): %s", dict(broken_docs))
     return list(rows.values())
 
 
 DRUG_SQL = """
-INSERT INTO drug (item_seq, item_name, item_name_norm, entp_name, etc_otc, atc_code, edi_code, material_name)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+INSERT INTO drug (item_seq, item_name, item_name_norm, entp_name, etc_otc, atc_code, edi_code, material_name,
+                  efficacy_doc, usage_doc, caution_doc, permit_status)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (item_seq) DO UPDATE SET
     item_name = EXCLUDED.item_name,
     item_name_norm = EXCLUDED.item_name_norm,
@@ -99,6 +138,10 @@ ON CONFLICT (item_seq) DO UPDATE SET
     atc_code = EXCLUDED.atc_code,
     edi_code = EXCLUDED.edi_code,
     material_name = EXCLUDED.material_name,
+    efficacy_doc = EXCLUDED.efficacy_doc,
+    usage_doc = EXCLUDED.usage_doc,
+    caution_doc = EXCLUDED.caution_doc,
+    permit_status = EXCLUDED.permit_status,
     loaded_at = now()
 """
 
@@ -171,12 +214,14 @@ def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
             skipped["성분 코드·이름 없음"] += 1
             continue
         key = (item_seq, mtral_code)
-        if key in rows:   # 같은 약에 같은 성분이 또 나옴 (이층정·키트 등) → 첫 행 사용
+        amount = to_decimal(item.get("QNT"))
+        if key in rows:   # 같은 약에 같은 성분이 또 나옴 (이층정·키트 등)
             skipped["같은 약·성분 중복"] += 1
-            continue
+            # 첫 행을 쓰되, 첫 행에 함량이 없고 이 행에 있으면 이 행으로 바꾼다 (#67)
+            if rows[key][3] is not None or amount is None:
+                continue
         rows[key] = (
-            item_seq, mtral_code, name,
-            to_decimal(item.get("QNT")),
+            item_seq, mtral_code, name, amount,
             (clean_text(item.get("INGD_UNIT_CD")) or "")[:20] or None,
         )
     if skipped:
@@ -190,6 +235,9 @@ def dry_run() -> None:
     log.info("drug %d건", len(drug_rows))
     long_edi = [r[0] for r in drug_rows if r[6] and len(r[6]) > 100]
     log.info("EDI_CODE 100자 초과 %d건", len(long_edi))
+    for offset, (_, column) in enumerate(DOC_FIELDS, start=8):   # 문서 칸은 행의 9~11번째
+        texts = [r[offset] for r in drug_rows if r[offset]]
+        log.info("%s %d건, 평균 %d자", column, len(texts), sum(map(len, texts)) // max(1, len(texts)))
     drug_seqs = {r[0] for r in drug_rows}
     log.info("drug_easy_info %d건", len(build_easy_rows(drug_seqs)))
     if any((RAW_DIR / "permit_ingredient").glob("page_*.json")):

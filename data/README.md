@@ -54,6 +54,7 @@ psql -d yoyak -f data/seed/seed_persona.sql
 #    (e약은요·의약품 제품 허가정보 서비스 활용신청 필요. DB 주소는 DATABASE_URL, 없으면 localhost:5432 yoyak)
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r data/load/requirements.txt
+pip install -e ./ai                          # 토큰화·OpenAI 호출을 ai 패키지에서 가져온다 (-e 필수, Python 3.12+. OpenAI 키·모델은 ai/.env)
 cd data/load
 
 # 1) 수집 → data/raw/ (커밋하지 않음). 끊겨도 다시 실행하면 이어서 받는다
@@ -64,15 +65,23 @@ python fetch_permit.py detail ingredient     # 허가정보 상세 42,670건 (42
 # 2) 적재. 여러 번 실행해도 같은 결과 (ON CONFLICT DO UPDATE). --dry-run은 DB 없이 건수만
 python load_drug.py --dry-run
 python load_drug.py
+python load_doc_chunk.py --dry-run           # 문서 조각: DB를 읽기만 하고 항목별 조각 수·길이 확인
+python load_doc_chunk.py                     # doc_chunk를 지우고 다시 넣음 (load_drug.py 다음에 실행. 임베딩도 지워짐)
+python embed_doc_chunk.py --dry-run          # 임베딩: OpenAI를 부르지 않고 대상 조각 수·묶음 수만 확인
+python embed_doc_chunk.py                    # embedding이 빈 조각만 채움 (전체 약 20분, 약 3.5달러). 멈추면 다시 실행해 이어서
 
 # 3) 확인
 psql -d yoyak -f verify.sql                  # docker: docker exec -i yoyak-postgres psql -U yoyak -d yoyak < verify.sql
 python check_name_match.py                   # 약봉투 표기 테스트 48건 이름 대조
-python -m pytest tests -q                    # 이름 정규화 규칙 테스트
+python -m pytest tests -q                    # 이름 정규화 규칙·허가정보 문서 XML 변환 테스트
 ```
 
 - 허가정보 목록(`getDrugPrdtPrmsnInq08`)은 받지 않는다. 필요한 칸(EDI_CODE, 전문/일반)이 상세에 모두 있다 (`fetch_permit.py list`로 받을 수는 있음).
 - `item_name_norm`은 `mapping/tables/drug_name_normalization.yaml` 규칙으로 만든다 (`load/normalize.py`). 약봉투 대조도 같은 규칙을 써야 한다.
+- 허가정보 문서 XML(`EE_DOC_DATA` 효능효과 · `UD_DOC_DATA` 용법용량 · `NB_DOC_DATA` 사용상의주의사항)은 `load/permit_doc.py`가 글로 풀어 `drug.efficacy_doc` · `usage_doc` · `caution_doc`에 넣는다 (12/15, 하이브리드 검색 #15의 문서 조각 원본). 글 모양: 제목·문단은 한 줄씩, ARTICLE 사이는 빈 줄, 표는 행마다 한 줄(칸은 ` | `, 칸 안 문단은 ` / `), 그림은 뺀다. 원본에 두 번 이스케이프된 `<sup>` 같은 태그는 지우고, 본문의 `<QTc- 연장 의약품>` 같은 꺾쇠 글자는 남긴다.
+- 문서 조각(`doc_chunk`, 12/15, #15): `load/load_doc_chunk.py`가 e약은요 전체 + 일반의약품 허가정보 + 시드 약(`seed_test_prereq.sql`) 허가정보를 항목(효능·용법·주의·상호작용·부작용)별 1,000자 이하 조각으로 나눈다 (`load/chunking.py`). 허가정보 주의사항은 블록 제목으로 상호작용·이상반응을 떼어 낸다. 허가가 끝난 약(유효기간만료·취하·폐업·취소)은 뺀다: `drug.permit_status`(허가정보 `CANCEL_NAME`, `load_drug.py`가 채움)가 `정상`인 약만 쓴다 (12/18). 맥락 접두어는 `[약 이름 · 성분 · 항목]`만 붙인다. 12/15 결과: 조각 66,949개, 약 8,590개 (`verify.sql` 3-2).
+- 키워드 색인(`doc_chunk.content_tsv`, 12/16, #15): 접두어 + 본문을 `ai/app/retrieval/tokenizer.py`(Kiwi 형태소 분석)로 나눠 `to_tsvector('simple', ...)`로 저장한다. 검색어도 같은 모듈로 나눠야 맞으므로 적재 스크립트가 ai 패키지의 모듈을 그대로 가져다 쓴다 (`pip install -e ./ai`). 성분명(`drug_ingredient`)은 사용자 사전에 넣어 한 덩어리로 두고, 쪼갠 조각(`산화마그네슘` → `산화`·`마그네슘`)도 함께 색인한다. 조각마다 제품 브랜드 토큰(`베아제정` → `베아제`)도 붙인다: Kiwi가 제품명을 제형과 한 덩어리로 두는 경우가 있어서다. 토큰화에 7분 정도 걸린다 (`verify.sql` 3-3).
+- 임베딩(`doc_chunk.embedding`, 12/18, #15): `load/embed_doc_chunk.py`가 `context_prefix + 줄바꿈 + content`를 `text-embedding-3-large` 1536차원(12/14 결정)으로 임베딩한다. OpenAI 호출은 `ai/app/clients/openai_client.py`의 `embed_texts`로만 하고, 식약처 공공 문서라 `mask=False`로 보낸다. `embedding`이 빈 조각만 256개·10만 자 묶음으로 보내고 묶음마다 커밋하므로, 멈춰도 다시 실행하면 이어서 채운다. `load_doc_chunk.py`를 다시 실행하면 임베딩도 지워진다. 12/18 결과: 66,949개 전체, 19분 (`verify.sql` 3-4).
 - 로그에 서비스키를 남기지 않는다 (`config.mask_secret`, httpx 요청 로그 끔).
 
 ### 12/14 적재 결과
@@ -149,6 +158,38 @@ psql -d yoyak -f verify.sql
   - 용량주의는 복합제 조합마다 행이 따로 있다(아세트아미노펜 257행 중 256행이 복합제). `mix_type`·`mix_ingredients`까지 맞춰 골라야 한다.
   - 연령은 생년월일에 `age_value`만큼 `age_unit`을 더한 날짜로 비교한다 (일 단위로 바꾸지 않음).
   - 제품 매핑이 없는 D코드 320개(단일제 행 없음 70 + M코드 없음 250)의 규칙은 제품과 이어지지 않는다.
+
+## DUR 성분 그래프 적재 (data/load, 12/21)
+
+PostgreSQL의 `dur_ingredient`와 `dur_rule` 병용금기를 Neo4j로 옮긴다. 원본은 PostgreSQL이고 Neo4j는 연결 조회용 복사본이라, DUR을 다시 적재하면 이것도 다시 돌린다. **DUR 성분정보 적재를 먼저** 해야 한다.
+
+```bash
+# 0) 준비: Neo4j 띄우기 (루트에서 docker compose up -d neo4j). 접속은 NEO4J_URI·NEO4J_USER·NEO4J_PASSWORD,
+#    없으면 bolt://localhost:7687, neo4j, 루트 .env의 NEO4J_PASSWORD (그것도 없으면 yoyak-local)
+cd data/load
+
+# 1) 적재. 노드는 MERGE(원본에 없는 노드는 지움), 관계는 한 트랜잭션에서 지우고 다시 만듦 → 여러 번 실행해도 같은 결과
+python load_graph.py --dry-run               # Neo4j에 쓰지 않고 PostgreSQL에서 읽은 건수만
+python load_graph.py                         # 끝나면 노드·관계 수를 출력. 원본과 다르면 ERROR, 종료 코드 1
+# 원본(성분·계열·병용금기) 중 하나라도 0행이면 Neo4j에 쓰지 않고 종료 코드 1 (DUR 적재 전, DATABASE_URL 오입력)
+```
+
+| 그래프 | 원본 | 12/21 건수 |
+|---|---|---|
+| `(:Ingredient {code, nameKr, nameEn})` | `dur_ingredient` 한 행 | 1,477 |
+| `(:Series {name})` | `dur_ingredient.series_name` (R9: 효능군중복에서만 채워짐) | 62 |
+| `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
+| `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
+
+- 제약조건: `Ingredient.code`, `Series.name` UNIQUE (Community는 UNIQUE만 지원).
+- 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
+- `ruleId`는 `dur_rule.id`인데 `load_dur.py`를 다시 돌리면 번호가 바뀐다. 추적용으로만 쓰고, 규칙을 찾을 때는 성분 코드로 찾는다.
+- 쓰는 쪽에서 알아둘 것:
+  - 금기는 방향 없이 `(a)-[:CONTRAINDICATED]-(b)`로 찾는다. 개수를 셀 때는 방향(`->`)을 넣어야 두 배가 되지 않는다.
+  - 한 쌍에 관계가 여러 개일 수 있다 (128쌍, 최대 메트포르민↔이오딕사놀 24개). 금기 사유가 다르거나 MIX 조건이 다른 별개 규칙이다 (예: 에르고타민→수마트립탄은 D001266 복합제일 때, 수마트립탄→에르고타민은 조건 없이 사유가 다름).
+  - `prohibitContent`가 없는 관계가 33개 있다.
+  - 요청한 성분 코드가 그래프에 없으면 '금기 없음'이 아니라 적재 누락이다. AI 서버 `find_contraindications`는 이런 코드를 `missing_codes`로 돌려주고, 확인 API는 그 성분이 든 약을 확인하지 못한 약(`uncheckedItems`)으로 다룬다.
+  - MIX 조건 코드 105개 중 25개는 `dur_ingredient`에 없어(예: D001266) 노드로 잇지 않고 코드 문자열로만 둔다.
 
 ## 12/11 결정 반영
 
