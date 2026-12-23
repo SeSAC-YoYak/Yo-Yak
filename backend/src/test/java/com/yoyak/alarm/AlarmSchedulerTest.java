@@ -1,7 +1,6 @@
 package com.yoyak.alarm;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
@@ -26,13 +25,13 @@ class AlarmSchedulerTest {
         doseSlotRepository, alarmReminderService, Clock.fixed(NOW.toInstant(), ClockConfig.KST));
 
     @Test
-    @DisplayName("지금 시각과 마지막 단계(4)로 회차를 찾고, 회차마다 서비스를 부른다")
+    @DisplayName("지금 시각으로 회차를 찾고, 회차마다 서비스를 부른다")
     void processEachSlot() {
-        given(doseSlotRepository.findDueSlotIds(any(), eq(4))).willReturn(List.of(1L, 2L));
+        given(doseSlotRepository.findDueSlotIds(any())).willReturn(List.of(1L, 2L));
 
         alarmScheduler.processDueSlots();
 
-        verify(doseSlotRepository).findDueSlotIds(NOW, 4);
+        verify(doseSlotRepository).findDueSlotIds(NOW);
         verify(alarmReminderService).process(1L);
         verify(alarmReminderService).process(2L);
     }
@@ -40,7 +39,7 @@ class AlarmSchedulerTest {
     @Test
     @DisplayName("한 회차가 실패해도 다음 회차는 처리한다")
     void continueAfterFailure() {
-        given(doseSlotRepository.findDueSlotIds(any(), eq(4))).willReturn(List.of(1L, 2L, 3L));
+        given(doseSlotRepository.findDueSlotIds(any())).willReturn(List.of(1L, 2L, 3L));
         willThrow(new IllegalStateException("테스트 실패")).given(alarmReminderService).process(2L);
 
         alarmScheduler.processDueSlots();

@@ -80,4 +80,48 @@ class DoseSlotTest {
         assertThat(doseSlot.getNextAlarmAt()).isNull();
         assertThat(doseSlot.getAlarmStep()).isEqualTo(2);
     }
+
+    @Test
+    @DisplayName("보호자 알림 시각을 기록하면 보낸 회차가 된다")
+    void markGuardianNotified() {
+        assertThat(doseSlot.isGuardianNotified()).isFalse();
+
+        doseSlot.markGuardianNotified(SCHEDULED_AT.plusMinutes(30));
+
+        assertThat(doseSlot.isGuardianNotified()).isTrue();
+        assertThat(doseSlot.getGuardianNotifiedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(30));
+    }
+
+    @Test
+    @DisplayName("보호자 알림은 회차당 한 번만 기록한다")
+    void rejectSecondGuardianNotified() {
+        doseSlot.markGuardianNotified(SCHEDULED_AT.plusMinutes(30));
+
+        assertThatThrownBy(() -> doseSlot.markGuardianNotified(SCHEDULED_AT.plusMinutes(60)))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(doseSlot.getGuardianNotifiedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(30));
+    }
+
+    @Test
+    @DisplayName("4단계 뒤 미복용 처리하면 처리 시각을 남기고 다음 처리 시각을 지운다")
+    void markMissedProcessed() {
+        doseSlot.advanceTo(4, SCHEDULED_AT.plusMinutes(75));
+
+        doseSlot.markMissedProcessed(SCHEDULED_AT.plusMinutes(75));
+
+        assertThat(doseSlot.getMissedProcessedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(75));
+        assertThat(doseSlot.getNextAlarmAt()).isNull();
+        assertThat(doseSlot.getAlarmStep()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("4단계 전에는 미복용 처리할 수 없다")
+    void rejectMissedBeforeLastStep() {
+        doseSlot.advanceTo(3, SCHEDULED_AT.plusMinutes(60));
+
+        assertThatThrownBy(() -> doseSlot.markMissedProcessed(SCHEDULED_AT.plusMinutes(75)))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(doseSlot.getMissedProcessedAt()).isNull();
+        assertThat(doseSlot.getNextAlarmAt()).isEqualTo(SCHEDULED_AT.plusMinutes(60));
+    }
 }

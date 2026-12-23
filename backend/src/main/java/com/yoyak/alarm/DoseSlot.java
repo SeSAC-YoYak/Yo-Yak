@@ -108,4 +108,22 @@ public class DoseSlot {
         this.nextAlarmAt = null;
     }
 
+    public boolean isGuardianNotified() {
+        return guardianNotifiedAt != null;
+    }
+
+    public void markGuardianNotified(OffsetDateTime notifiedAt) {
+        if(isGuardianNotified()) {
+            throw new IllegalStateException("이미 보호자 알림을 보낸 회차입니다: " + id);
+        }
+        this.guardianNotifiedAt = Objects.requireNonNull(notifiedAt);
+    }
+
+    public void markMissedProcessed(OffsetDateTime processedAt) {
+        if(alarmStep != LAST_ALARM_STEP) {
+            throw new IllegalStateException("미복용 처리는 마지막 알림(4단계) 뒤에만 합니다: " + alarmStep);
+        }
+        this.missedProcessedAt = Objects.requireNonNull(processedAt);
+        this.nextAlarmAt = null;
+    }
 }

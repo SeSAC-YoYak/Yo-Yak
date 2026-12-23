@@ -13,6 +13,8 @@ public interface DoseRecordRepository extends JpaRepository<DoseRecord, Long> {
     List<DoseRecord> findAllByDoseSlotId(Long doseSlotId);
     List<DoseRecord> findAllByMedicationId(Long medicationId);
 
+    boolean existsByDoseSlotIdAndMedicationId(Long doseSlotId, Long medicationId);
+
     // 회차의 알림 대상 기록. 약을 같이 읽어 와서(join fetch) 약마다 따로 조회하지 않는다
     @Query("""
         select r from DoseRecord r

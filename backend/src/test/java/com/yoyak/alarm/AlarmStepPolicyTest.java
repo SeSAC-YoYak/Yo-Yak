@@ -68,6 +68,22 @@ class AlarmStepPolicyTest {
         assertThat(policy.missedAt(SCHEDULED_AT)).isEqualTo(at(14, 15));
     }
 
+    @Test
+    @DisplayName("보호자 미확인 알림 시각은 첫 알림 + 30분 (13:00 → 13:30)")
+    void guardianNotifyAt() {
+        assertThat(policy.guardianNotifyAt(SCHEDULED_AT)).isEqualTo(at(13, 30));
+    }
+
+    @Test
+    @DisplayName("보호자 알림 시각이 알림 단계 시각이 아니면 서버가 켜지지 않게 막는다")
+    void invalidGuardianNotifyMinutes() {
+        AppProperties properties = new AppProperties("http://localhost:8000", "test-key",
+            new AppProperties.Alarm(30, List.of(15, 30, 60), 20, 15));
+
+        assertThatThrownBy(() -> new AlarmStepPolicy(properties))
+            .isInstanceOf(IllegalStateException.class);
+    }
+
     private static void assertStep(Optional<AlarmStep> actual, int step,
                                    OffsetDateTime deliverAt, OffsetDateTime nextAlarmAt) {
         assertThat(actual).contains(new AlarmStep(step, deliverAt, nextAlarmAt));
