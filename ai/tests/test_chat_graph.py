@@ -98,6 +98,17 @@ async def test_masked_text_is_used_after_masking() -> None:
     assert classifier.texts == ["[연락처] 머리 아파"]
 
 
+@pytest.mark.asyncio
+async def test_default_masker_hides_personal_info() -> None:
+    # 실제 서버는 기본 ChatDeps를 쓴다. maskedContent는 메인 서버 DB와 Langfuse에 남는다 (CHT-06, NFR-001)
+    state = await run(
+        make_request(Topic.COMBINATION, "제 이름은 홍길동이고 010-1234-5678이에요"),
+        ChatDeps(),
+    )
+
+    assert state["masked_content"] == "제 이름은 [이름]이고 [연락처]이에요"
+
+
 # ---------- ② 위험 증상·거절 ----------
 
 
