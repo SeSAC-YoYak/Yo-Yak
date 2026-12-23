@@ -126,6 +126,10 @@ public class Alarm {
         }
     }
 
+    public boolean isForGuardian() {
+        return alarmType == AlarmType.GUARDIAN_UNCHECKED || alarmType == AlarmType.GUARDIAN_MISSED;
+    }
+
     public boolean isResponded() {
         return response != null;
     }
