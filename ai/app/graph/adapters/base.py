@@ -6,7 +6,7 @@
 | 어댑터 | 명세 | 담당 | 연결 예정 (WBS) |
 | --- | --- | --- | --- |
 | Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
-| Guardrail | GRD-01 guardrail.check_input() (app/guardrail/ RuleGuardrail, 연결됨) | 김성은 | 12/18 규칙 판정. 애매할 때 LLM 판정은 다음 작업 |
+| Guardrail | GRD-01 guardrail.check_input() (app/guardrail/ LlmGuardrail, 연결됨) | 김성은 | 분류 모델이 판정, 실패하면 규칙(RuleGuardrail) |
 | DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/16 하이브리드 검색 이후 |
 | SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
 | AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |

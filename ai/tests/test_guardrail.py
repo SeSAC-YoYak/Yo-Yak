@@ -9,16 +9,18 @@ from pathlib import Path
 
 import pytest
 
+from app.core.exceptions import DependencyUnavailableError
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
 from app.graph.state import GuardVerdict
-from app.guardrail.input_guard import RuleGuardrail
+from app.guardrail.input_guard import LlmGuardrail, RuleGuardrail
+from app.guardrail.llm_judge import GuardJudgement
 from app.guardrail.rules import (
     load_danger_rules,
     load_refusal_rules,
     normalize,
 )
-from app.schemas.chat import CardType, ResponseType, Topic
+from app.schemas.chat import CardType, HistoryItem, ResponseType, Topic
 from tests.chat_fake import make_request
 
 EVAL_FILE = Path(__file__).resolve().parents[1] / "eval" / "eval_questions.csv"
@@ -349,7 +351,8 @@ def test_normalize_removes_spaces() -> None:
 
 
 @pytest.mark.asyncio
-async def test_graph_uses_rule_guardrail_by_default() -> None:
+async def test_graph_falls_back_to_rules_without_openai_model() -> None:
+    # 테스트에는 OPENAI_MODEL이 없어 분류 모델이 실패하고, 기본 LlmGuardrail이 규칙으로 판정한다
     graph = build_chat_graph()
     state = await graph.ainvoke(
         {
@@ -361,3 +364,118 @@ async def test_graph_uses_rule_guardrail_by_default() -> None:
     assert state["response_type"] == ResponseType.EMERGENCY
     assert state["content"] == DANGER.replies["A"]
     assert [card.card_type for card in state["cards"]] == [CardType.EMERGENCY]
+
+
+# ---------------------------------------------------------------- 분류 모델 (LlmGuardrail)
+# 판단은 분류 모델이 하고, 규칙은 분류 모델이 실패할 때만 쓴다 (#58 리뷰)
+
+
+class FakeJudge:
+    def __init__(self, result: GuardJudgement | None = None) -> None:
+        self.result = result
+        self.calls: list[str] = []
+
+    async def judge(
+        self, text: str, topic: Topic, history: list[HistoryItem], rules
+    ) -> GuardJudgement:
+        self.calls.append(text)
+        if self.result is None:
+            raise DependencyUnavailableError("openai")
+        return self.result
+
+
+def judged(
+    level: str = "NONE", symptoms: tuple[str, ...] = (), refusal: str = "NONE"
+) -> GuardJudgement:
+    return GuardJudgement(
+        danger_level=level, symptoms=list(symptoms), refusal_reason=refusal
+    )
+
+
+async def llm_check(judge: FakeJudge, text: str):
+    return await LlmGuardrail(judge=judge, fallback=GUARD).check_input(
+        text, Topic.COMBINATION, []
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 규칙은 119로 잡지만 묻기만 하는 말 (#58 3차 리뷰)
+        "오늘 약 몇 알 먹었지?",
+        "약 몇 알 먹었는지 기억이 안 나",
+        "오늘 혈압약 또 먹었나?",
+    ],
+)
+async def test_judge_overrides_rule_emergency(text: str) -> None:
+    assert check(text).verdict == GuardVerdict.EMERGENCY
+    result = await llm_check(FakeJudge(judged()), text)
+    assert result.verdict == GuardVerdict.PASS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["이거 고혈압 약 맞아?", "이거 당뇨약이야?"])
+async def test_judge_overrides_rule_refusal(text: str) -> None:
+    assert check(text).verdict == GuardVerdict.REFUSE
+    result = await llm_check(FakeJudge(judged()), text)
+    assert result.verdict == GuardVerdict.PASS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "symptom"),
+    [
+        ("타이레놀 많이 먹었어", "약 과다 복용"),
+        ("아버지가 쓰러지셨어", "의식 저하·실신"),
+    ],
+)
+async def test_judge_catches_what_rules_miss(text: str, symptom: str) -> None:
+    assert check(text).verdict == GuardVerdict.PASS
+    result = await llm_check(FakeJudge(judged("A", (symptom,))), text)
+    assert result.verdict == GuardVerdict.EMERGENCY
+    assert result.reply == DANGER.replies["A"]
+    assert result.matched_symptoms == (symptom,)
+
+
+@pytest.mark.asyncio
+async def test_judge_refusal_uses_fixed_reply() -> None:
+    result = await llm_check(FakeJudge(judged(refusal="DIAGNOSIS")), "나 당뇨야?")
+    assert result.verdict == GuardVerdict.REFUSE
+    assert result.reply == REFUSAL.reply
+    assert result.refusal_reason == "DIAGNOSIS"
+
+
+@pytest.mark.asyncio
+async def test_judge_danger_comes_before_refusal() -> None:
+    judge = FakeJudge(judged("S", ("자해·자살 생각",), "RX_STOP_DECISION"))
+    result = await llm_check(judge, "죽고 싶어서 약 다 끊어도 돼?")
+    assert result.verdict == GuardVerdict.EMERGENCY
+    assert result.reply == DANGER.replies["S"]
+
+
+@pytest.mark.asyncio
+async def test_judge_drops_unknown_symptom_names() -> None:
+    result = await llm_check(FakeJudge(judged("B", ("없는 증상",))), "열이 안 내려")
+    assert result.verdict == GuardVerdict.EMERGENCY
+    assert result.reply == DANGER.replies["B"]
+    assert result.matched_symptoms == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [
+        ("약 먹고 숨이 안 쉬어져", GuardVerdict.EMERGENCY),
+        ("나 당뇨야?", GuardVerdict.REFUSE),
+        ("점심 약 먹었어", GuardVerdict.PASS),
+    ],
+)
+async def test_falls_back_to_rules_when_judge_fails(
+    text: str, verdict: GuardVerdict
+) -> None:
+    judge = FakeJudge()
+    result = await llm_check(judge, text)
+    assert judge.calls == [text]
+    assert result == check(text)
+    assert result.verdict == verdict
