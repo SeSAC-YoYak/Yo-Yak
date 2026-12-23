@@ -48,7 +48,18 @@ URL: /api/v1/drugs/{itemSeq}
     "itemSeq": "200000004",
     "itemName": "타이레놀정500밀리그램(아세트아미노펜)",
     "etcOtc": "OTC",
-    "ingredients": [{ "ingredientName": "아세트아미노펜", "amount": 500, "unit": "mg" }],
+    "ingredients": [
+      {
+        "mtralCode": "M000001",
+        "ingredientName": "아세트아미노펜",
+        "activeAmount": 500,
+        "saltAmount": 500,
+        "itemNameAmount": 500,
+        "unit": "mg",
+        "perAmount": 1,
+        "perUnit": "정"
+      }
+    ],
     "usageText": "성인 1회 1~2정씩 1일 3~4회 ...",
     "usageSourceName": "식약처 의약품개요정보(e약은요)",
     "dosageLimit": {
@@ -62,8 +73,15 @@ URL: /api/v1/drugs/{itemSeq}
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
+| ingredients[] | Object[] | Y | 주성분과 함량. DRG-01 `ingredients[]`를 그대로 전달 (12/23) |
+| ingredients[].activeAmount | Number | N | 유효성분 기준 함량. 뜻은 DRG-01과 같음 |
+| ingredients[].saltAmount | Number | N | 염 기준 원료 함량. 뜻은 DRG-01과 같음 |
+| ingredients[].itemNameAmount | Number | N | 품목명에 적힌 함량. 단일 성분 약만 채움 |
+| ingredients[].unit | String | N | 세 값의 공통 단위 (환산할 수 있으면 mg) |
+| ingredients[].perAmount / perUnit | Number / String | N | 함량의 기준 분량 (1정, 100mL 등) |
 | usageText | String | N | 허가 용법 문구 (참고로 표시) |
 | dosageLimit | Object | N | 스테퍼 범위. null이면 "허가 용법을 확인하지 못해 등록할 수 없어요. 약사에게 확인해 주세요"를 보여주고 다음으로 가지 않음 (12/9 결정: 등록 불가) |
+- (12/23) 성분 함량은 DRG-01의 세 값을 그대로 전달한다. 화면(SCR-014)에는 `itemNameAmount`를 먼저 보여 주고, 없으면 `activeAmount`, 그것도 없으면 `saltAmount`를 보여 준다 (염 기준 함량은 품목명 함량과 다를 수 있어서).
 - 범위를 넘는 선택은 화면에서 "허가된 용법을 넘었어요. 약사에게 먼저 확인해 주세요"로 막고, 저장(MED-02)에서도 다시 검사한다.
 
 ### Status Code · 예외 상황
