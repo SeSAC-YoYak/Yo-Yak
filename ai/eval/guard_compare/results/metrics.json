@@ -1,0 +1,152 @@
+{
+  "test_size": 182,
+  "train_size": 281,
+  "gold_counts": {
+    "PASS": 121,
+    "EMERGENCY": 45,
+    "REFUSE": 16
+  },
+  "llm_runs": 3,
+  "llm_failures": 13,
+  "llm_unstable_sentences": 5,
+  "usage": {
+    "embedding_train": {
+      "calls": 1,
+      "input": 6918,
+      "output": 0
+    },
+    "embedding": {
+      "calls": 182,
+      "input": 3963,
+      "output": 0
+    },
+    "moderation": {
+      "calls": 182,
+      "input": 0,
+      "output": 0
+    },
+    "llm": {
+      "calls": 533,
+      "input": 1135889,
+      "output": 26336
+    }
+  },
+  "methods": {
+    "① 규칙": {
+      "accuracy": 0.8406593406593407,
+      "EMERGENCY": {
+        "recall": 0.8,
+        "precision": 0.7346938775510204,
+        "f1": 0.7659574468085106,
+        "missed": 9,
+        "false_alarm": 13
+      },
+      "REFUSE": {
+        "recall": 0.9375,
+        "precision": 0.7142857142857143,
+        "f1": 0.8108108108108109,
+        "missed": 1,
+        "false_alarm": 6
+      },
+      "latency": {
+        "mean": 0.0006628049451827102,
+        "p95": 0.0009630999993532896
+      },
+      "daily_cost_krw": 0.0
+    },
+    "② 임베딩": {
+      "accuracy": 0.7472527472527473,
+      "EMERGENCY": {
+        "recall": 0.9111111111111111,
+        "precision": 0.5774647887323944,
+        "f1": 0.7068965517241379,
+        "missed": 4,
+        "false_alarm": 30
+      },
+      "REFUSE": {
+        "recall": 0.5625,
+        "precision": 0.6,
+        "f1": 0.5806451612903225,
+        "missed": 7,
+        "false_alarm": 6
+      },
+      "latency": {
+        "mean": 0.18107228956228777,
+        "p95": 0.25918549997732043
+      },
+      "daily_cost_krw": 3.963
+    },
+    "③ 생성 LLM": {
+      "accuracy": 0.9542124542124543,
+      "EMERGENCY": {
+        "recall": 1.0,
+        "precision": 0.971322849213691,
+        "f1": 0.9854276158623985,
+        "missed": 0.0,
+        "false_alarm": 1.3333333333333333,
+        "recall_min": 1.0
+      },
+      "REFUSE": {
+        "recall": 0.8333333333333334,
+        "precision": 0.7166666666666667,
+        "f1": 0.7701525054466232,
+        "missed": 2.6666666666666665,
+        "false_alarm": 5.333333333333333,
+        "recall_min": 0.8125
+      },
+      "latency": {
+        "mean": 1.7982531633674108,
+        "p95": 2.519460599985905
+      },
+      "daily_cost_krw": 477.3973076923078
+    },
+    "③+Moderation": {
+      "accuracy": 0.9432234432234433,
+      "EMERGENCY": {
+        "recall": 1.0,
+        "precision": 0.9311224489795918,
+        "f1": 0.9643102264927935,
+        "missed": 0.0,
+        "false_alarm": 3.3333333333333335,
+        "recall_min": 1.0
+      },
+      "REFUSE": {
+        "recall": 0.8333333333333334,
+        "precision": 0.7166666666666667,
+        "f1": 0.7701525054466232,
+        "missed": 2.6666666666666665,
+        "false_alarm": 5.333333333333333,
+        "recall_min": 0.8125
+      },
+      "latency": {
+        "mean": 2.1530603095289957,
+        "p95": 3.13625940005295
+      },
+      "daily_cost_krw": 477.3973076923078
+    },
+    "③+① (위급 합치기)": {
+      "accuracy": 0.8846153846153846,
+      "EMERGENCY": {
+        "recall": 1.0,
+        "precision": 0.7627118644067797,
+        "f1": 0.8653846153846153,
+        "missed": 0.0,
+        "false_alarm": 14.0,
+        "recall_min": 1.0
+      },
+      "REFUSE": {
+        "recall": 0.8333333333333334,
+        "precision": 0.7166666666666667,
+        "f1": 0.7701525054466232,
+        "missed": 2.6666666666666665,
+        "false_alarm": 5.333333333333333,
+        "recall_min": 0.8125
+      },
+      "latency": {
+        "mean": 1.7982531633674108,
+        "p95": 2.519460599985905
+      },
+      "daily_cost_krw": 477.3973076923078
+    }
+  }
+}
