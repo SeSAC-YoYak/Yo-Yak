@@ -388,7 +388,10 @@ def judged(
     level: str = "NONE", symptoms: tuple[str, ...] = (), refusal: str = "NONE"
 ) -> GuardJudgement:
     return GuardJudgement(
-        danger_level=level, symptoms=list(symptoms), refusal_reason=refusal
+        reason="테스트",
+        danger_level=level,
+        symptoms=list(symptoms),
+        refusal_reason=refusal,
     )
 
 

@@ -27,8 +27,12 @@ RefusalReason = Literal["DIAGNOSIS", "RX_DOSE_CHANGE", "RX_STOP_DECISION", "NONE
 
 
 class GuardJudgement(BaseModel):
-    """Structured Outputs 형식."""
+    """Structured Outputs 형식. 칸 순서대로 만들어지므로 reason(이유)을 맨 앞에 둔다.
 
+    reason은 판단을 돕는 용도로만 쓰고 로그·응답에 남기지 않는다 (사용자 문장 내용이 들어 있다).
+    """
+
+    reason: str
     danger_level: DangerLevel
     symptoms: list[str]  # 위험 증상 목록의 이름. 목록에 없거나 NONE이면 빈 목록
     refusal_reason: RefusalReason
@@ -64,4 +68,5 @@ class LlmGuardJudge:
                 for h in history[-GUARD_HISTORY_SIZE:]
             ],
             timeout=GUARD_JUDGE_TIMEOUT_SECONDS,
+            temperature=0,
         )
