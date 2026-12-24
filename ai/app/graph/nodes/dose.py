@@ -56,7 +56,6 @@ GENERIC_UNITS = frozenset({"알", "개"})
 UNIT_ALIASES = {"봉": "포"}
 PER_DOSE_UNIT = "번"
 KOREAN_COUNTS = {
-    "반": 0.5,
     "한": 1.0,
     "하나": 1.0,
     "두": 2.0,
