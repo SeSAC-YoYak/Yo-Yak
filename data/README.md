@@ -161,7 +161,7 @@ psql -d yoyak -f verify.sql
 
 ## DUR 성분 그래프 적재 (data/load, 12/21 · 12/22 약 연결)
 
-PostgreSQL의 `dur_ingredient`와 `dur_rule` 병용금기, 허가 상태가 '정상'인 `drug`와 그 성분 연결을 Neo4j로 옮긴다. 원본은 PostgreSQL이고 Neo4j는 연결 조회용 복사본이라, DUR이나 허가정보를 다시 적재하면 이것도 다시 돌린다. **허가정보·DUR 성분정보 적재를 먼저** 해야 한다.
+PostgreSQL의 `dur_ingredient`와 `dur_rule` 병용금기, `drug`와 그 성분 연결을 Neo4j로 옮긴다. 허가가 끝난 약도 넣고 `permitStatus`로 구분한다 (#102). 원본은 PostgreSQL이고 Neo4j는 연결 조회용 복사본이라, DUR이나 허가정보를 다시 적재하면 이것도 다시 돌린다. **허가정보·DUR 성분정보 적재를 먼저** 해야 한다.
 
 ```bash
 # 0) 준비: Neo4j 띄우기 (루트에서 docker compose up -d neo4j). 접속은 NEO4J_URI·NEO4J_USER·NEO4J_PASSWORD,
@@ -172,7 +172,7 @@ cd data/load
 python load_graph.py --dry-run               # Neo4j에 쓰지 않고 PostgreSQL에서 읽은 건수만
 python load_graph.py                         # 끝나면 노드·관계 수를 출력. 원본과 다르면 ERROR, 종료 코드 1
 # 원본(성분·계열·병용금기·약·약-성분 연결) 중 하나라도 0행이면 Neo4j에 쓰지 않고 종료 코드 1 (DUR·허가정보 적재 전, DATABASE_URL 오입력)
-# 로컬 실행 시간 약 40초 (약 노드 35,179개)
+# 로컬 실행 시간: 12/24 약 2분 20초 (약 노드 42,670개, 컴퓨터 부하가 높은 상태에서 잰 값)
 ```
 
 | 그래프 | 원본 | 12/21 건수 |
@@ -181,8 +181,8 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 | `(:Series {name})` | `dur_ingredient.series_name` (R9: 효능군중복에서만 채워짐) | 62 |
 | `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
 | `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
-| `(:Drug {itemSeq, itemName, etcOtc, atcCode, mtralCodes})` | `drug` 중 `permit_status = '정상'` 한 행. `mtralCodes`는 `drug_ingredient` M코드 목록(없으면 `[]`) | 35,179 (12/22) |
-| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 29,127 (약 22,501) |
+| `(:Drug {itemSeq, itemName, etcOtc, atcCode, permitStatus, mtralCodes})` | `drug` 한 행. `permitStatus`는 `permit_status`, `mtralCodes`는 `drug_ingredient` M코드 목록(없으면 `[]`) | 42,670 (12/24, 정상 35,179) |
+| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 34,834 (약 26,850, 12/24) |
 
 - 제약조건: `Ingredient.code`, `Series.name`, `Drug.itemSeq` UNIQUE (Community는 UNIQUE만 지원).
 - 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
@@ -201,17 +201,17 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
   - 실제 예: 액타존정15밀리그램(M092005)과 듀글로우정10/15밀리그램(M235069·M258339)은 M코드가 겹치지 않지만 둘 다 D000109 피오글리타존으로 이어진다.
   - D코드만 쓰면 DUR 성분과 이어지지 않는 정상 약(약 12,100개)을 판정하지 못한다.
   - 테스토스테론처럼 에스터가 달라 제형·투여 간격이 꽤 다른 경우도 같은 D코드로 묶인다. 중복으로 볼지는 확인 필요(아래 '확인 필요').
-- `Drug` 노드는 DUR 성분과 이어지지 않는 약도 만든다. 정상 약 35,179개 = DUR 성분과 이어짐 22,501 + 성분 행은 있지만 D코드 없음 12,107 + 성분 행 없음 571.
+- `Drug` 노드는 DUR 성분과 이어지지 않는 약도 만든다. 정상 약 35,179개 = DUR 성분과 이어짐 22,501 + 성분 행은 있지만 D코드 없음 12,107 + 성분 행 없음 571. 허가가 끝난 약 7,491개 = 이어짐 4,349 + D코드 없음 3,072 + 성분 행 없음 70.
 - 연결이 빠지는 곳:
   - M코드가 없는 D코드 320개: 어떤 약과도 이어지지 않는다. 이 성분의 금기는 약 단위 확인에서 잡히지 않는다.
-  - 성분 행이 없는 정상 약 571개: `mtralCodes = []`, `CONTAINS` 없음. 확인 API는 `NO_INGREDIENT_DATA`로 다룬다.
+  - 성분 행이 없는 약 641개(정상 571, 허가 끝남 70): `mtralCodes = []`, `CONTAINS` 없음. 확인 API는 `NO_INGREDIENT_DATA`로 다룬다.
   - D코드 여러 개에 이어지는 M코드 24개: 한 약 성분이 `CONTAINS` 여러 개가 된다.
-- 이슈 #51 본문의 26,850은 허가 상태를 거르기 전 수이고, '정상'만 넣으면 22,501이다.
-- 허가 상태가 '정상'에서 바뀐 약은 다시 적재할 때 노드째 지운다.
+- 허가가 끝난 약(12/24: 유효기간만료 4,661 · 취하 2,703 · 폐업 80 · 행정(취소) 24 · 취소 23)도 성분은 똑같이 확인한다. 다시 적재할 때 허가 상태가 바뀌었으면 `permitStatus`를 갱신하고, `drug`에서 빠진 약만 노드째 지운다 (#102).
 - AI 서버 조회 (`ai/app/retrieval/dur_graph.py`):
   - `find_contraindications_by_items`: 서로 다른 두 약 사이의 병용금기만 찾는다. 한 약 안의 성분끼리는 경고하지 않는다 (12/22 실측으로는 그런 약이 0개).
   - `find_duplicate_ingredients`: 겹치는 D코드와, D코드로 이어지지 않으면서 겹치는 M코드를 함께 돌려준다. M코드 성분명은 그래프에 없어 `drug_ingredient`에서 찾는다.
-  - 그래프에 없는 약은 `DRUG_NOT_FOUND`, 성분 행이 없는 약은 `NO_INGREDIENT_DATA`로 돌려준다. 허가 상태가 '정상'이 아닌 약도 그래프에 없어 `DRUG_NOT_FOUND`가 된다.
+  - DB에 없는 약은 `DRUG_NOT_FOUND`, 성분 행이 없는 약은 `NO_INGREDIENT_DATA`로 돌려준다.
+  - 두 함수 모두 그래프에 있는 약의 허가 상태를 `permit_statuses`로 함께 돌려준다. 허가가 끝난 약의 등록을 막을지는 SAF-01(#86)에서 정한다. 약이 2개 미만이면 조회하지 않으므로 허가 상태도 비어 있다.
 - 12/22 확인: 시드 약 5개와 평가용 약봉투 11묶음에서는 금기·중복 0건. 평가용 40개 전체로는 같은 성분 중복 4건 (리피토정20·40밀리그램, 울트라셋정·타이레놀정500·타이레놀8시간이알서방정의 아세트아미노펜). 평가용 약 3개(200410869·200700634·202502560)는 성분 행이 없어 `NO_INGREDIENT_DATA`.
 
 ## 12/11 결정 반영
