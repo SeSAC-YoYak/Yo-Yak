@@ -7,6 +7,7 @@ schema/schema.sql     DB 설계 v2.2 DDL (12/11 매핑표 변경 반영). 모든
 schema/docker-init.sh docker compose의 postgres가 처음 뜰 때 아래 1~5를 자동 실행 (3은 테스트 행 5개)
 load/                 공공 의약품 데이터 수집·적재 (12/14): 허가정보 → drug, e약은요 → drug_easy_info, 주성분 → drug_ingredient
                       DUR 성분정보 7종 (12/15) → dur_ingredient, dur_ingredient_map, dur_rule
+                      일반의약품 용법 글 (12/24) → drug_dosage_limit
 mapping/              매핑표 (2026-12-11). 자세한 내용은 mapping/README.md
   db/                   DB 테이블에 넣는 표 + load_mappings.sql
   tables/               코드에서 읽는 표 (증상-효능, 위험 증상, 단위 정규화, 이름 정규화 등)
@@ -213,6 +214,56 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
   - `find_duplicate_ingredients`: 겹치는 D코드와, D코드로 이어지지 않으면서 겹치는 M코드를 함께 돌려준다. M코드 성분명은 그래프에 없어 `drug_ingredient`에서 찾는다.
   - 그래프에 없는 약은 `DRUG_NOT_FOUND`, 성분 행이 없는 약은 `NO_INGREDIENT_DATA`로 돌려준다. 허가 상태가 '정상'이 아닌 약도 그래프에 없어 `DRUG_NOT_FOUND`가 된다.
 - 12/22 확인: 시드 약 5개와 평가용 약봉투 11묶음에서는 금기·중복 0건. 평가용 40개 전체로는 같은 성분 중복 4건 (리피토정20·40밀리그램, 울트라셋정·타이레놀정500·타이레놀8시간이알서방정의 아세트아미노펜). 평가용 약 3개(200410869·200700634·202502560)는 성분 행이 없어 `NO_INGREDIENT_DATA`.
+
+## 일반의약품 용법 범위 적재 (data/load, 12/24)
+
+허가 상태가 '정상'인 일반의약품의 용법 글을 나이별 1회량·하루 횟수·하루 최대로 나눠 `drug_dosage_limit`에 넣는다 (#88). DRG-02가 이 값을 쓴다. **의약품 데이터 적재를 먼저** 해야 한다.
+
+```bash
+# 0) 12/24 전에 만든 DB는 근거 값 EASY_DOC을 한 번 추가한다 (새로 만드는 DB는 schema.sql에 들어 있음)
+psql -d yoyak <<'SQL'
+BEGIN;
+ALTER TABLE drug_dosage_limit DROP CONSTRAINT drug_dosage_limit_limit_source_check;
+ALTER TABLE drug_dosage_limit ADD CONSTRAINT drug_dosage_limit_limit_source_check
+    CHECK (limit_source IN ('DUR_CAPACITY', 'UD_DOC', 'CALCULATED', 'EASY_DOC'));
+COMMIT;
+SQL
+
+# 1) 적재. 한 트랜잭션에서 지우고 다시 넣음 → 여러 번 실행해도 같은 결과
+cd data/load
+python load_dosage_limit.py --dry-run        # DB를 읽기만 하고 건수와 저장하지 않은 이유 확인
+python load_dosage_limit.py
+
+# 2) 확인: verify.sql 13번
+psql -d yoyak -f verify.sql
+```
+
+- 읽는 방법 (`load/dosage_limit.py`): 글을 앞에서부터 아는 표현으로만 끝까지 읽는다. 모르는 말이 하나라도 있으면 추정하지 않고 그 약을 저장하지 않는다.
+- 허가 용법(`drug.usage_doc`)을 먼저 쓰고, 읽지 못한 약만 e약은요(`drug_easy_info.use_method`)로 채운다. e약은요는 하루 횟수와 나이 숫자가 허가 용법과 모두 같을 때만 쓴다. 신장이 나쁜 환자에 관한 말이 허가 용법에만 있으면 쓰지 않는다.
+- 제품명의 제형과 단위가 다르면 저장하지 않는다 (예: 엘코프캡슐의 e약은요 '1회 1정').
+- `limit_source`: 글에 적힌 하루 최대 `UD_DOC`, 1회 최대량 × 하루 최대 횟수 `CALCULATED`, e약은요에서 읽은 행은 하루 최대를 어떻게 구했든 `EASY_DOC`.
+- `DUR_CAPACITY`는 아직 넣지 않는다. DUR 용량주의는 성분량(mg) 기준이라 '하루 몇 정'으로 바꾸려면 1정에 든 성분량이 확실해야 한다.
+- 나이가 '성인'뿐이거나 없으면 `age_from`·`age_to`가 NULL이다. 만 나이로 나타낼 수 없는 1세 미만 구간(3개월 이상~12개월 미만)은 저장하지 않는다.
+- 복용 기간 제한('10일 이상 복용하지 않는다')은 넣을 칸이 없어 `source_text`에만 남는다.
+
+### 12/24 적재 결과
+
+정상 일반의약품 8,578개 중 3,640개를 읽었다 (허가 용법 3,271, e약은요 369). 행은 4,822개다 (`CALCULATED` 4,273, `EASY_DOC` 470, `UD_DOC` 79).
+
+| 저장하지 않은 이유 | 약 |
+|---|---|
+| 모르는 말 (바르는 약, 증상별 용법, 체중 기준, 첫날 용량이 다른 약 등) | 4,478 |
+| 1회량을 개수로 적지 않음 (성분량만 있음 등) | 144 |
+| 필요할 때 한 번 더 먹는 용법 | 92 |
+| 1회량이 여러 개 | 54 |
+| 성인과 나이가 겹침 (소아의 나이 상한이 없음) | 45 |
+| e약은요가 허가 용법과 맞지 않음 | 44 |
+| 1회량인지 하루 양인지 알 수 없음 | 43 |
+| 제품명의 제형과 단위가 다름 | 13 |
+| 그 밖 | 25 |
+
+- 저장하지 않은 약은 DRG-02에 범위가 없어 등록할 수 없다 (12/9 결정). 바르거나 붙이는 약(거친 분류로 약 2,065개)도 이번에는 등록을 막는다.
+- 평가용 약봉투의 일반의약품 13개 중 7개를 읽었다. 읽지 못한 6개: 마그밀정, 부루펜정400mg, 삼아탄툼액, 뮤테란캡슐200mg, 뮤코펙트정, 스타빅현탁액.
 
 ## 12/11 결정 반영
 
