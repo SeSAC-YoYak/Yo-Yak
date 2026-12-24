@@ -88,7 +88,7 @@ URL: /api/v1/prescriptions/recognize
 - 메인 서버는 받은 파일을 저장하지 않고 같은 multipart(`image`)로 전달한다. 헤더 `X-Internal-Api-Key`.
 - AI 서버 응답은 위 `data`에서 `draftId`만 빠진 구조다. 인식 결과 형식(Structured Outputs)에는 환자 이름 칸을 두지 않고, 저장 전에 응답 텍스트에 마스킹(이름·주민번호·연락처·병원명)을 다시 적용한다. Langfuse에는 마스킹한 텍스트만 남긴다.
 - 메인·AI 서버 모두 사진을 메모리에서만 다루고 파일·S3·임시 폴더에 쓰지 않는다. 요청 본문은 에러 로그·Nginx 기록에 남기지 않는다 (NFR-002).
-- 타임아웃 20초 (NFR-008).
+- 응답 목표 20초 (NFR-008). 메인 서버가 AI 서버를 기다리는 제한 시간은 25초다. AI 서버의 OpenAI 호출 제한 20초에 사진 정리·DB 대조 시간을 더한 값이다 (12/23, 실제 약봉투 사진 측정 기준).
 
 ### Status Code · 예외 상황
 
@@ -98,7 +98,7 @@ URL: /api/v1/prescriptions/recognize
 | 400 Bad Request | JPG·PNG 아님, 10MB 초과, 2장 이상 | INVALID_IMAGE | 사진 파일(JPG, PNG)만 올릴 수 있어요. |
 | 400 Bad Request | 약 이름을 하나도 못 읽음 | RECOGNITION_FAILED | 약 이름을 읽지 못했어요. 이름으로 검색해 주세요. |
 | 403 Forbidden | 연결되지 않은 계정에 대신 등록 | GUARDIAN_NOT_CONNECTED | 접근 권한이 없습니다. |
-| 503 Service Unavailable | AI 서버·OpenAI 실패, 20초 초과 | AI_UNAVAILABLE | 잠시 후 다시 시도해 주세요. |
+| 503 Service Unavailable | AI 서버·OpenAI 실패, AI 서버 호출 25초 초과 | AI_UNAVAILABLE | 잠시 후 다시 시도해 주세요. |
 
 ### 확인 필요
 

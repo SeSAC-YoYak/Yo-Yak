@@ -27,7 +27,10 @@ public enum ErrorCode {
     DRUG_NOT_CONFIRMED(HttpStatus.BAD_REQUEST, "의약품 정보에서 찾지 못했어요. 약사에게 확인해 주세요."),
     DRUG_TYPE_MISMATCH(HttpStatus.BAD_REQUEST, "일반의약품만 이름으로 등록할 수 있어요."),
     SAFETY_CHECK_REQUIRED(HttpStatus.BAD_REQUEST, "등록 전 확인을 다시 해 주세요."),
-    DOSAGE_LIMIT_UNAVAILABLE(HttpStatus.BAD_REQUEST, "허가 용법을 확인하지 못해 등록할 수 없어요. 약사에게 확인해 주세요.");
+    DOSAGE_LIMIT_UNAVAILABLE(HttpStatus.BAD_REQUEST, "허가 용법을 확인하지 못해 등록할 수 없어요. 약사에게 확인해 주세요."),
+    SNOOZE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "마지막 알림이라 더 미룰 수 없어요."),
+    ALARM_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없어요."),
+    ALREADY_RESPONDED(HttpStatus.CONFLICT, "이미 기록했어요.");
 
     private final HttpStatus status;
     private final String message;

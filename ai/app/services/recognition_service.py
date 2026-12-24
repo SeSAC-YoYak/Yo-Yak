@@ -25,9 +25,9 @@ PROMPT_PATH = (
     Path(__file__).resolve().parents[1] / "prompts" / "recognize_prescription.md"
 )
 
-# [임시] OpenAI 호출 제한 시간(초). 전체 20초(NFR-008) 안에 DB 대조와 서버 간 전달 시간을 남긴다.
-# 실제 모델로 재 보고 조정한다
-RECOGNITION_TIMEOUT_SECONDS = 15.0
+# OpenAI 호출 제한 시간(초). 12/23 실제 약봉투 사진 18장 측정에서 한 번 호출에 7.6~18.2초가 걸려
+# 15초로는 절반이 시간 초과였다 (#98). 메인 서버(REG-01)가 AI 서버를 기다리는 시간은 이보다 길게 잡는다
+RECOGNITION_TIMEOUT_SECONDS = 20.0
 
 # 가린 표시와 그 뒤의 호칭. '홍길동님' → '[이름]님'처럼 약 정보가 남지 않은 칸을 찾는 데 쓴다
 MASKED_ONLY = re.compile(

@@ -13,6 +13,7 @@ import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 
 @Entity
 @Table(
@@ -91,4 +92,61 @@ public class Alarm {
         alarm.deliverAt = deliverAt;
         return alarm;
     }
+
+    // 정책정의서 3번: 첫 알림 후 30분까지 체크하지 않은 약이 있으면 보호자에게 알린다
+    public static Alarm guardianUnchecked(DoseSlot doseSlot, DeviceUser guardian,
+                                          GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        return guardian(AlarmType.GUARDIAN_UNCHECKED, doseSlot, guardian, guardianLink, deliverAt);
+    }
+
+    // 정책정의서 3번: 마지막 알림 후 15분까지 체크가 없어 미복용 처리하면 보호자에게 알린다
+    public static Alarm guardianMissed(DoseSlot doseSlot, DeviceUser guardian,
+                                       GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        return guardian(AlarmType.GUARDIAN_MISSED, doseSlot, guardian, guardianLink, deliverAt);
+    }
+
+    // 받는 사람은 보호자. alarm CHECK: DOSE가 아니면 guardian_link_id 필수, NUDGE가 아니면 sender 없음
+    private static Alarm guardian(AlarmType alarmType, DoseSlot doseSlot, DeviceUser guardian,
+                                  GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        if (!guardianLink.isConnected()) {
+            throw new IllegalArgumentException("연결이 해제된 보호자에게는 알림을 만들지 않습니다: " + guardianLink.getId());
+        }
+        Alarm alarm = new Alarm();
+        alarm.receiver = guardian;
+        alarm.doseSlot = doseSlot;
+        alarm.guardianLink = guardianLink;
+        alarm.alarmType = alarmType;
+        alarm.deliverAt = deliverAt;
+        return alarm;
+    }
+
+    public void markDelivered(OffsetDateTime displayedAt) {
+        if(deliveredAt == null) {
+            this.deliveredAt = Objects.requireNonNull(displayedAt);
+        }
+    }
+
+    public boolean isForGuardian() {
+        return alarmType == AlarmType.GUARDIAN_UNCHECKED || alarmType == AlarmType.GUARDIAN_MISSED;
+    }
+
+    public boolean isResponded() {
+        return response != null;
+    }
+
+    public boolean canSnooze() {
+        return alarmType == AlarmType.DOSE && alarmStep < DoseSlot.LAST_ALARM_STEP;
+    }
+
+    public void snooze(OffsetDateTime snoozedAt) {
+        if(!canSnooze()) {
+            throw new IllegalStateException("미룰 수 없는 알림입니다." + id);
+        }
+        if(isResponded()) {
+            throw new IllegalStateException("이미 응답한 알림입니다." + id);
+        }
+        this.response = AlarmResponse.SNOOZE;
+        this.respondedAt = Objects.requireNonNull(snoozedAt);
+    }
+
 }

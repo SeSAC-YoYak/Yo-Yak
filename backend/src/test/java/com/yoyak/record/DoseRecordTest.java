@@ -74,4 +74,32 @@ class DoseRecordTest {
 
         assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
     }
+
+    @Test
+    @DisplayName("알림 중(REMINDING)인 기록은 MISSED가 된다")
+    void remindingToMissed() {
+        doseRecord.startReminding();
+
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+    }
+
+    @Test
+    @DisplayName("이미 먹은 기록(TAKEN)은 미복용 처리에서 바뀌지 않는다")
+    void takenStaysOnMissed() {
+        ReflectionTestUtils.setField(doseRecord, "doseStatus", DoseStatus.TAKEN);
+
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
+    }
+
+    @Test
+    @DisplayName("SCHEDULED에서 MISSED로 바로 가지 않는다 (상태표에 없는 길)")
+    void scheduledStaysOnMissed() {
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.SCHEDULED);
+    }
 }

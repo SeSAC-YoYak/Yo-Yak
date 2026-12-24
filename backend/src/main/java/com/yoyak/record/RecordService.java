@@ -24,9 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 // 계산 기준 (정책정의서 6번, 12/9 결정): 시간이 지난 회차(예정 시각이 지난 회차)만 색과 복용률에 넣는다.
 // 날짜 색은 약(처방약·일반의약품) 기준이고, 영양제 복용률은 따로 계산한다.
 // 약 복용률은 회차 기준이다 (보호자 주간 복용률 GDN-06과 같은 단위, PR #70 리뷰).
-// 영양제는 회차가 없어서 하루 단위로 센다: 예정 = 먹는 기간의 날 수, 복용 = 하루 횟수를 모두 채운 날 수.
-// 하루 2번 중 1번만 먹은 날은 날짜 상세(MISSED)와 같게 못 먹은 날로 센다 (PR #70 리뷰).
-// 오늘은 하루가 끝나지 않았으므로 다 먹었을 때만 예정에 넣는다 (안 먹었다고 복용률이 내려가지 않게).
+// 영양제는 회차가 없어서, 예정 = 먹는 기간의 날마다 하루 횟수, 복용 = 그날 '먹었음' 기록 수로 센다.
+// 하루 2번 중 1번만 먹은 날은 복용률에 1/2로 들어가고, 날짜 상세에도 "1/2"로 보이도록 횟수를 같이 준다 (PR #70 리뷰).
+// 오늘은 하루가 끝나지 않았으므로 먹은 만큼만 예정에 넣는다 (안 먹었다고 복용률이 내려가지 않게).
 @Service
 @RequiredArgsConstructor
 public class RecordService {
@@ -110,19 +110,16 @@ public class RecordService {
                 if (!supplement.isPlannedOn(date)) {
                     continue;
                 }
-                boolean tookAll = counts.getOrDefault(date, 0L) >= supplement.dailyFrequency();
-                if (date.isBefore(today) || tookAll) {
-                    planned++;
-                }
-                if (tookAll) {
-                    taken++;
-                }
+                long took = Math.min(counts.getOrDefault(date, 0L), supplement.dailyFrequency());
+                planned += date.isBefore(today) ? supplement.dailyFrequency() : took;
+                taken += took;
             }
         }
         return ratio(taken, planned);
     }
 
-    // 그날 먹을 영양제마다 하나: 다 먹음 TAKEN / 지난 날 못 먹음 MISSED / 오늘·앞날 아직 SCHEDULED
+    // 그날 먹을 영양제마다 하나: 다 먹음 TAKEN / 지난 날 못 먹음 MISSED / 오늘·앞날 아직 SCHEDULED.
+    // 일부만 먹었으면(하루 2번 중 1번) 상태는 MISSED·SCHEDULED 그대로, 먹은 횟수와 마지막 복용 시각을 같이 준다
     private List<DayRecordResponse.Supplement> daySupplements(Long deviceUserId, LocalDate date, LocalDate today) {
         Map<Long, List<SupplementTakeRow>> takes = recordReader
             .findSupplementTakes(deviceUserId, startOf(date), startOf(date.plusDays(1))).stream()
@@ -136,13 +133,12 @@ public class RecordService {
                 continue;
             }
             int needed = planned ? supplement.dailyFrequency() : 1;
-            if (took.size() >= needed) {
-                result.add(new DayRecordResponse.Supplement(
-                    supplement.displayName(), DoseStatus.TAKEN.name(), toKst(took.get(took.size() - 1).takenAt())));
-            } else {
-                DoseStatus status = date.isBefore(today) ? DoseStatus.MISSED : DoseStatus.SCHEDULED;
-                result.add(new DayRecordResponse.Supplement(supplement.displayName(), status.name(), null));
-            }
+            int takenCount = Math.min(took.size(), needed);
+            OffsetDateTime lastTakenAt = took.isEmpty() ? null : toKst(took.get(took.size() - 1).takenAt());
+            DoseStatus status = takenCount >= needed ? DoseStatus.TAKEN
+                : date.isBefore(today) ? DoseStatus.MISSED : DoseStatus.SCHEDULED;
+            result.add(new DayRecordResponse.Supplement(
+                supplement.displayName(), status.name(), lastTakenAt, takenCount, needed));
         }
         return result;
     }

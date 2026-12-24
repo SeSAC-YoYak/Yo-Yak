@@ -5,7 +5,8 @@
 2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정'). 이름은 그대로라 보정으로 치지 않는다
    (isCorrected=false, correctedQuery=null). 화면이 isCorrected를 보고 '비슷한 이름으로 찾았어요'라고 안내한다
 3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
-   일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 1·2에서 먼저 찾으므로 '안정'처럼
+   일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 일반의약품만 찾을 때 전문의약품에 그 이름이
+   있으면('무코스타정') 오타가 아니므로 보정하지 않는다 (#63). 1·2에서 먼저 찾으므로 '안정'처럼
    일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는
    목록 맨 앞에 나오는 약의 브랜드를 넣는다 ('타이래놀' → '타이레놀')
 
@@ -94,9 +95,24 @@ ORDER BY nearest.distance, nearest.item_seq
 """
 
 
+# 이 이름(또는 이 이름으로 시작하는 이름)의 전문의약품이 있는가. 일반의약품 검색에서 보정 여부를 정할 때 쓴다 (#63).
+# '포함'까지 넓히면 실제 오타도 막혀서(12/22 실측: 오타 801개 중 5개 → 11개) 시작 일치까지만 본다
+PRESCRIPTION_NAME_SQL = """
+SELECT 1
+FROM drug d
+WHERE d.etc_otc = 'ETC'
+  AND (d.item_name_norm LIKE %(name_prefix)s OR d.item_name_norm LIKE %(stripped_prefix)s)
+LIMIT 1
+"""
+
+
+def _escape_like(name: str) -> str:
+    return re.sub(r"([\\%_])", r"\\\1", name)
+
+
 def _like_pattern(name: str) -> str:
     """검색어의 %, _ 를 글자 그대로 찾게 한다 ('5%포도당')."""
-    return "%" + re.sub(r"([\\%_])", r"\\\1", name) + "%"
+    return "%" + _escape_like(name) + "%"
 
 
 def strip_strength(name: str) -> str | None:
@@ -200,21 +216,13 @@ class DrugSearchService:
     def search_sync(
         self, query: str, search_type: DrugSearchType, limit: int
     ) -> DrugSearchData:
-        # PostgreSQL 글자 칸은 NUL을 받지 않는다. API는 400으로 막지만 상담·약봉투 인식은 이 함수를 바로 부른다
-        name = normalize_drug_name(query.replace("\0", ""))
-        corrected: str | None = None
-        results: list[DrugRow] = []
-        # 괄호 안 글자나 기호뿐인 검색어는 정규화하면 빈다. 그대로 찾으면 모든 약이 걸린다
-        if name:
-            try:
-                with self._pool.connection() as conn:
-                    results, corrected = self._find(
-                        conn, query, name, search_type, limit
-                    )
-            except psycopg.Error as exc:
-                # 검색어·접속 문자열은 남기지 않는다 (코드 컨벤션 8번)
-                logger.warning("의약품 이름 검색 실패: type=%s", type(exc).__name__)
-                raise DependencyUnavailableError("database") from exc
+        try:
+            with self._pool.connection() as conn:
+                results, corrected = self.find_rows(conn, query, search_type, limit)
+        except psycopg.Error as exc:
+            # 검색어·접속 문자열은 남기지 않는다 (코드 컨벤션 8번)
+            logger.warning("의약품 이름 검색 실패: type=%s", type(exc).__name__)
+            raise DependencyUnavailableError("database") from exc
         return DrugSearchData(
             query=query,
             is_corrected=corrected is not None,
@@ -231,6 +239,25 @@ class DrugSearchService:
                 for row in results
             ],
         )
+
+    def find_rows(
+        self,
+        conn: psycopg.Connection,
+        query: str,
+        search_type: DrugSearchType,
+        limit: int,
+    ) -> tuple[list[DrugRow], str | None]:
+        """(검색 결과 행, 오타를 보정한 이름). 약봉투 매칭이 같은 연결로 이어서 조회할 때도 쓴다.
+
+        DB 오류(psycopg.Error)는 그대로 올린다.
+        """
+        # PostgreSQL 글자 칸은 NUL을 받지 않는다. API는 400으로 막지만 상담·약봉투 인식은 이 함수를 바로 부른다
+        query = query.replace("\0", "")
+        name = normalize_drug_name(query)
+        # 괄호 안 글자나 기호뿐인 검색어는 정규화하면 빈다. 그대로 찾으면 모든 약이 걸린다
+        if not name:
+            return [], None
+        return self._find(conn, query, name, search_type, limit)
 
     def _find(
         self,
@@ -252,6 +279,11 @@ class DrugSearchService:
                 return results, None
 
         if is_common_word(query):
+            return [], None
+        if search_type is DrugSearchType.OTC and self._is_prescription_name(
+            conn, name, without_strength
+        ):
+            # 맞게 쓴 전문의약품 이름이다. 비슷한 일반의약품으로 바꾸면 다른 약을 안내하게 된다
             return [], None
 
         rows = conn.execute(
@@ -279,6 +311,31 @@ class DrugSearchService:
         # 번갈아 담으면 허가가 끝난 약·수출용이 앞에 올 수 있어, 합친 목록에서 다시 뒤로 미룬다
         merged = sorted(by_seq.values(), key=lambda pair: pair[1].demotion)[:limit]
         return [row for _, row in merged], merged[0][0] if merged else None
+
+    @staticmethod
+    def select_rows(
+        conn: psycopg.Connection,
+        name: str,
+        original: str,
+        search_type: DrugSearchType,
+        limit: int,
+    ) -> list[DrugRow]:
+        """정규화한 이름을 포함하는 약을 이름 검색과 같은 순서로. 약봉투 매칭이 같은 연결로 쓴다."""
+        return DrugSearchService._select(conn, name, original, search_type, limit)
+
+    @staticmethod
+    def _is_prescription_name(
+        conn: psycopg.Connection, name: str, without_strength: str | None
+    ) -> bool:
+        stripped = without_strength or name
+        rows = conn.execute(
+            PRESCRIPTION_NAME_SQL,
+            {
+                "name_prefix": _escape_like(name) + "%",
+                "stripped_prefix": _escape_like(stripped) + "%",
+            },
+        ).fetchall()
+        return bool(rows)
 
     @staticmethod
     def _select(
