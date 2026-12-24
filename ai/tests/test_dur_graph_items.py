@@ -1,4 +1,4 @@
-"""약 단위 그래프 조회(app/retrieval/dur_graph.py, #51). 실제 Neo4j 없이 가짜 드라이버로 돈다.
+"""약 단위 그래프 조회(app/retrieval/dur_graph.py, #51, #102). 실제 Neo4j 없이 가짜 드라이버로 돈다.
 
 품목기준코드는 가상 값이고, 성분 코드·규칙은 실제 데이터 값이다.
 - D000109 피오글리타존: 염산피오글리타존(M092005)과 피오글리타존염산염(M235069)이 같은 D코드로 이어진다
@@ -19,6 +19,7 @@ from app.retrieval.dur_graph import (
     DuplicateIngredient,
     IngredientLink,
     ItemIngredients,
+    ItemPermitStatus,
     UncheckedItem,
     find_contraindications_by_items,
     find_duplicate_ingredients,
@@ -31,11 +32,13 @@ def make_item(
     mtral_codes: list[str],
     ingredients: list[dict[str, Any]] | None = None,
     item_name: str | None = None,
+    permit_status: str | None = "정상",
 ) -> dict[str, Any]:
     """ITEM_INGREDIENTS_QUERY 결과 한 행."""
     return {
         "itemSeq": item_seq,
         "itemName": item_name or f"약{item_seq[-1]}",
+        "permitStatus": permit_status,
         "mtralCodes": mtral_codes,
         "ingredients": ingredients or [],
     }
@@ -288,3 +291,58 @@ async def test_unchecked_log_has_counts_only(caplog) -> None:
     )
     assert "uncheckedCount=1" in caplog.text
     assert "999999999" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# 허가가 끝난 약 (#102)
+# ---------------------------------------------------------------------------
+WITHDRAWN_ITRACONAZOLE = ITRACONAZOLE | {"permitStatus": "취하"}
+
+
+@pytest.mark.asyncio
+async def test_withdrawn_item_is_checked_and_reports_permit_status() -> None:
+    driver = FakeDriver([SIMVASTATIN, WITHDRAWN_ITRACONAZOLE], [RULE_4704_ROW])
+    result = await find_contraindications_by_items(
+        driver,  # type: ignore[arg-type]
+        ["900000006", "900000007"],
+    )
+    assert len(result.contraindications) == 1
+    assert result.unchecked == ()
+    assert result.permit_statuses == (
+        ItemPermitStatus("900000006", "취하"),
+        ItemPermitStatus("900000007", "정상"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_permit_status_kept_when_only_one_item_is_checked() -> None:
+    # 성분 행이 없는 약도 허가 상태는 알려 준다. DB에 없는 약은 허가 상태도 없다
+    expired = NO_INGREDIENT | {"permitStatus": "유효기간만료"}
+    driver = FakeDriver([expired, WITHDRAWN_ITRACONAZOLE])
+    result = await find_contraindications_by_items(
+        driver,  # type: ignore[arg-type]
+        ["900000005", "900000006", "999999999"],
+    )
+    assert result.unchecked == (
+        UncheckedItem("900000005", "NO_INGREDIENT_DATA"),
+        UncheckedItem("999999999", "DRUG_NOT_FOUND"),
+    )
+    assert result.permit_statuses == (
+        ItemPermitStatus("900000005", "유효기간만료"),
+        ItemPermitStatus("900000006", "취하"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_duplicate_lookup_reports_permit_status() -> None:
+    withdrawn = PIOGLITAZONE_A | {"permitStatus": "취하"}
+    driver = FakeDriver([withdrawn, PIOGLITAZONE_B])
+    result = await find_duplicate_ingredients(
+        driver,  # type: ignore[arg-type]
+        ["900000001", "900000002"],
+    )
+    assert len(result.duplicates) == 1
+    assert result.permit_statuses == (
+        ItemPermitStatus("900000001", "취하"),
+        ItemPermitStatus("900000002", "정상"),
+    )

@@ -33,6 +33,7 @@ scripts/   위 표를 다시 만드는 스크립트 (python3 build_*.py <seed_so
 | unit_normalization.csv | 71 | 표기 단위 → 계산 단위와 배율 (㎍·ug·μg → µg, mg α-TE, µg RAE, IU는 영양소별) | 함량 합산 |
 | raw_material_allergen_review.csv | 11 | 출처가 갈려 검수 뒤 넣을 키워드 (글루코사민·키토산·레시틴·젤라틴·EPA 등) | 원재료 알레르기 |
 | raw_material_exclude.csv | 21 | 키워드를 포함하지만 알레르기 원료가 아닌 표현 (덩굴월귤의 '굴', 밀납·밀크씨슬의 '밀', 카라기난의 '난', 로커스트콩검의 '콩' 등). 매칭 전에 먼저 지움 | 원재료 알레르기 |
+| dur_ingredient_map_extra.csv | 442 | DUR 성분정보에 M코드가 없거나 일부만 있는 D코드의 보완 연결 (#102, 12/24). `data/load/build_dur_map.py`와 `find_dur_map_candidates.py`가 만들고 `review_status`는 사람이 검수. AUTO·APPROVED만 적재 | `load_dur.py` |
 | drug_name_normalization.yaml | 규칙 19개 | 약봉투 표기 → 허가 품목명 비교용 정규화 규칙과 매칭 순서 | 약봉투 인식 DB 대조 (REQ-011) |
 | drug_name_normalization_tests.csv | 48 | 약봉투식 표기 테스트와 결과 | 회귀 테스트 |
 
