@@ -1,6 +1,7 @@
 package com.yoyak.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yoyak.alarm.DoseSlot;
 import com.yoyak.device.DeviceUser;
@@ -101,5 +102,42 @@ class DoseRecordTest {
         doseRecord.markMissed();
 
         assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.SCHEDULED);
+    }
+
+    @Test
+    @DisplayName("체크하면 TAKEN이 되고 식사 여부·시각·경로가 남는다")
+    void take() {
+        OffsetDateTime takenAt = SCHEDULED_AT.plusMinutes(5);
+        doseRecord.startReminding();
+
+        doseRecord.take(false, CheckedVia.CHECKLIST, takenAt);
+
+        assertThat(doseRecord.isTaken()).isTrue();
+        assertThat(doseRecord.getMealTaken()).isFalse();
+        assertThat(doseRecord.getTakenAt()).isEqualTo(takenAt);
+        assertThat(doseRecord.getCheckedAt()).isEqualTo(takenAt);
+        assertThat(doseRecord.getCheckedVia()).isEqualTo(CheckedVia.CHECKLIST);
+    }
+
+    @Test
+    @DisplayName("미복용(MISSED) 처리된 뒤에도 먹었다고 기록할 수 있다")
+    void takeAfterMissed() {
+        doseRecord.startReminding();
+        doseRecord.markMissed();
+
+        doseRecord.take(true, CheckedVia.CHECKLIST, SCHEDULED_AT.plusMinutes(90));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
+    }
+
+    @Test
+    @DisplayName("이미 먹은 기록은 다시 체크할 수 없고 처음 값이 남는다")
+    void rejectSecondTake() {
+        doseRecord.take(true, CheckedVia.CHECKLIST, SCHEDULED_AT);
+
+        assertThatThrownBy(() -> doseRecord.take(false, CheckedVia.CHECKLIST, SCHEDULED_AT.plusMinutes(5)))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(doseRecord.getTakenAt()).isEqualTo(SCHEDULED_AT);
+        assertThat(doseRecord.getMealTaken()).isTrue();
     }
 }

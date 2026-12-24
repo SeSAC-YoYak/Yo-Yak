@@ -94,8 +94,8 @@ function Checklist() {
       }),
     onSuccess: ({ remainingCount, nextAlarmAt }) => {
       showToast(
-        remainingCount > 0
-          ? `남은 약은 ${nextAlarmAt ? formatTime(nextAlarmAt) : "15분 뒤"}에 다시 알려드려요`
+        remainingCount > 0 && nextAlarmAt
+          ? `남은 약은 ${formatTime(nextAlarmAt)}에 다시 알려드려요`
           : "기록했어요",
       );
       finish();
