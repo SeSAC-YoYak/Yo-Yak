@@ -23,6 +23,7 @@ from app.graph.adapters.base import (
     MaxPeriod,
 )
 from app.graph.deps import ChatDeps
+from app.graph.messages import EXTRA_AMOUNT_CLARIFY_REPLY
 from app.graph.nodes.answer import NO_EVIDENCE_UPDATE
 from app.graph.state import ChatState, Evidence
 from app.schemas.chat import (
@@ -33,15 +34,27 @@ from app.schemas.chat import (
     DoseStatus,
     MedicationCtx,
     MedicationType,
+    ResponseType,
     Source,
 )
 
 logger = logging.getLogger(__name__)
 
-# [임시] 이번에 더 먹을 양: '두 알', '2정', '반 알'. 못 찾으면 1회 용량으로 본다
-EXTRA_AMOUNT = re.compile(
-    r"(\d+(?:\.\d+)?|반|한|하나|두|둘|세|셋|네|넷)\s*(?:알|정|캡슐|포|봉|개)"
+# [임시] 질문 속 복용량: '2알', '두 알', '1정 반', '반 알', '하나 더', '한 번 더'.
+# 한글 개수는 단어 처음에서만 읽는다 (제품 이름 속 '세정' 같은 글자를 개수로 읽지 않게)
+DOSE_AMOUNT = re.compile(
+    r"(?P<before>더\s*)?"
+    r"(?:(?P<count>(?<![\d.])\d+(?:\.\d+)?|(?<![가-힣])(?:하나|한|두|둘|세|셋|네|넷))"
+    r"\s*(?P<unit>알|정|캡슐|포|봉|개|번)?(?:\s*(?P<half>반))?"
+    r"|(?<![가-힣])반\s*(?P<half_unit>알|정|캡슐|포|봉|개))"
+    r"(?P<after>\s*(?:만|씩)?\s*더)?"
 )
+# 이미 먹은 양을 말하는 표현 ('아침에 1알 먹었는데')
+TAKEN_AFTER = re.compile(r"\s*(?:을|를)?\s*(?:먹었|먹은|먹음|드셨|복용했)")
+# 단위를 말하지 않은 것: 등록한 복용 단위로 본다
+GENERIC_UNITS = frozenset({"알", "개"})
+UNIT_ALIASES = {"봉": "포"}
+PER_DOSE_UNIT = "번"
 KOREAN_COUNTS = {
     "반": 0.5,
     "한": 1.0,
@@ -84,6 +97,15 @@ INTAKE_STATUSES = {
 COUNTED_STATUSES = (
     INTAKE_STATUSES[IntakeKind.TAKEN] | INTAKE_STATUSES[IntakeKind.REMAINING]
 )
+
+
+@dataclass(frozen=True)
+class ExtraAmount:
+    """질문 속 이번에 더 먹을 양"""
+
+    count: float
+    unit: str | None  # None: '알'·'개'처럼 단위를 말하지 않음 → 등록한 복용 단위
+    per_dose: bool = False  # '한 번 더': 등록한 1회 복용량 × count
 
 
 @dataclass(frozen=True)
@@ -147,13 +169,43 @@ class DoseComparison:
         return self.judgment.verdict
 
 
-def parse_extra_amount(text: str) -> float | None:
-    """질문에 적힌 더 먹을 개수. 없으면 None"""
-    match = EXTRA_AMOUNT.search(text)
-    if match is None:
-        return None
-    word = match.group(1)
-    return KOREAN_COUNTS.get(word) or float(word)
+def _to_amount(match: re.Match[str]) -> ExtraAmount:
+    if match["half_unit"]:
+        unit = match["half_unit"]
+        count = 0.5
+    else:
+        unit = match["unit"]
+        word = match["count"]
+        count = KOREAN_COUNTS.get(word) or float(word)
+        if match["half"]:
+            count += 0.5
+    if unit == PER_DOSE_UNIT:
+        return ExtraAmount(count, None, per_dose=True)
+    if unit is None or unit in GENERIC_UNITS:
+        return ExtraAmount(count, None)
+    return ExtraAmount(count, UNIT_ALIASES.get(unit, unit))
+
+
+def parse_extra_amount(text: str) -> ExtraAmount | None:
+    """질문 속 이번에 더 먹을 양. 확실하지 않으면 None → 계산하지 않고 되묻는다 (#85 리뷰).
+
+    '더'가 붙은 양을 먼저 보고, 없으면 이미 먹었다고 말한 양을 뺀 나머지가 하나일 때만 쓴다
+    """
+    with_more: list[ExtraAmount] = []
+    others: list[ExtraAmount] = []
+    for match in DOSE_AMOUNT.finditer(text):
+        has_unit = match["unit"] or match["half_unit"]
+        is_more = bool(match["before"] or match["after"])
+        # 단위도 '더'도 없는 숫자는 복용량이 아니다 ('8시간', '500mg'의 500)
+        if not (has_unit or is_more):
+            continue
+        amount = _to_amount(match)
+        if is_more:
+            with_more.append(amount)
+        elif not TAKEN_AFTER.match(text, match.end()):
+            others.append(amount)
+    found = set(with_more) or set(others)
+    return found.pop() if len(found) == 1 else None
 
 
 def _compact(text: str) -> str:
@@ -425,15 +477,17 @@ def _medication_of(request: ChatRequest, item_seq: str) -> MedicationCtx | None:
     )
 
 
-def _extra_count(
-    stated: float | None, medication: MedicationCtx | None, limit: DosageLimit
-) -> float:
-    """질문에 적힌 양 → 등록한 1회 복용량 → 허가 1회 최대량(넉넉하게) → 1"""
-    if stated is not None:
-        return stated
+def _extra_dose(
+    extra: ExtraAmount, medication: MedicationCtx | None, limit: DosageLimit
+) -> tuple[float, str]:
+    """이번에 더 먹을 양과 단위. 단위를 모르면 빈 문자열이라 더하지 못하고 '확인 필요'가 된다"""
+    if extra.per_dose and medication is not None:
+        return extra.count * medication.dose_amount, medication.dose_unit
+    if extra.unit is not None:
+        return extra.count, extra.unit
     if medication is not None:
-        return medication.dose_amount
-    return limit.dose_max if limit.dose_max is not None else 1.0
+        return extra.count, medication.dose_unit
+    return extra.count, limit.dose_unit or ""
 
 
 def compare_daily_doses(
@@ -441,7 +495,7 @@ def compare_daily_doses(
     targets: list[str],
     limits: dict[str, DosageLimit],
     ingredients: dict[str, list[IngredientAmount]],
-    stated_count: float | None,
+    extra: ExtraAmount,
 ) -> list[DoseComparison]:
     """물어본 약의 성분마다 하루 최대 용량과 비교한다. 최대 용량을 모르는 성분은 뺀다"""
     has_unknown = _has_unknown_medication(request, ingredients)
@@ -451,8 +505,7 @@ def compare_daily_doses(
         if limit is None:
             continue
         medication = _medication_of(request, item_seq)
-        count = _extra_count(stated_count, medication, limit)
-        dose_unit = medication.dose_unit if medication else (limit.dose_unit or "")
+        count, dose_unit = _extra_dose(extra, medication, limit)
         for ingredient in ingredients.get(item_seq, []):
             intakes = [
                 *today_intakes(request, ingredients, ingredient.ingredient_code),
@@ -578,6 +631,16 @@ async def compare_daily_dose(
     if not targets:
         # 영양제만 물었으면 비교할 약이 없다
         return {"evidence": [], **NO_EVIDENCE_UPDATE}
+    extra = parse_extra_amount(state["masked_content"])
+    # 더 먹을 양을 모르면 짐작해서 계산하지 않는다. '한 번 더'도 등록하지 않은 약이면 1회 양을 모른다
+    if extra is None or (
+        extra.per_dose and any(_medication_of(request, s) is None for s in targets)
+    ):
+        logger.info("추가 복용 양 되묻기: sessionId=%s", request.session_id)
+        return {
+            "response_type": ResponseType.ANSWER,
+            "content": EXTRA_AMOUNT_CLARIFY_REPLY,
+        }
     deps = runtime.context
     age = request.context.profile.age_on(request.context.now.date())
     # 오늘 먹은 약의 최대량도 본다. 같은 성분이라도 제형에 따라 다를 수 있다 (DRG-02 12/22)
@@ -607,7 +670,7 @@ async def compare_daily_dose(
         targets,
         limits,
         ingredients,
-        parse_extra_amount(state["masked_content"]),
+        extra,
     )
     logger.info(
         "추가 복용 비교: sessionId=%s, targetCount=%d, comparisonCount=%d, "

@@ -23,10 +23,17 @@ from app.graph.deps import ChatDeps
 from app.graph.messages import (
     CLARIFY_REPLIES,
     CLOSING_NOTICE,
+    EXTRA_AMOUNT_CLARIFY_REPLY,
     NO_EVIDENCE_REPLY,
     REFUSAL_REPLY,
 )
-from app.graph.nodes.dose import DoseAmounts, Verdict, judge, parse_extra_amount
+from app.graph.nodes.dose import (
+    DoseAmounts,
+    ExtraAmount,
+    Verdict,
+    judge,
+    parse_extra_amount,
+)
 from app.graph.state import Agent
 from app.schemas.chat import CardType, ChatRequest, Intent, ResponseType, Source, Topic
 from tests.chat_fake import (
@@ -274,7 +281,7 @@ async def test_same_ingredient_of_other_drugs_and_remaining_schedule_are_added()
         dose(9023, 51, "MISSED", 2),  # 못 먹은 회차는 더하지 않는다
     ]
 
-    # 개수를 말하지 않으면 등록한 1회 복용량(1정 = 500mg)으로 계산한다
+    # '하나 더'는 단위를 말하지 않아 등록한 복용 단위(정)로 본다
     state = await run(otc_request("◎◎정 하나 더 먹어도 돼?", today), comparison_deps())
 
     text = dose_text(state)
@@ -503,6 +510,62 @@ async def test_supplement_only_answers_no_evidence() -> None:
     assert state["response_type"] == ResponseType.NO_EVIDENCE
 
 
+# ---------- 더 먹을 양 (#85 리뷰: 짐작해서 계산하지 않는다)
+
+
+@pytest.mark.asyncio
+async def test_amount_already_taken_is_not_read_as_extra() -> None:
+    # 기록 7정(3,500mg) + 이번 2정(1,000mg) = 4,500mg. 이미 먹은 '1알'을 더 먹을 양으로 읽으면 4,000mg이 된다
+    today = [dose(9031, 50, "TAKEN", 7)]
+    content = "◎◎정 아침에 1알 먹었는데 2알 더 먹어도 돼?"
+
+    state = await run(otc_request(content, today), comparison_deps())
+
+    assert "◎◎정 2정 더 드시면 모두 4,500mg이에요." in dose_text(state)
+    assert verdict_row(state)["value"] == "넘어요"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        "◎◎정 더 먹어도 돼?",  # 양을 말하지 않음
+        "◎◎정 1알 먹었는데 더 먹어도 돼?",  # 이미 먹은 양만 말함
+        "◎◎정 1알 더 아니면 2알 더 먹어도 돼?",  # 양이 둘
+    ],
+)
+async def test_unclear_extra_amount_asks_again_without_comparing(content: str) -> None:
+    limits = FakeDosageLimitFinder({OTC_SEQ: otc_limit(DUR_RULE)})
+    deps = extra_dose_deps([DrugMention("◎◎정", True)], dosage_limit_finder=limits)
+
+    state = await run(otc_request(content, []), deps)
+
+    assert state["response_type"] == ResponseType.ANSWER
+    assert state["content"] == EXTRA_AMOUNT_CLARIFY_REPLY
+    assert limits.calls == []
+
+
+@pytest.mark.asyncio
+async def test_one_more_dose_uses_registered_dose_amount() -> None:
+    # '한 번 더' = 등록한 1회 복용량 (◎◎정 1정)
+    state = await run(otc_request("◎◎정 한 번 더 먹어도 돼?", []), comparison_deps())
+
+    assert "◎◎정 1정 더 드시면 모두 500mg이에요." in dose_text(state)
+
+
+@pytest.mark.asyncio
+async def test_one_more_dose_of_unregistered_drug_asks_again() -> None:
+    # 등록하지 않은 약은 1회 복용량을 모른다
+    finder = FakeDrugFinder(
+        {"◆◆정": [DrugCandidate(NEW_RX_SEQ, "◆◆정", 1.0, etc_otc="OTC")]}
+    )
+    deps = extra_dose_deps([DrugMention("◆◆정", True)], drug_finder=finder)
+
+    state = await run(make_request(Topic.EXTRA_DOSE, "◆◆정 한 번 더 먹어도 돼?"), deps)
+
+    assert state["content"] == EXTRA_AMOUNT_CLARIFY_REPLY
+
+
 # ---------- 판정 기준과 숫자 읽기
 
 
@@ -542,12 +605,26 @@ def test_judge_follows_drg02_rules(
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("두 알 더 먹어도 돼?", 2.0),
-        ("2정 더 먹어도 돼?", 2.0),
-        ("반 알만 더 먹어도 돼?", 0.5),
-        ("하나 더 먹어도 돼?", None),  # 개수 단위가 없으면 1회 용량으로 본다
-        ("◎◎정500mg 먹어도 돼?", None),
+        ("두 알 더 먹어도 돼?", ExtraAmount(2, None)),
+        ("2정 더 먹어도 돼?", ExtraAmount(2, "정")),
+        ("1정 반 더 먹어도 돼?", ExtraAmount(1.5, "정")),
+        ("한 알 반 더 먹어도 돼?", ExtraAmount(1.5, None)),
+        ("반 알만 더 먹어도 돼?", ExtraAmount(0.5, None)),
+        ("하나 더 먹어도 돼?", ExtraAmount(1, None)),
+        ("한 포 더 먹어도 돼?", ExtraAmount(1, "포")),
+        ("한 번 더 먹어도 돼?", ExtraAmount(1, None, per_dose=True)),
+        # '더'가 없으면 이미 먹은 양을 뺀 나머지 하나
+        ("2정 먹어도 돼?", ExtraAmount(2, "정")),
+        ("아침에 1알 먹었는데 2알 먹어도 돼?", ExtraAmount(2, None)),
+        ("아침에 1알 먹었는데 2알 더 먹어도 돼?", ExtraAmount(2, None)),
+        # 확실하지 않으면 None → 되묻는다
+        ("더 먹어도 돼?", None),
+        ("1알 먹었는데 더 먹어도 돼?", None),
+        ("1알 더 아니면 2알 더 먹어도 돼?", None),
+        ("◎◎정500mg 먹어도 돼?", None),  # mg는 복용량이 아니다
+        ("8시간 지났는데 먹어도 돼?", None),
+        ("판피린세정 더 먹어도 돼?", None),  # 제품 이름 속 '세정'은 개수가 아니다
     ],
 )
-def test_parse_extra_amount(text: str, expected: float | None) -> None:
+def test_parse_extra_amount(text: str, expected: ExtraAmount | None) -> None:
     assert parse_extra_amount(text) == expected
