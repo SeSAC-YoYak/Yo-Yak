@@ -109,7 +109,11 @@ cd data/load
 python fetch_dur.py --probe                  # 키·필드 확인 (종류마다 1페이지, 저장 안 함)
 python fetch_dur.py                          # 7종 전부. 일부만: python fetch_dur.py age capacity
 
-# 2) 적재. dur_ingredient는 ON CONFLICT DO UPDATE, 매핑·규칙은 한 트랜잭션에서 지우고 다시 넣음 → 여러 번 실행해도 같은 결과
+# 1-1) 보완 연결 CSV를 다시 만들 때만 (#102). 'DUR 품목정보' 서비스(DURPrdlstInfoService03). 약 440회 호출, 12/24에 26분 걸림
+python fetch_dur_product.py                  # → data/raw/dur_product_*/
+python build_dur_map.py                      # → data/mapping/tables/dur_ingredient_map_extra.csv (검수 결과는 유지)
+
+# 2) 적재. 보완 연결 CSV도 함께 넣음. dur_ingredient는 ON CONFLICT DO UPDATE, 매핑·규칙은 한 트랜잭션에서 지우고 다시 넣음 → 여러 번 실행해도 같은 결과
 python load_dur.py --dry-run
 python load_dur.py
 
@@ -149,6 +153,7 @@ psql -d yoyak -f verify.sql
 | **합계** | **4,962** | **249** | **10** | **4,703** |
 
 - `dur_ingredient` 1,477개(계열명 있음 397개), `dur_ingredient_map` 2,227행. DUR 성분 892개가 의약품 26,850개(63%)와 이어진다.
+  - 12/24 보완 연결(#102) 143행을 더해 2,370행. DUR 성분 1,002개가 의약품 28,152개(66%)와 이어진다.
 - `verify.sql` 통과: 시드 약 5개가 각자 자기 성분 하나에만 이어짐(노바스크 → 암로디핀 D000152 등). `load_dur.py`를 두 번 실행해도 건수 같음.
 - 병용금기에서 합친 4쌍: 원본이 완전히 같은 2쌍, 발프로산↔메로페넴(R5로 같아짐), 할로페리돌↔레보도파(저장하지 않는 `MIXTURE_CLASS`만 다름). 금기 사유가 다른 네라티닙↔리팜피신은 두 행 모두 둔다.
 - 스키마 변경 (정종일 님 승인): 연령 단위·조건 칸(`age_unit`, `age_condition` 이상/초과 추가), `form_name`, `pregnancy_grade`, `partner_mix_ingredients`.
@@ -157,7 +162,21 @@ psql -d yoyak -f verify.sql
   - 병용금기 상대에 `partner_mix_ingredients`가 있으면 상대가 그 성분들과 함께 든 복합제일 때만 금기다.
   - 용량주의는 복합제 조합마다 행이 따로 있다(아세트아미노펜 257행 중 256행이 복합제). `mix_type`·`mix_ingredients`까지 맞춰 골라야 한다.
   - 연령은 생년월일에 `age_value`만큼 `age_unit`을 더한 날짜로 비교한다 (일 단위로 바꾸지 않음).
-  - 제품 매핑이 없는 D코드 320개(단일제 행 없음 70 + M코드 없음 250)의 규칙은 제품과 이어지지 않는다.
+  - 제품 매핑이 없는 D코드 320개(단일제 행 없음 70 + M코드 없음 250)의 규칙은 제품과 이어지지 않는다. 12/24 보완 연결로 116개를 이어 204개가 남았다.
+
+### 보완 연결 CSV (#102, 12/24)
+
+`mapping/tables/dur_ingredient_map_extra.csv`는 DUR 성분정보에 M코드가 없는 D코드 320개의 연결을 채운다. `load_dur.py`가 `review_status`를 보고 넣는다. DB에 직접 넣은 연결은 다시 적재할 때 지워지므로 CSV에 적는다.
+
+| `review_status` | 뜻 | 적재 | 12/24 행 |
+|---|---|---|---|
+| `AUTO` | 단일 성분 약에서 찾음 | O | 143 (성분 116개) |
+| `PENDING` | 검수 전. 복합제에서 이름으로 골랐거나, M코드가 이미 다른 D코드에 연결됨(`note`) | X | 45 (성분 38개) |
+| `APPROVED` | 사람이 확인함 | O | 0 |
+| `REJECTED` | 사람이 틀렸다고 판단함 | X | 0 |
+
+- 검수한 뒤 `load_dur.py` → `load_graph.py` 순서로 다시 적재한다. 위 네 값이 아니면 적재하지 않고 오류로 끝난다.
+- 손으로 찾은 연결은 `source`에 `DUR_PRODUCT_SINGLE`·`DUR_PRODUCT_MIX`가 아닌 값을 적는다. 그래야 `build_dur_map.py`를 다시 실행해도 지워지지 않는다.
 
 ## DUR 성분 그래프 적재 (data/load, 12/21 · 12/22 약 연결)
 
@@ -182,7 +201,7 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 | `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
 | `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
 | `(:Drug {itemSeq, itemName, etcOtc, atcCode, permitStatus, mtralCodes})` | `drug` 한 행. `permitStatus`는 `permit_status`, `mtralCodes`는 `drug_ingredient` M코드 목록(없으면 `[]`) | 42,670 (12/24, 정상 35,179) |
-| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 34,834 (약 26,850, 12/24) |
+| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 36,214 (약 28,152, 12/24) |
 
 - 제약조건: `Ingredient.code`, `Series.name`, `Drug.itemSeq` UNIQUE (Community는 UNIQUE만 지원).
 - 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
@@ -199,11 +218,11 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 - **같은 성분 중복은 D코드와 M코드를 둘 다 본다.** D코드가 있으면 `CONTAINS`로 비교하고, 없으면 `Drug.mtralCodes`로 비교한다.
   - D코드 하나에 M코드가 여럿인 경우가 444개(실제 약과 이어지는 것 230개)이고, 대부분 염·에스터·표기 차이다. 예: 염산피오글리타존 / 피오글리타존염산염, 이르베사탄 / 이르베사르탄. M코드만 쓰면 이런 같은 성분을 놓친다.
   - 실제 예: 액타존정15밀리그램(M092005)과 듀글로우정10/15밀리그램(M235069·M258339)은 M코드가 겹치지 않지만 둘 다 D000109 피오글리타존으로 이어진다.
-  - D코드만 쓰면 DUR 성분과 이어지지 않는 정상 약(약 12,100개)을 판정하지 못한다.
+  - D코드만 쓰면 DUR 성분과 이어지지 않는 정상 약(약 11,200개)을 판정하지 못한다.
   - 테스토스테론처럼 에스터가 달라 제형·투여 간격이 꽤 다른 경우도 같은 D코드로 묶인다. 중복으로 볼지는 확인 필요(아래 '확인 필요').
-- `Drug` 노드는 DUR 성분과 이어지지 않는 약도 만든다. 정상 약 35,179개 = DUR 성분과 이어짐 22,501 + 성분 행은 있지만 D코드 없음 12,107 + 성분 행 없음 571. 허가가 끝난 약 7,491개 = 이어짐 4,349 + D코드 없음 3,072 + 성분 행 없음 70.
+- `Drug` 노드는 DUR 성분과 이어지지 않는 약도 만든다. 정상 약 35,179개 = DUR 성분과 이어짐 23,368 + 성분 행은 있지만 D코드 없음 11,240 + 성분 행 없음 571. 허가가 끝난 약 7,491개 = 이어짐 4,784 + D코드 없음 2,637 + 성분 행 없음 70 (12/24, 보완 연결 반영).
 - 연결이 빠지는 곳:
-  - M코드가 없는 D코드 320개: 어떤 약과도 이어지지 않는다. 이 성분의 금기는 약 단위 확인에서 잡히지 않는다.
+  - M코드가 없는 D코드 204개(보완 연결 전 320개): 어떤 약과도 이어지지 않는다. 이 성분의 금기는 약 단위 확인에서 잡히지 않는다.
   - 성분 행이 없는 약 641개(정상 571, 허가 끝남 70): `mtralCodes = []`, `CONTAINS` 없음. 확인 API는 `NO_INGREDIENT_DATA`로 다룬다.
   - D코드 여러 개에 이어지는 M코드 24개: 한 약 성분이 `CONTAINS` 여러 개가 된다.
 - 허가가 끝난 약(12/24: 유효기간만료 4,661 · 취하 2,703 · 폐업 80 · 행정(취소) 24 · 취소 23)도 성분은 똑같이 확인한다. 다시 적재할 때 허가 상태가 바뀌었으면 `permitStatus`를 갱신하고, `drug`에서 빠진 약만 노드째 지운다 (#102).

@@ -22,14 +22,13 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from config import MAPPING_DIR, RAW_DIR
+from config import RAW_DIR
 from fetch_dur_product import CONTRAINDICATION_DIR, TARGETS, find_unlinked
 from load_drug import iter_items
-from load_dur import build_rows
+from load_dur import EXTRA_MAP_PATH, build_rows
 
 log = logging.getLogger(__name__)
 
-OUTPUT_PATH = MAPPING_DIR / "dur_ingredient_map_extra.csv"
 FIELDS = [
     "ingredient_code", "ingredient_name", "mtral_code", "mtral_name",
     "source", "item_count", "example_item", "review_status", "note",
@@ -174,7 +173,7 @@ def main() -> None:
     ingredient_rows, map_rows, rule_rows = build_rows()
     unlinked, contraindicated = find_unlinked(ingredient_rows, map_rows, rule_rows)
     links, unpicked = collect_links(iter_product_items(), unlinked)
-    rows = merge_reviewed(to_csv_rows(links, unlinked, map_rows), read_csv(OUTPUT_PATH))
+    rows = merge_reviewed(to_csv_rows(links, unlinked, map_rows), read_csv(EXTRA_MAP_PATH))
 
     codes_by_status = defaultdict(set)
     for row in rows:
@@ -188,8 +187,8 @@ def main() -> None:
         log.warning("약은 있지만 M코드를 고르지 못한 성분 %d개: %s", len(unpicked),
                     ", ".join(f"{code} {unlinked[code]}" for code in sorted(unpicked)))
     if not args.dry_run:
-        write_csv(OUTPUT_PATH, rows)
-        log.info("%s 저장", OUTPUT_PATH.name)
+        write_csv(EXTRA_MAP_PATH, rows)
+        log.info("%s 저장", EXTRA_MAP_PATH.name)
 
 
 if __name__ == "__main__":
