@@ -11,7 +11,13 @@ from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters.base import SafetyCheckOutcome
 from app.graph.deps import ChatDeps
 from app.graph.messages import CLOSING_NOTICE, NO_EVIDENCE_REPLY
-from app.graph.state import ChatState, Evidence, RetrievalRoute, SubQuestion
+from app.graph.state import (
+    ChatState,
+    Evidence,
+    RetrievalRoute,
+    SubQuestion,
+    Symptom,
+)
 from app.schemas.chat import (
     Card,
     CardType,
@@ -42,7 +48,7 @@ MAX_SUB_QUESTIONS = 3
 SEARCH_SECTIONS = frozenset({"효능", "용법", "주의", "상호작용", "부작용"})
 
 # 의도마다 LLM이 고를 수 있는 경로. 표 밖 경로는 버린다
-# 증상 문의의 SAF-01(찾은 성분 ↔ 먹는 약)은 검색 결과가 먼저 있어야 해서 4주차 증상 문의에서 붙인다
+# 증상 문의의 SAF-01(찾은 성분 ↔ 먹는 약)은 검색 결과가 먼저 있어야 해서 nodes/symptom.py에서 부른다
 ALLOWED_ROUTES: dict[Intent, frozenset[RetrievalRoute]] = {
     Intent.COMBINATION_CHECK: frozenset(
         {
@@ -91,10 +97,12 @@ def plan_sub_questions(
     text: str,
     request: ChatRequest,
     candidates: tuple[str, ...] = (),
+    symptoms: list[Symptom] | None = None,
 ) -> list[SubQuestion]:
     """의도별 기본 경로 (규칙). 질문 분해 결과가 없을 때와 필수 경로를 채울 때 쓴다.
 
     candidates: 병용 확인에서 resolve_drug_names가 확정한 약 (SAF-01 candidateItemSeqs)
+    symptoms: 증상 문의에서 match_symptoms가 찾은 증상
     """
     current = current_item_seqs(request)
     match intent:
@@ -121,14 +129,16 @@ def plan_sub_questions(
             ]
         case Intent.SYMPTOM_INQUIRY:
             # 정책정의서 4번: 일반의약품 성분명만 안내 (전문의약품·제품명 안내 안 함)
+            # 증상마다 따로, 사용자 표현 대신 허가 효능 용어로 찾는다 (증상 문의 Agent)
             return [
                 SubQuestion(
-                    text,
+                    " ".join(symptom),
                     RetrievalRoute.DOCUMENT_SEARCH,
                     search_type="SYMPTOM",
                     sections=("효능",),
                     etc_otc="OTC",
                 )
+                for symptom in symptoms or []
             ]
         case Intent.SIDE_EFFECT_REPORT:
             return [
@@ -207,7 +217,9 @@ async def plan_retrieval(
     text = state["masked_content"]
     request = state["request"]
     candidates = tuple(state.get("candidate_item_seqs", ()))
-    default = plan_sub_questions(intent, text, request, candidates)
+    default = plan_sub_questions(
+        intent, text, request, candidates, state.get("symptoms")
+    )
     try:
         planned = await runtime.context.query_planner.plan(text, intent, request)
     except DependencyUnavailableError:
@@ -219,6 +231,10 @@ async def plan_retrieval(
         )
         return {"sub_questions": default}
     checked = apply_route_rules(planned, intent, request, candidates)
+    if intent == Intent.SYMPTOM_INQUIRY:
+        # 일반의약품 효능은 매핑표로 만든 기본 검색만 쓴다. LLM이 나눈 것은 먹는 약·내 기록만 남긴다
+        own = [q for q in checked if q.etc_otc != "OTC"]
+        return {"sub_questions": (default + own)[:MAX_SUB_QUESTIONS]}
     if not checked:
         return {"sub_questions": default}
     # 필수 경로를 앞에 붙인 뒤에 자르므로 필수 경로는 잘리지 않는다

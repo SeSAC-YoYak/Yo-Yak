@@ -69,6 +69,8 @@ class SafetyCheckOutcome:
     warnings: tuple[
         dict[str, Any], ...
     ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
+    # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
+    checked_item_seqs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
