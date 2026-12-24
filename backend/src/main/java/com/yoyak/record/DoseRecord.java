@@ -18,6 +18,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Objects;
+
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -113,6 +115,21 @@ public class DoseRecord {
         if( doseStatus == DoseStatus.REMINDING) {
             doseStatus = DoseStatus.MISSED;
         }
+    }
+
+    public boolean isTaken() {
+        return doseStatus == DoseStatus.TAKEN;
+    }
+
+    public void take(boolean mealTaken, CheckedVia checkedVia, OffsetDateTime takenAt) {
+        if (isTaken()) {
+            throw new IllegalStateException("이미 먹었다고 기록한 약입니다: " + id);
+        }
+        this.takenAt = Objects.requireNonNull(takenAt);
+        this.checkedAt = takenAt;
+        this.checkedVia = Objects.requireNonNull(checkedVia);
+        this.mealTaken = mealTaken;
+        this.doseStatus = DoseStatus.TAKEN;
     }
 
 }
