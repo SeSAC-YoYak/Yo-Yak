@@ -54,9 +54,6 @@ ALLOWED_ROUTES: dict[Intent, frozenset[RetrievalRoute]] = {
     Intent.ALCOHOL_CHECK: frozenset(
         {RetrievalRoute.ALCOHOL_CAUTION, RetrievalRoute.DOCUMENT_SEARCH}
     ),
-    Intent.EXTRA_DOSE_CHECK: frozenset(
-        {RetrievalRoute.MY_RECORD, RetrievalRoute.DOCUMENT_SEARCH}
-    ),
     Intent.SYMPTOM_INQUIRY: frozenset(
         {RetrievalRoute.DOCUMENT_SEARCH, RetrievalRoute.MY_RECORD}
     ),
@@ -69,9 +66,8 @@ DEFAULT_ALLOWED_ROUTES = frozenset(
 )
 
 # 먹는 약 안에서만 찾아야 하는 의도. 약을 고르지 못하면 먹는 약 전체로 찾는다
-OWN_MEDICATION_INTENTS = frozenset(
-    {Intent.ALCOHOL_CHECK, Intent.EXTRA_DOSE_CHECK, Intent.SIDE_EFFECT_REPORT}
-)
+# 추가 복용은 검색하지 않고 하루 최대 용량을 비교한다 (nodes/dose.py)
+OWN_MEDICATION_INTENTS = frozenset({Intent.ALCOHOL_CHECK, Intent.SIDE_EFFECT_REPORT})
 
 
 def current_item_seqs(request: ChatRequest) -> tuple[str, ...]:
@@ -122,17 +118,6 @@ def plan_sub_questions(
         case Intent.ALCOHOL_CHECK:
             return [
                 SubQuestion(text, RetrievalRoute.ALCOHOL_CAUTION, item_seqs=current)
-            ]
-        case Intent.EXTRA_DOSE_CHECK:
-            # TODO(김규리, 4주차 추가 복용): DRG-02 하루 최대 용량과 오늘 복용량 합계를 코드로 비교
-            return [
-                SubQuestion(text, RetrievalRoute.MY_RECORD),
-                SubQuestion(
-                    text,
-                    RetrievalRoute.DOCUMENT_SEARCH,
-                    sections=("용법",),
-                    item_seqs=current,
-                ),
             ]
         case Intent.SYMPTOM_INQUIRY:
             # 정책정의서 4번: 일반의약품 성분명만 안내 (전문의약품·제품명 안내 안 함)

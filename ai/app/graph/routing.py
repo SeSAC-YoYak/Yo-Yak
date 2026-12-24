@@ -68,12 +68,12 @@ INTENT_AGENT: dict[Intent, Agent] = {
 }
 
 # 담당 Agent마다 처음 들어가는 노드
-# 4주차부터 Agent별 단계(예: 추가 복용의 하루 최대 용량 비교)가 생기면 여기만 바꾼다
 AGENT_ENTRY_NODES: dict[Agent, str] = {
     Agent.GUIDE: "reply_guide",
     Agent.DOSE_RECORD: "propose_action",
     Agent.COMBINATION: "resolve_drug_names",
-    Agent.EXTRA_DOSE: "plan_retrieval",
+    # 약을 확정해야 처방약인지(거절), 어느 성분을 비교할지 안다
+    Agent.EXTRA_DOSE: "resolve_drug_names",
     Agent.SYMPTOM: "plan_retrieval",
     Agent.SIDE_EFFECT: "plan_retrieval",
     Agent.INFO_SEARCH: "plan_retrieval",
@@ -116,14 +116,17 @@ def route_to_agent(state: ChatState) -> str:
 
 
 def route_after_drug_names(state: ChatState) -> str:
-    # 약을 확정하지 못해 되물으면 검색하지 않고 끝낸다
+    # 약을 확정하지 못해 되묻거나 처방약이라 거절하면 검색하지 않고 끝낸다
     if state.get("response_type") is not None:
         return "build_response"
+    # 추가 복용은 문서 검색 대신 하루 최대 용량을 코드로 비교한다 (추가 복용 Agent)
+    if state["intent"] == Intent.EXTRA_DOSE_CHECK:
+        return "compare_daily_dose"
     return "plan_retrieval"
 
 
 def route_after_retrieval(state: ChatState) -> str:
-    # 근거가 하나도 없으면 답변을 만들지 않는다 (OpenAI 호출 절약)
+    # 근거가 하나도 없으면 답변을 만들지 않는다 (OpenAI 호출 절약). 하루 최대 용량 비교 뒤에도 쓴다
     if state.get("response_type") is not None:
         return "build_response"
     return "generate_answer"
