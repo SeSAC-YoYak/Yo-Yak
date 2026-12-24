@@ -137,7 +137,7 @@ URL: /ai/v1/drawer-warnings
 | 상황 | 응답 코드 | errorCode | 처리 |
 | --- | --- | --- | --- |
 | itemSeq 형식 오류, medicationId 누락 | 400 | INVALID_INPUT | 요청 확인 |
-| DB에 없는 약·성분 연결 없는 약 | 200 | - | `uncheckedItems`에 넣고 나머지는 정상 계산 |
+| DB에 없는 약, 성분 정보가 없거나 연결을 확정하지 못한 성분이 든 약 | 200 | - | `uncheckedItems`에 넣고 나머지는 정상 계산 |
 | Neo4j·DB 연결 실패 | 503 | AI_UNAVAILABLE | 약 서랍은 목록만 보여주고 경고 요약 자리에 "잠시 후 다시 시도해 주세요." |
 
 ### 확인 필요
