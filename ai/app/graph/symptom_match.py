@@ -1,0 +1,143 @@
+"""질문 속 증상 표현을 허가 효능 용어로 바꾼다 (증상 문의 Agent: 사용자 표현 → 매핑표 → 효능)
+
+매핑표는 data/mapping/tables/symptom_efficacy.csv. '머리가 아파'를 글자 그대로만 찾으면
+'머리가 좀 아픈데'를 놓쳐서, 표현마다 조사·어미·사이에 낀 말을 허용하는 정규식을 만들어 찾는다.
+형태소 분석기(Kiwi)는 하나에 메모리 260MB를 더 써서(services/common_words.py) 띄우지 않는다.
+"""
+
+import re
+from functools import lru_cache
+
+from app.graph.state import Symptom
+from app.retrieval.query_expansion import load_symptom_map
+from app.services.drug_name_normalizer import MAPPING_DIR
+
+# 한글 음절 = 가 + 초성 × 588 + 모음 × 28 + 받침
+HANGUL_BASE = ord("가")
+VOWELS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+VOWEL_STEP = 28
+INITIAL_STEP = VOWEL_STEP * len(VOWELS)
+# 어미로 붙는 받침: 없음, ㄴ(아픈), ㄹ(아플), ㅁ(아픔), ㅂ(가렵), ㅆ(아팠)
+FINAL_B = 17
+FINAL_SS = 20
+ENDING_FINALS = (0, 4, 8, 16, FINAL_B, FINAL_SS)
+# 매핑표에 적힌 꼴의 원래 모음: 아파 → 아프, 막혀 → 막히, 나와 → 나오
+STEM_VOWELS = {"ㅏ": "ㅡ", "ㅓ": "ㅡ", "ㅕ": "ㅣ", "ㅘ": "ㅗ"}
+CONJUGATED_VOWELS = "ㅏㅐㅓㅕㅘ"
+
+PARTICLES = "이랑|한테|에서|이|가|은|는|도|을|를|에|만|랑"
+PARTICLE_AT_END = re.compile(rf"(?:{PARTICLES})$")
+# 부위와 서술어 사이에 낄 수 있는 말: '무릎이 [걸을 때만 좀] 아파', '허리가 [며칠째] 아파'
+# 다른 말로 넘어가는 낱말은 막는다: '머리가 [가렵고 목이] 아파', '머리는 [안] 아픈데'
+WORDS_BETWEEN = (
+    r"(?:(?!(?:안|못)\s)[가-힣0-9]+(?<![고며서데면이가])(?<!지만)(?<!거나)\s+){0,3}?"
+)
+# 증상이 없다는 말: 두통은 없는데, 기침은 안 나, 아프지 않아
+NOT_NEGATED = r"(?!(?:은|는|이|가|도)?\s*(?:없|아니|안\s*(?:하|해|나|났)|지도?\s*않))"
+# '감기약 먹는 중인데'의 감기는 지금 물어본 증상이 아니다. '두통약 뭐 있어?'는 증상으로 본다
+NOT_TAKING_MEDICINE = r"(?!\s*약\S*\s*(?:먹|복용|드시|드셨|드신|등록))"
+
+# 매핑표 용어로 잘못 읽히는 말. '견관절주위염'에 쓰는 진통제를 '위염'에 쓰는 약으로 보지 않는다
+NOT_EFFICACY_TERMS = frozenset({"주위염"})
+
+
+def _split_syllable(char: str) -> tuple[int, int, int]:
+    code = ord(char) - HANGUL_BASE
+    return code // INITIAL_STEP, code % INITIAL_STEP // VOWEL_STEP, code % VOWEL_STEP
+
+
+def _join_syllable(initial: int, vowel: int, final: int) -> str:
+    return chr(HANGUL_BASE + initial * INITIAL_STEP + vowel * VOWEL_STEP + final)
+
+
+def _ending_pattern(word: str) -> str:
+    """서술어의 활용을 허용한다. '아파' → 아파·아픈·아프고·아팠어, '가려워' → 가려워·가려운·가렵다"""
+    if word[-1] in "어었":
+        # 부풀어 → 부풀, 있어 → 있. '데었'은 '데'만 남기면 '아픈데'와 겹친다
+        return word[:-1] if len(word) > 2 or word == "있어" else f"{word[:-1]}[어었]"
+    initial, vowel, final = _split_syllable(word[-1])
+    if word[-1] == "워":
+        # ㅂ 불규칙: 무거워 → 무거운, 무겁다
+        before, before_vowel, _ = _split_syllable(word[-2])
+        stem = word[:-2] + _join_syllable(before, before_vowel, FINAL_B)
+        return f"(?:{word[:-1]}[워웠운울움]|{stem})"
+    if final not in (0, FINAL_SS) or VOWELS[vowel] not in CONJUGATED_VOWELS:
+        return word
+    vowels = [vowel]
+    if VOWELS[vowel] in STEM_VOWELS:
+        vowels.append(VOWELS.index(STEM_VOWELS[VOWELS[vowel]]))
+    last = "".join(_join_syllable(initial, v, f) for v in vowels for f in ENDING_FINALS)
+    return f"{word[:-1]}[{last}]"
+
+
+def _noun_pattern(word: str, is_first: bool) -> str:
+    """서술어 앞 낱말. 조사가 달라도 찾는다.
+
+    표에 조사 없이 적힌 한 글자('이 아파')는 바로 이어질 때만 본다. '이 약 때문에 아파'를 잡지 않는다
+    """
+    noun = PARTICLE_AT_END.sub("", word) or word
+    if is_first and noun == word and len(noun) == 1:
+        return rf"{noun}\s*"
+    is_optional = len(noun) > 1 or not is_first
+    return rf"{noun}(?:{PARTICLES}){'?' if is_optional else ''}\s*{WORDS_BETWEEN}"
+
+
+def build_pattern(expression: str) -> re.Pattern[str]:
+    *nouns, last = expression.split()
+    body = "".join(_noun_pattern(word, i == 0) for i, word in enumerate(nouns))
+    body += _ending_pattern(last)
+    if nouns:
+        # '무릎이 아파'의 '이 아파'를 치통으로 보지 않는다
+        body = rf"(?<![가-힣]){body}"
+    elif len(last) == 1:
+        # '구멍', '머리가 멍해'의 '멍'을 타박상으로 보지 않는다
+        body = rf"(?<![가-힣]){body}(?=(?:{PARTICLES})|\s|$)"
+    return re.compile(body + NOT_NEGATED + NOT_TAKING_MEDICINE)
+
+
+@lru_cache
+def _patterns() -> tuple[tuple[re.Pattern[str], Symptom], ...]:
+    symptom_map = load_symptom_map(MAPPING_DIR / "symptom_efficacy.csv")
+    return tuple((build_pattern(e), keywords) for e, keywords in symptom_map.items())
+
+
+@lru_cache
+def _efficacy_terms() -> tuple[str, ...]:
+    """매핑표의 허가 효능 용어 전부. 긴 것부터"""
+    terms = {term for _, symptom in _patterns() for term in symptom}
+    return tuple(sorted(terms | NOT_EFFICACY_TERMS, key=len, reverse=True))
+
+
+def find_efficacy_terms(text: str) -> set[str]:
+    """효능 문장에 적힌 용어. '코 막힘'처럼 띄어쓰기가 달라도 찾는다.
+
+    긴 용어부터 찾고 지운다. '눈의 가려움'에 쓰는 안약을 피부 '가려움'에 쓰는 약으로 보지 않는다
+    """
+    rest = "".join(text.split())
+    found: set[str] = set()
+    for term in _efficacy_terms():
+        compact = "".join(term.split())
+        if compact in rest:
+            found.add(term)
+            rest = rest.replace(compact, " ")
+    return found - NOT_EFFICACY_TERMS
+
+
+def find_symptoms(text: str) -> list[Symptom]:
+    """질문에 나온 순서대로 돌려준다. 매핑표에 없는 증상이면 빈 리스트"""
+    spans: dict[Symptom, tuple[int, int]] = {}
+    for pattern, symptom in _patterns():
+        match = pattern.search(text)
+        if match is None:
+            continue
+        start, end = match.span()
+        known_start, known_end = spans.get(symptom, (0, 0))
+        if end - start > known_end - known_start:
+            spans[symptom] = (start, end)
+    # '생리 때 배 아파'의 '배 아파'처럼 더 긴 표현 안에서 시작하는 것은 뺀다
+    kept = [
+        symptom
+        for symptom, (start, end) in spans.items()
+        if not any(s <= start < e and e - s > end - start for s, e in spans.values())
+    ]
+    return sorted(kept, key=lambda symptom: spans[symptom][0])

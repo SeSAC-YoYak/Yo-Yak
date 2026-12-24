@@ -46,6 +46,8 @@ class Agent(StrEnum):
     GUIDE = "GUIDE"
 
 
+# 증상 하나 = 매핑표(symptom_efficacy.csv)의 허가 효능 용어들. 예: ("두통", "편두통", "머리무거움")
+Symptom = tuple[str, ...]
 @dataclass(frozen=True)
 class SubQuestion:
     """질문 분해 결과 하나. 경로마다 필요한 값만 채운다."""
