@@ -1,0 +1,105 @@
+package com.yoyak.record;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.yoyak.alarm.DoseSlot;
+import com.yoyak.device.DeviceUser;
+import com.yoyak.medication.DurationType;
+import com.yoyak.medication.Medication;
+import com.yoyak.medication.MedicationType;
+import com.yoyak.medication.RegistrationChannel;
+import com.yoyak.medication.SlotType;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+// DB 없이 엔티티 메서드만 확인하는 단위 테스트
+class DoseRecordTest {
+
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 21);
+    private static final OffsetDateTime SCHEDULED_AT = OffsetDateTime.of(2026, 12, 21, 13, 0, 0, 0, ZoneOffset.ofHours(9));
+
+    private DoseRecord doseRecord;
+
+    @BeforeEach
+    void setUp() {
+        DeviceUser deviceUser = DeviceUser.create("hash");
+        Medication medication = Medication.builder()
+            .deviceUser(deviceUser)
+            .medicationType(MedicationType.OTC)
+            .itemSeq("202106092")
+            .displayName("타이레놀정500밀리그람")
+            .doseAmount(BigDecimal.ONE)
+            .doseUnit("정")
+            .dailyFrequency(1)
+            .durationType(DurationType.TODAY)
+            .startDate(TODAY)
+            .endDate(TODAY)
+            .registrationChannel(RegistrationChannel.SEARCH)
+            .registeredBy(deviceUser)
+            .build();
+        DoseSlot doseSlot = DoseSlot.create(deviceUser, TODAY, SlotType.LUNCH, SCHEDULED_AT);
+        doseRecord = DoseRecord.scheduled(doseSlot, medication);
+    }
+
+    @Test
+    @DisplayName("SCHEDULED 기록은 REMINDING이 된다")
+    void scheduledToReminding() {
+        doseRecord.startReminding();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.REMINDING);
+    }
+
+    @Test
+    @DisplayName("이미 REMINDING이면 두 번 불러도 그대로다")
+    void remindingStays() {
+        doseRecord.startReminding();
+        doseRecord.startReminding();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.REMINDING);
+    }
+
+    @Test
+    @DisplayName("이미 먹은 기록(TAKEN)은 바뀌지 않는다")
+    void takenStays() {
+        // 복용 체크 API(SLT-02)가 아직 없어서 상태를 직접 넣는다
+        ReflectionTestUtils.setField(doseRecord, "doseStatus", DoseStatus.TAKEN);
+
+        doseRecord.startReminding();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
+    }
+
+    @Test
+    @DisplayName("알림 중(REMINDING)인 기록은 MISSED가 된다")
+    void remindingToMissed() {
+        doseRecord.startReminding();
+
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+    }
+
+    @Test
+    @DisplayName("이미 먹은 기록(TAKEN)은 미복용 처리에서 바뀌지 않는다")
+    void takenStaysOnMissed() {
+        ReflectionTestUtils.setField(doseRecord, "doseStatus", DoseStatus.TAKEN);
+
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
+    }
+
+    @Test
+    @DisplayName("SCHEDULED에서 MISSED로 바로 가지 않는다 (상태표에 없는 길)")
+    void scheduledStaysOnMissed() {
+        doseRecord.markMissed();
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.SCHEDULED);
+    }
+}

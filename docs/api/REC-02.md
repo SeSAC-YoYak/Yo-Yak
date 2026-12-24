@@ -58,7 +58,8 @@ URL: /api/v1/records/{date}
       }
     ],
     "supplements": [
-      { "displayName": "○○ 오메가3", "doseStatus": "TAKEN", "takenAt": "2026-12-08T08:40:00+09:00" }
+      { "displayName": "○○ 오메가3", "doseStatus": "TAKEN", "takenAt": "2026-12-08T08:40:00+09:00", "takenCount": 1, "plannedCount": 1 },
+      { "displayName": "○○ 칼슘", "doseStatus": "MISSED", "takenAt": "2026-12-08T08:40:00+09:00", "takenCount": 1, "plannedCount": 2 }
     ]
   }
 }
@@ -70,6 +71,10 @@ URL: /api/v1/records/{date}
 | slots[].items[] | Object[] | Y | 처방약은 처방 이름 묶음, 일반의약품은 약별 |
 | items[].checkedVia | String | N | CHECKLIST / PAST_CARD / CHAT / DRAWER / TODAY |
 | supplements[] | Object[] | Y | 영양제 복용 |
+| supplements[].doseStatus | String | Y | 하루 횟수를 다 먹으면 TAKEN, 아니면 지난 날 MISSED / 오늘 SCHEDULED |
+| supplements[].takenAt | String | N | 그날 마지막으로 먹은 시각. 일부만 먹었어도 채움 |
+| supplements[].takenCount | Integer | Y | 그날 먹은 횟수 (plannedCount까지) |
+| supplements[].plannedCount | Integer | Y | 그날 먹을 횟수 (하루 횟수). 화면은 일부만 먹으면 "1/2 복용"으로 보여 준다 |
 
 ### Status Code · 예외 상황
 

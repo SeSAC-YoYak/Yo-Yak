@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.clients.masking import mask_text
 from app.clients.openai_client import ChatTurn, parse_structured
+from app.graph.adapters.base import DrugMention
 from app.graph.messages import TOPIC_LABELS
 from app.graph.routing import TOPIC_INTENTS
 from app.graph.state import Evidence, RetrievalRoute, SubQuestion
@@ -28,6 +29,7 @@ PROMPT_DIR = Path(__file__).resolve().parents[2] / "prompts"
 # 실제 모델로 재 보고 조정한다
 INTENT_TIMEOUT_SECONDS = 2.0
 PLAN_TIMEOUT_SECONDS = 2.0
+EXTRACT_TIMEOUT_SECONDS = 2.0
 ANSWER_TIMEOUT_SECONDS = 5.0
 
 # 의도 분류·질문 분해에 넘기는 최근 대화 수 (되묻기에 대한 답을 이어 이해하는 데만 쓴다)
@@ -87,6 +89,42 @@ class LlmIntentClassifier:
             timeout=INTENT_TIMEOUT_SECONDS,
         )
         return result.intent
+
+
+# ---------------------------------------------------------------- 약 이름 찾기 (병용 확인)
+
+
+class ExtractedDrugName(BaseModel):
+    name: str = Field(description="사용자 문장에 쓰인 그대로의 약 이름")
+    is_product_name: bool = Field(
+        description="제품 이름이면 true, 종류 이름이나 성분 이름이면 false"
+    )
+
+
+class DrugNameExtraction(BaseModel):
+    """Structured Outputs 형식. 약 이름이 없으면 빈 배열"""
+
+    names: list[ExtractedDrugName]
+
+
+class LlmDrugNameExtractor:
+    """질문에 쓰인 약 이름만 뽑는다. itemSeq 확정은 코드(REG-10 이름 검색)가 한다.
+
+    OpenAI 실패는 DependencyUnavailableError로 올라가고, 그래프가 약 이름을 되묻는다.
+    """
+
+    async def extract(self, text: str) -> list[DrugMention]:
+        result = await parse_structured(
+            instructions=load_prompt("extract_drug_names"),
+            schema=DrugNameExtraction,
+            user_input=text,
+            timeout=EXTRACT_TIMEOUT_SECONDS,
+        )
+        return [
+            DrugMention(n.name.strip(), n.is_product_name)
+            for n in result.names
+            if n.name.strip()
+        ]
 
 
 # ---------------------------------------------------------------- 질문 분해

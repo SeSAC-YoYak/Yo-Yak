@@ -72,7 +72,7 @@ INTENT_AGENT: dict[Intent, Agent] = {
 AGENT_ENTRY_NODES: dict[Agent, str] = {
     Agent.GUIDE: "reply_guide",
     Agent.DOSE_RECORD: "propose_action",
-    Agent.COMBINATION: "plan_retrieval",
+    Agent.COMBINATION: "resolve_drug_names",
     Agent.EXTRA_DOSE: "plan_retrieval",
     Agent.SYMPTOM: "plan_retrieval",
     Agent.SIDE_EFFECT: "plan_retrieval",
@@ -113,6 +113,13 @@ def route_after_topic(state: ChatState) -> str:
 
 def route_to_agent(state: ChatState) -> str:
     return AGENT_ENTRY_NODES[state["agent"]]
+
+
+def route_after_drug_names(state: ChatState) -> str:
+    # 약을 확정하지 못해 되물으면 검색하지 않고 끝낸다
+    if state.get("response_type") is not None:
+        return "build_response"
+    return "plan_retrieval"
 
 
 def route_after_retrieval(state: ChatState) -> str:

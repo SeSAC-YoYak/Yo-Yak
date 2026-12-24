@@ -5,7 +5,8 @@
 2. 검색어 끝의 함량을 떼고 다시 1번 ('코자정50mg' → '코자정'). 이름은 그대로라 보정으로 치지 않는다
    (isCorrected=false, correctedQuery=null). 화면이 isCorrected를 보고 '비슷한 이름으로 찾았어요'라고 안내한다
 3. 오타 보정: pg_trgm으로 비슷한 품목을 뽑고 브랜드 이름끼리 비교. 둘 다 자모 단위.
-   일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 1·2에서 먼저 찾으므로 '안정'처럼
+   일반 낱말이나 증상 표현('두통')이면 보정하지 않는다. 일반의약품만 찾을 때 전문의약품에 그 이름이
+   있으면('무코스타정') 오타가 아니므로 보정하지 않는다 (#63). 1·2에서 먼저 찾으므로 '안정'처럼
    일반 낱말과 같은 실제 약은 그대로 나온다. 비슷한 브랜드가 여럿이면 모두 보여 주고, correctedQuery에는
    목록 맨 앞에 나오는 약의 브랜드를 넣는다 ('타이래놀' → '타이레놀')
 
@@ -94,9 +95,24 @@ ORDER BY nearest.distance, nearest.item_seq
 """
 
 
+# 이 이름(또는 이 이름으로 시작하는 이름)의 전문의약품이 있는가. 일반의약품 검색에서 보정 여부를 정할 때 쓴다 (#63).
+# '포함'까지 넓히면 실제 오타도 막혀서(12/22 실측: 오타 801개 중 5개 → 11개) 시작 일치까지만 본다
+PRESCRIPTION_NAME_SQL = """
+SELECT 1
+FROM drug d
+WHERE d.etc_otc = 'ETC'
+  AND (d.item_name_norm LIKE %(name_prefix)s OR d.item_name_norm LIKE %(stripped_prefix)s)
+LIMIT 1
+"""
+
+
+def _escape_like(name: str) -> str:
+    return re.sub(r"([\\%_])", r"\\\1", name)
+
+
 def _like_pattern(name: str) -> str:
     """검색어의 %, _ 를 글자 그대로 찾게 한다 ('5%포도당')."""
-    return "%" + re.sub(r"([\\%_])", r"\\\1", name) + "%"
+    return "%" + _escape_like(name) + "%"
 
 
 def strip_strength(name: str) -> str | None:
@@ -264,6 +280,11 @@ class DrugSearchService:
 
         if is_common_word(query):
             return [], None
+        if search_type is DrugSearchType.OTC and self._is_prescription_name(
+            conn, name, without_strength
+        ):
+            # 맞게 쓴 전문의약품 이름이다. 비슷한 일반의약품으로 바꾸면 다른 약을 안내하게 된다
+            return [], None
 
         rows = conn.execute(
             TYPO_SQL,
@@ -301,6 +322,20 @@ class DrugSearchService:
     ) -> list[DrugRow]:
         """정규화한 이름을 포함하는 약을 이름 검색과 같은 순서로. 약봉투 매칭이 같은 연결로 쓴다."""
         return DrugSearchService._select(conn, name, original, search_type, limit)
+
+    @staticmethod
+    def _is_prescription_name(
+        conn: psycopg.Connection, name: str, without_strength: str | None
+    ) -> bool:
+        stripped = without_strength or name
+        rows = conn.execute(
+            PRESCRIPTION_NAME_SQL,
+            {
+                "name_prefix": _escape_like(name) + "%",
+                "stripped_prefix": _escape_like(stripped) + "%",
+            },
+        ).fetchall()
+        return bool(rows)
 
     @staticmethod
     def _select(

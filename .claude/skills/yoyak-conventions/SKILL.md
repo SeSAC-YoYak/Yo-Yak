@@ -80,7 +80,7 @@ API 요청·응답 형식, DB 구조, 상태값(Enum)은 임의로 바꾸지 않
 | 연결되지 않은 보호자 | 403 | `GUARDIAN_NOT_CONNECTED` |
 | 잘못된 초대 코드 | 400 | `INVITE_CODE_INVALID` |
 | 허가 용법 초과 | 400 | `DOSAGE_LIMIT_EXCEEDED` |
-| 사진에서 약을 못 읽음 | — | `RECOGNITION_FAILED` |
+| 사진에서 약을 못 읽음 | 400 | `RECOGNITION_FAILED` |
 | AI·OpenAI 실패·지연 | 503 | `AI_UNAVAILABLE` |
 | 이미 기록된 복용 다시 체크 | 409 | — |
 | 입력 값 오류 (메인·AI 공통) | 400 | `INVALID_INPUT` |
@@ -90,6 +90,7 @@ API 요청·응답 형식, DB 구조, 상태값(Enum)은 임의로 바꾸지 않
 
 서버 간 호출(backend → ai)은 헤더 `X-Internal-Api-Key`에 환경변수 `INTERNAL_API_KEY` 값을 넣는다.
 
+위 표는 자주 쓰는 것만 적었다. 전체는 backend `ErrorCode.java`, ai `app/core/exceptions.py`에 있다.
 새 errorCode가 필요하면 API 명세서에 있는지 먼저 확인하고, 없으면 사용자에게 알린다.
 
 상태값은 정책정의서 값 그대로: `DoseStatus` = `SCHEDULED` `REMINDING` `TAKEN` `MISSED` `NOT_TAKEN`, `GuardianLinkStatus` = `CONNECTED` `DISCONNECTED`. 바꾸려면 정책정의서가 먼저 바뀌어야 한다.
@@ -145,7 +146,21 @@ log.info("복용 기록 완료: doseRecordId={}, status={}", id, status);
 - 주석은 한국어, 코드로 알 수 있는 건 쓰지 않는다. 정책에서 온 숫자·규칙에는 근거 문서를 적는다. 예: `// 정책정의서 3번: 마지막 알림 후 15분까지 체크가 없으면 MISSED`
 - 포맷: IntelliJ Formatter / Ruff / Prettier + ESLint, `.editorconfig` 준수. 기능과 무관한 대규모 자동 포맷팅은 하지 않는다.
 
-## 10. 작업을 마치기 전 점검
+## 10. 테스트·검사 명령
+
+개발 중에는 고친 부분과 관련된 테스트만, PR 전에는 해당 폴더 전체를 돌린다.
+
+| 폴더 | Windows (PowerShell) | Mac |
+| --- | --- | --- |
+| `/backend` | `.\gradlew.bat test` | `./gradlew test` |
+| `/ai` | `.\.venv\Scripts\python.exe -m pytest -q`<br>`.\.venv\Scripts\python.exe -m ruff check app tests` | `.venv/bin/python -m pytest -q`<br>`.venv/bin/python -m ruff check app tests` |
+| `/frontend` | `npm run lint`, `npm run build` | 같음 |
+| `/data/load` | `python -m pytest tests -q` (가상환경의 Python) | 같음 |
+
+- 일부만: backend는 `--tests '*클래스이름'`, pytest는 `tests/파일이름.py`를 붙인다. frontend는 처음 한 번 `npm ci`.
+- backend 테스트 전제: PostgreSQL 실행, `backend/.env`의 DB 계정, 기준 데이터(`drug`, `disease`, `allergen_group`, `dur_ingredient`). `password authentication failed`는 계정, `medication_item_seq_fkey` 오류는 `drug` 데이터가 없다는 뜻이다.
+
+## 11. 작업을 마치기 전 점검
 
 - [ ] 담당 영역 밖 파일·공통 파일을 고치지 않았다 (고쳤다면 사용자에게 알림)
 - [ ] 네이밍·포맷·응답 형식·Enum 값이 규칙과 같다

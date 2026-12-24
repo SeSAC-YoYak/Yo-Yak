@@ -1,0 +1,10 @@
+# 빌드 컨텍스트가 저장소 루트인 이미지(ai)에 적용된다. backend는 backend/.dockerignore를 쓴다.
+.git
+**/.venv
+**/__pycache__
+**/.env
+**/.env.*
+data/raw
+data/uploads
+data/mapping/seed_source
+frontend
