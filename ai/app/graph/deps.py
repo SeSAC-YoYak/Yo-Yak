@@ -31,16 +31,16 @@ from app.graph.adapters.stubs import (
     NoActionPlanner,
     NoDrugNameExtractor,
     NoQueryPlanner,
-    PassGuardrail,
     SubstringVerifier,
     TopicDefaultIntentClassifier,
 )
+from app.guardrail.input_guard import LlmGuardrail
 
 
 @dataclass(frozen=True)
 class ChatDeps:
     masker: Masker = field(default_factory=RegexMasker)
-    guardrail: Guardrail = field(default_factory=PassGuardrail)
+    guardrail: Guardrail = field(default_factory=LlmGuardrail)
     intent_classifier: IntentClassifier = field(
         default_factory=TopicDefaultIntentClassifier
     )
