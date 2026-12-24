@@ -1,4 +1,4 @@
-from find_dur_map_candidates import Mtral, add_new_rows, find_candidates
+from find_dur_map_candidates import Mtral, add_new_rows, find_candidates, select_targets
 
 NAMES = {
     "D001365": "네투피탄트",
@@ -71,3 +71,11 @@ def test_add_new_rows_keeps_existing_rows() -> None:
     reviewed = candidate | {"review_status": "APPROVED", "note": "확인"}
     other = candidate | {"ingredient_code": "D000001"}
     assert add_new_rows([reviewed], [candidate, other]) == [other, reviewed]
+
+
+def test_select_targets_keeps_contraindicated_ingredients_found_by_api() -> None:
+    names = {"D1": "병용금기", "D2": "병용금기, API로 찾음", "D3": "그 밖", "D4": "그 밖, API로 찾음"}
+    args = (names, {"D1", "D2"}, {"D1", "D2", "D3", "D4"}, {"D2", "D4"})
+    assert list(select_targets(*args)) == ["D1", "D2"]
+    assert list(select_targets(*args, include_all=True)) == ["D1", "D2", "D3"]
+    assert list(select_targets(*args, extra_codes=["D4"])) == ["D1", "D2", "D4"]

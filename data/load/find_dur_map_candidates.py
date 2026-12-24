@@ -1,7 +1,7 @@
 """DUR 품목정보로 찾지 못한 D코드 ↔ M코드 연결의 후보를 성분명으로 찾아 보완 연결 CSV에 더한다 (이슈 #102).
 
 data/load 폴더에서 실행 (PostgreSQL에 load_drug.py 적재가 끝나 있고, build_dur_map.py를 먼저 실행해야 함):
-    python find_dur_map_candidates.py                 # 병용금기 성분만 (M코드가 없거나 일부만 있는 성분)
+    python find_dur_map_candidates.py                 # 병용금기 성분만 (M코드가 없거나 일부만 있는 성분. API로 찾은 성분도 포함)
     python find_dur_map_candidates.py --all           # 병용금기가 아니면서 M코드가 없는 성분도
     python find_dur_map_candidates.py --code D001420  # 이 성분도 (병용금기의 복합제 조건에만 나오는 성분 등)
     python find_dur_map_candidates.py --dry-run       # 쓰지 않고 건수만 확인
@@ -113,6 +113,26 @@ def find_candidates(
     return rows
 
 
+def select_targets(
+    names: dict[str, str],
+    contraindicated: Iterable[str],
+    unlinked: Iterable[str],
+    found_by_api: Iterable[str],
+    extra_codes: Iterable[str] = (),
+    include_all: bool = False,
+) -> dict[str, str]:
+    """후보를 찾을 성분 {D코드: 이름}을 고른다.
+
+    병용금기 성분과 직접 지정한 성분은 API로 M코드를 찾았어도 넣는다. API에서 찾은 것이 일부일 수 있기 때문이다
+    (코비시스타트: 이산화규소흡착코비시스타트만 찾고 코비시스타트이산화규소는 빠짐).
+    나머지 성분(include_all)은 API로 찾은 것을 뺀다. 표기가 다른 M코드는 따로 본다 (이슈 #102의 2번).
+    """
+    codes = set(contraindicated) | set(extra_codes)
+    if include_all:
+        codes |= set(unlinked) - set(found_by_api)
+    return {code: names[code] for code in sorted(codes)}
+
+
 def add_new_rows(existing: list[dict[str, str]], candidates: list[dict[str, str]]) -> list[dict[str, str]]:
     """기존 행은 그대로 두고 없는 (D코드, M코드)만 더한다. 이름으로 찾은 검수 전 행의 빈 note만 채운다."""
     merged = {(row["ingredient_code"], row["mtral_code"]): row for row in candidates}
@@ -141,9 +161,7 @@ def main() -> None:
     contraindicated = {
         code for rule_type, own, partner, *_ in rule_rows if rule_type == "CONTRAINDICATION" for code in (own, partner)
     }
-    codes = contraindicated | set(args.code) | (unlinked.keys() if args.all else set())
-    # M코드가 없던 성분 중 API로 찾은 것은 뺀다. 표기가 다른 M코드가 더 있는 21개는 따로 본다 (이슈 #102의 2번)
-    targets = {code: names[code] for code in sorted(codes) if not (code in unlinked and code in found_by_api)}
+    targets = select_targets(names, contraindicated, unlinked, found_by_api, args.code, args.all)
 
     with psycopg.connect(DATABASE_URL) as conn:
         mtrals = [Mtral(*row) for row in conn.execute(MTRAL_SQL)]
@@ -155,7 +173,7 @@ def main() -> None:
     found = {row["ingredient_code"] for row in candidates}
     log.info("대상 성분 %d개 중 %d개에서 후보 %d행, CSV에 새로 더한 행 %d",
              len(targets), len(found), len(candidates), len(rows) - len(existing))
-    if missing := sorted((targets.keys() & unlinked.keys()) - found):
+    if missing := sorted((targets.keys() & unlinked.keys()) - found - found_by_api):
         log.warning("M코드도 후보도 없는 성분 %d개: %s", len(missing),
                     ", ".join(f"{code} {targets[code]}" for code in missing))
     if not args.dry_run:
