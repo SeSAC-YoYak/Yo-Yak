@@ -304,7 +304,7 @@ GROUP BY s.norm, r.rule_type
 ORDER BY s.norm, r.rule_type;
 
 \echo '== 13. 일반의약품 용법 범위 drug_dosage_limit (load_dosage_limit.py, 12/24) =='
--- 12/24 적재 기준: 약 3,640개, 행 4,822 (CALCULATED 4,273 / EASY_DOC 470 / UD_DOC 79)
+-- 12/24 적재 기준: 약 3,640개, 행 4,827 (CALCULATED 4,278 / EASY_DOC 470 / UD_DOC 79)
 SELECT limit_source, count(*) AS cnt, count(DISTINCT item_seq) AS drugs
 FROM drug_dosage_limit GROUP BY limit_source ORDER BY limit_source;
 

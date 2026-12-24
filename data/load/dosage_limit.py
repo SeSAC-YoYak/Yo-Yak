@@ -327,6 +327,11 @@ def _read_age(kind: str, match: re.Match[str]) -> tuple[int | None, int | None]:
         # '3~12세'의 앞 숫자는 뒤와 같은 단위다
         low = _to_years(match["from"], match["from_unit"] or to_unit)
         high = _to_years(match["to"], to_unit)
+        if low > high:
+            # '15~8세'는 8~15세를 큰 나이부터 적은 것이다. '이상'·'미만'이 붙으면 어느 쪽이 틀렸는지 알 수 없다
+            if match["from_word"] or match["to_word"]:
+                raise UnreadableUsage("나이의 범위가 거꾸로임")
+            return _lowest_age(high, None), _highest_age(low, match["from_unit"] or to_unit, None)
         return _lowest_age(low, match["from_word"]), _highest_age(high, to_unit, match["to_word"])
     years = _to_years(match["age"], match["age_unit"])
     if match["word"] in ("이상", "초과"):
