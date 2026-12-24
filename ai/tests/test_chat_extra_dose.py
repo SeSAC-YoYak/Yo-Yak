@@ -566,6 +566,21 @@ async def test_one_more_dose_of_unregistered_drug_asks_again() -> None:
     assert state["content"] == EXTRA_AMOUNT_CLARIFY_REPLY
 
 
+@pytest.mark.asyncio
+async def test_permission_sentence_never_reaches_user() -> None:
+    # '넘지 않아요'가 복용 허가로 이어지면 안 된다 (#85 리뷰). 기본 검증기(GRD-02)로 교체돼도 이 테스트로 확인
+    writer = FakeWriter("하루 최대 용량 4,000mg을 넘지 않아요. 더 드셔도 돼요.")
+
+    state = await run(
+        otc_request("◎◎정 두 알 더 먹어도 돼?", []),
+        comparison_deps(answer_writer=writer),
+    )
+
+    assert state["response_type"] == ResponseType.ANSWER
+    assert "드셔도" not in state["content"]
+    assert "넘지 않아요" in state["content"]
+
+
 # ---------- 판정 기준과 숫자 읽기
 
 
