@@ -74,7 +74,8 @@ AGENT_ENTRY_NODES: dict[Agent, str] = {
     Agent.COMBINATION: "resolve_drug_names",
     # 약을 확정해야 처방약인지(거절), 어느 성분을 비교할지 안다
     Agent.EXTRA_DOSE: "resolve_drug_names",
-    Agent.SYMPTOM: "plan_retrieval",
+    # 증상을 허가 효능 용어로 바꿔야 검색할 수 있다
+    Agent.SYMPTOM: "match_symptoms",
     Agent.SIDE_EFFECT: "plan_retrieval",
     Agent.INFO_SEARCH: "plan_retrieval",
 }
@@ -125,8 +126,25 @@ def route_after_drug_names(state: ChatState) -> str:
     return "plan_retrieval"
 
 
+def route_after_symptoms(state: ChatState) -> str:
+    # 매핑표에 없는 증상이면 검색하지 않고 끝낸다 (증상 문의 Agent 예외 상황)
+    if state.get("response_type") is not None:
+        return "build_response"
+    return "plan_retrieval"
+
+
 def route_after_retrieval(state: ChatState) -> str:
-    # 근거가 하나도 없으면 답변을 만들지 않는다 (OpenAI 호출 절약). 하루 최대 용량 비교 뒤에도 쓴다
+    # 근거가 하나도 없으면 답변을 만들지 않는다 (OpenAI 호출 절약)
+    if state.get("response_type") is not None:
+        return "build_response"
+    # 증상 문의는 찾은 약을 그대로 답하지 않고 알레르기·병용금기 성분부터 뺀다
+    if state["intent"] == Intent.SYMPTOM_INQUIRY:
+        return "filter_symptom_ingredients"
+    return "generate_answer"
+
+
+def route_after_check(state: ChatState) -> str:
+    # 하루 최대 용량 비교·성분 거르기 뒤에 남은 근거가 없으면 답변을 만들지 않는다
     if state.get("response_type") is not None:
         return "build_response"
     return "generate_answer"

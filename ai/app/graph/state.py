@@ -46,6 +46,10 @@ class Agent(StrEnum):
     GUIDE = "GUIDE"
 
 
+# 증상 하나 = 매핑표(symptom_efficacy.csv)의 허가 효능 용어들. 예: ("두통", "편두통", "머리무거움")
+Symptom = tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class SubQuestion:
     """질문 분해 결과 하나. 경로마다 필요한 값만 채운다."""
@@ -66,6 +70,7 @@ class Evidence:
 
     evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
     / LIM:{itemSeq}:{성분코드} (하루 최대 용량) / DOSE:{itemSeq}:{성분코드} (오늘 복용량 계산)
+    / ING:{itemSeq} (증상 문의 성분 안내. 그 성분이 든 일반의약품 하나의 효능이 출처)
     순번은 0부터, SAF는 같은 warningType/itemSeq 경고끼리, ALC는 약 하나의 sentences[] 안에서 매긴다
     retrieve_evidence가 ID로 중복을 지우므로, 서로 다른 근거는 ID가 달라야 한다
     """
@@ -86,6 +91,8 @@ class ChatState(TypedDict, total=False):
     # 의도 분류·주제 확인, 담당 Agent
     intent: Intent
     agent: Agent
+    # 증상 문의: 질문에서 찾은 증상 (매핑표의 허가 효능 용어)
+    symptoms: list[Symptom]
     # 병용 확인·추가 복용: 질문 속 약을 DB 약으로 확정한 것 (병용 확인은 SAF-01 candidateItemSeqs)
     candidate_item_seqs: list[str]
     # 질문 분해 및 경로 선택, 근거

@@ -7,7 +7,6 @@
 | --- | --- | --- | --- |
 | Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
 | Guardrail | GRD-01 guardrail.check_input() | 김성은 | 12/15 위험 증상 목록 이후 |
-| DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/16 하이브리드 검색 이후 |
 | SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
 | AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |
 | AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
@@ -19,6 +18,7 @@
 | DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
 | DosageLimitFinder | DRG-02 /ai/v1/drugs/{itemSeq}/dosage-limits | 한수민 | DRG-02 구현 이후 |
 | IngredientFinder | DRG-01 /ai/v1/drugs/{itemSeq} ingredients | 한수민 | DRG-01 구현 이후 |
+| DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/23 adapters/document_search.py |
 """
 
 from dataclasses import dataclass
@@ -69,6 +69,8 @@ class SafetyCheckOutcome:
     warnings: tuple[
         dict[str, Any], ...
     ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
+    # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
+    checked_item_seqs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

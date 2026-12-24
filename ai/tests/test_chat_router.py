@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.graph.deps import ChatDeps
-from app.graph.state import Evidence
 from app.main import create_app
 from app.routers.chat import get_chat_service
 from app.schemas.chat import Intent, Topic
@@ -15,11 +14,10 @@ from app.services.chat_service import ChatService
 from tests.chat_fake import (
     BrokenSearcher,
     FakeClassifier,
-    FakeSearcher,
     SlowSearcher,
     make_deps,
     make_request,
-    make_source,
+    make_symptom_deps,
 )
 from tests.conftest import TEST_INTERNAL_KEY, make_settings
 
@@ -50,14 +48,7 @@ def payload_of(topic: Topic, content: str) -> str:
 
 
 def symptom_service(**kwargs: Any) -> SpyService:
-    evidence = Evidence(
-        "SRC:10231", "이 약은 두통, 치통, 발열 등에 사용합니다.", make_source()
-    )
-    deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
-        document_searcher=FakeSearcher([evidence]),
-    )
-    return SpyService(deps, **kwargs)
+    return SpyService(make_symptom_deps(), **kwargs)
 
 
 def test_requires_internal_key() -> None:
