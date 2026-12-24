@@ -107,12 +107,6 @@ def test_suggested_topic_answers_that_intent() -> None:
             {RetrievalRoute.ALCOHOL_CAUTION},
         ),
         (
-            Topic.EXTRA_DOSE,
-            Intent.EXTRA_DOSE_CHECK,
-            Agent.EXTRA_DOSE,
-            {RetrievalRoute.MY_RECORD, RetrievalRoute.DOCUMENT_SEARCH},
-        ),
-        (
             Topic.SYMPTOM,
             Intent.SYMPTOM_INQUIRY,
             Agent.SYMPTOM,

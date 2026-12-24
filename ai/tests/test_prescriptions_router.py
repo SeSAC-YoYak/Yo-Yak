@@ -1,6 +1,7 @@
-"""REG-09 POST /ai/v1/prescriptions/recognize. 사진 수신 → 추출 → 응답을 이어서 확인한다.
+"""REG-09 POST /ai/v1/prescriptions/recognize. 사진 수신 → 추출 → DB 대조 → 응답을 이어서 확인한다.
 
-실제 OpenAI는 부르지 않는다 (MockTransport). 약 이름·사람 이름은 가상이고 사진은 합성이다.
+실제 OpenAI는 부르지 않는다 (MockTransport). DB 대조는 가짜로 바꾸고, 판정 규칙은
+test_drug_matching_service.py에서 확인한다. 약 이름·사람 이름은 가상이고 사진은 합성이다.
 """
 
 import base64
@@ -16,7 +17,14 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import create_app
-from app.schemas.prescription import ExtractedPrescription
+from app.routers.prescriptions import get_drug_matcher
+from app.schemas.prescription import (
+    DrugCandidate,
+    ExtractedMedication,
+    ExtractedPrescription,
+    NameStatus,
+)
+from app.services.drug_matching_service import NO_NAME, DrugMatch
 from app.services.prescription_response import (
     ALLOWED_OFFSET_MINUTES,
     to_recognition_data,
@@ -45,13 +53,47 @@ def _jpeg() -> bytes:
     return buffer.getvalue()
 
 
+EXAMPLE_MATCH = DrugMatch(
+    NameStatus.MATCHED,
+    "200000001",
+    "예시정5밀리그램(예시염)",
+    (
+        DrugCandidate(
+            item_seq="200000001", item_name="예시정5밀리그램(예시염)", similarity=1.0
+        ),
+    ),
+)
+
+
+class FakeMatcher:
+    """이름이 있는 약은 EXAMPLE_MATCH, 없는 약은 NO_NAME으로 판정하고 받은 약을 남긴다."""
+
+    def __init__(self) -> None:
+        self.received: list[ExtractedMedication] = []
+
+    def match_all(self, medications: list[ExtractedMedication]) -> list[DrugMatch]:
+        self.received.extend(medications)
+        return [EXAMPLE_MATCH if m.recognized_name else NO_NAME for m in medications]
+
+
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def matcher() -> FakeMatcher:
+    return FakeMatcher()
+
+
+def _app(matcher: FakeMatcher | None):
     app = create_app()
     app.dependency_overrides[get_settings] = lambda: make_settings(
         internal_api_key=TEST_INTERNAL_KEY
     )
-    with TestClient(app) as test_client:
+    if matcher is not None:
+        app.dependency_overrides[get_drug_matcher] = lambda: matcher
+    return app
+
+
+@pytest.fixture
+def client(matcher: FakeMatcher) -> Iterator[TestClient]:
+    with TestClient(_app(matcher)) as test_client:
         yield test_client
 
 
@@ -81,6 +123,18 @@ def test_photo_is_read_and_returned_in_spec_shape(client, mock_reply) -> None:
     response = _post(client)
 
     assert response.status_code == 200
+    matched = {
+        "nameStatus": "MATCHED",
+        "itemSeq": "200000001",
+        "itemName": "예시정5밀리그램(예시염)",
+        "candidates": [
+            {
+                "itemSeq": "200000001",
+                "itemName": "예시정5밀리그램(예시염)",
+                "similarity": 1.0,
+            }
+        ],
+    }
     not_matched = {
         "nameStatus": "NOT_FOUND",
         "itemSeq": None,
@@ -96,7 +150,7 @@ def test_photo_is_read_and_returned_in_spec_shape(client, mock_reply) -> None:
                 {
                     "tempId": "temp-1",
                     "recognizedName": "예시정5mg",
-                    **not_matched,
+                    **matched,
                     "doseAmount": 0.5,
                     "doseUnit": "정",
                     "dailyFrequency": 1,
@@ -159,22 +213,36 @@ def test_large_photo_is_not_written_to_disk(client, mock_reply, monkeypatch) -> 
     assert client.post(URL, files=files, headers=HEADERS).status_code == 200
 
 
-# ---------- 매칭 연결 전 임시 처리 ----------
+# ---------- 의약품 DB 대조 ----------
 
 
-def test_not_found_is_marked_as_matching_not_connected(
-    client,
-    mock_reply,
-    caplog,
+def test_matcher_gets_extracted_medications_in_order(
+    client, mock_reply, matcher, caplog
 ) -> None:
-    mock_reply(NAMED)
+    mock_reply(
+        _medication(recognized_name="예시정5mg", strength="5mg"),
+        _medication(recognized_name="가상캡슐"),
+    )
     with caplog.at_level(logging.INFO, logger="app"):
         _post(client)
-    assert "matching=NOT_CONNECTED" in caplog.text
-    assert "예시정" not in caplog.text
+    assert [m.recognized_name for m in matcher.received] == ["예시정5mg", "가상캡슐"]
+    assert matcher.received[0].strength == "5mg"
+    assert "예시정" not in caplog.text and "가상캡슐" not in caplog.text
 
+
+def test_without_db_fails_before_calling_openai(mock_reply) -> None:
+    # conftest가 DATABASE_URL을 비워 둔다. 대조할 수 없으면 사진을 읽기 전에 끝낸다
+    requests = mock_reply(NAMED)
+    with TestClient(_app(None)) as client:
+        response = _post(client)
+    assert response.status_code == 503
+    assert response.json()["errorCode"] == "AI_UNAVAILABLE"
+    assert requests == []
+
+
+def test_openapi_explains_statuses(client) -> None:
     operation = client.get("/openapi.json").json()["paths"][URL]["post"]
-    assert "DB에 없는 약이라는 뜻이 아니다" in operation["description"]
+    assert "하나로 정하지 못했다" in operation["description"]
     assert "multipart/form-data" in operation["requestBody"]["content"]
 
 
@@ -231,7 +299,7 @@ def test_only_storable_timings_are_sent(
     )
     before = extracted.model_copy(deep=True)
 
-    data = to_recognition_data(extracted)
+    data = to_recognition_data(extracted, [NO_NAME])
 
     sent = [
         (item.timing_type.value, item.slot_type.value, item.offset_minutes)

@@ -6,9 +6,11 @@ from typing import Any
 
 from app.graph.adapters.base import (
     DependencyUnavailableError,
+    DosageLimit,
     DrugCandidate,
     DrugMention,
     GuardrailResult,
+    IngredientAmount,
     SafetyCheckOutcome,
 )
 from app.graph.deps import ChatDeps
@@ -24,6 +26,18 @@ from app.schemas.chat import (
 )
 
 NOW = "2026-12-21T13:20:00+09:00"
+
+# 추가 복용 테스트용 일반약 (시연용 가상 데이터). make_request(..., medications=[OTC_MEDICATION])
+OTC_SEQ = "200000010"
+OTC_MEDICATION: dict[str, Any] = {
+    "medicationId": 50,
+    "itemSeq": OTC_SEQ,
+    "displayName": "◎◎정",
+    "medicationType": "OTC",
+    "doseAmount": 1,
+    "doseUnit": "정",
+    "durationType": "AS_NEEDED",
+}
 
 
 def make_request(topic: Topic, content: str, **context: Any) -> ChatRequest:
@@ -149,6 +163,32 @@ class FakeDrugFinder:
     async def find(self, name: str) -> list[DrugCandidate]:
         self.names.append(name)
         return self.results.get(name, [])
+
+
+class FakeDosageLimitFinder:
+    """약마다 돌려줄 DRG-02 값을 정해 둔다. 정하지 않은 약은 None"""
+
+    def __init__(self, limits: dict[str, DosageLimit] | None = None) -> None:
+        self.limits = limits or {}
+        self.calls: list[tuple[str, int | None]] = []
+
+    async def find(self, item_seq: str, age: int | None) -> DosageLimit | None:
+        self.calls.append((item_seq, age))
+        return self.limits.get(item_seq)
+
+
+class FakeIngredientFinder:
+    """약마다 돌려줄 DRG-01 성분을 정해 둔다. 정하지 않은 약은 결과에서 빠진다"""
+
+    def __init__(
+        self, ingredients: dict[str, list[IngredientAmount]] | None = None
+    ) -> None:
+        self.ingredients = ingredients or {}
+        self.calls: list[list[str]] = []
+
+    async def find(self, item_seqs: list[str]) -> dict[str, list[IngredientAmount]]:
+        self.calls.append(item_seqs)
+        return {s: self.ingredients[s] for s in item_seqs if s in self.ingredients}
 
 
 class FakeSearcher:
