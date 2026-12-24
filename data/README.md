@@ -112,7 +112,7 @@ python fetch_dur.py                          # 7종 전부. 일부만: python fe
 # 1-1) 보완 연결 CSV를 다시 만들 때만 (#102). 'DUR 품목정보' 서비스(DURPrdlstInfoService03). 약 440회 호출, 12/24에 26분 걸림
 python fetch_dur_product.py                  # → data/raw/dur_product_*/
 python build_dur_map.py                      # → data/mapping/tables/dur_ingredient_map_extra.csv (검수 결과는 유지)
-python find_dur_map_candidates.py           # API로 못 찾은 병용금기 성분의 후보를 성분명으로 찾아 더함 (DB 필요). 나머지 성분도: --all
+python find_dur_map_candidates.py --code D001420  # 병용금기 성분의 빠진 연결 후보를 성분명으로 찾아 더함 (DB 필요). M코드 없는 나머지 성분도: --all
 
 # 2) 적재. 보완 연결 CSV도 함께 넣음. dur_ingredient는 ON CONFLICT DO UPDATE, 매핑·규칙은 한 트랜잭션에서 지우고 다시 넣음 → 여러 번 실행해도 같은 결과
 python load_dur.py --dry-run
@@ -172,12 +172,16 @@ psql -d yoyak -f verify.sql
 | `review_status` | 뜻 | 적재 | 12/24 행 |
 |---|---|---|---|
 | `AUTO` | 단일 성분 약에서 찾음 | O | 193 (성분 157개) |
-| `PENDING` | 검수 전. 복합제나 `drug_ingredient`에서 이름으로 골랐거나, M코드가 이미 다른 D코드에 연결됐거나, 여러 성분이 묶인 이름(`note`) | X | 116 (성분 80개) |
+| `PENDING` | 검수 전. 복합제나 `drug_ingredient`에서 이름으로 골랐거나, M코드가 이미 다른 D코드에 연결됐거나, 여러 성분이 묶인 이름(`note`) | X | 243 (성분 150개) |
 | `APPROVED` | 사람이 확인함 | O | 0 |
 | `REJECTED` | 사람이 틀렸다고 판단함 | X | 0 |
 
 - 검수한 뒤 `load_dur.py` → `load_graph.py` 순서로 다시 적재한다. 위 네 값이 아니면 적재하지 않고 오류로 끝난다.
-- `source`가 `DRUG_NAME`인 60행(성분 39개)은 API로 찾지 못한 병용금기 성분 44개를 성분명으로 찾은 후보다. `item_count`는 그 M코드가 든 약의 수(허가 끝난 약 포함)다. `note`에 '이름이 더 가까운 성분'이 있으면 다른 성분의 M코드일 수 있다.
+- `source`가 `DRUG_NAME`인 187행은 병용금기 성분의 빠진 연결을 성분명으로 찾은 후보다(M코드가 없던 성분 60행, 일부만 있던 성분 127행). `item_count`는 그 M코드가 든 약의 수(허가 끝난 약 포함)다. `note`는 검수할 때 볼 점이다.
+  - '성분명이 같음': `(미분화)`·과립 같은 표기만 다르다. 먼저 보면 빠르다.
+  - '성분명이 이름 앞부분이 아님': 다른 성분일 수 있다 (에페드린 ↔ dl-메틸에페드린). 황산수소클로피도그렐처럼 염이 앞에 온 것도 있다.
+  - '이름이 더 가까운 성분': 그 D코드의 M코드일 수 있다.
+- D001420(테노포비르알라페나미드)은 금기 규칙의 성분은 아니지만 빅테그라비르 금기의 복합제 조건이라 `--code`로 넣었다. 다른 조건 성분은 아직 보지 않았다.
 - M코드가 일부만 있던 성분 42개에서 빠진 연결 61행(AUTO 50, PENDING 11)을 더했다. 복합제에서만 나온 연결은 아직 넣지 않았다. 성분명으로 세면 빠진 연결이 더 있다 (이슈 #102의 2-1).
 - 병용금기 성분 중 다클라타스비르·아수나프레비르·엘바스비르·옴비타스비르·다사부비르 5개는 이 성분이 든 약이 `drug`에 없어 후보도 없다.
 - 손으로 찾은 연결은 `source`에 `DUR_PRODUCT_SINGLE`·`DUR_PRODUCT_MIX`가 아닌 값을 적는다. 그래야 `build_dur_map.py`를 다시 실행해도 지워지지 않는다.
