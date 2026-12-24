@@ -359,11 +359,14 @@ def _only(values: list, name: str):
 
 
 def _interval_to_frequency(block: _Block) -> tuple[int, int]:
-    """'8시간마다' → 하루 3회. 간격이 짧으면 하루 최대가 적혀 있을 때만 쓴다."""
+    """'8시간마다' → 하루 1~3회. 간격이 짧으면 하루 최대가 적혀 있을 때만 쓴다.
+
+    간격은 가장 자주 먹을 때의 기준이라 최소는 1회로 둔다. 3~3회로 두면 하루 2번 먹는 사람이 등록할 수 없다.
+    """
     hours = _only(block.intervals, "간격이")
     if hours < 8 and not block.caps:
         raise UnreadableUsage("하루 횟수가 없음")
-    return 24 // hours, 24 // hours
+    return 1, 24 // hours
 
 
 def _to_limits(blocks: list[_Block], source_text: str) -> tuple[DosageLimit, ...]:
