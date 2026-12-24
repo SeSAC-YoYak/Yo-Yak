@@ -186,24 +186,21 @@ def _to_amount(match: re.Match[str]) -> ExtraAmount:
 
 
 def parse_extra_amount(text: str) -> ExtraAmount | None:
-    """질문 속 이번에 더 먹을 양. 확실하지 않으면 None → 계산하지 않고 되묻는다 (#85 리뷰).
+    """질문 속 이번에 더 먹을 양. '더'가 붙은 양만 쓴다 (#85 리뷰).
 
-    '더'가 붙은 양을 먼저 보고, 없으면 이미 먹었다고 말한 양을 뺀 나머지가 하나일 때만 쓴다
+    '더'가 없는 양은 이미 먹은 양('2알 먹고')인지 횟수('하루 세 번')인지 알 수 없어 쓰지 않는다.
+    양이 없거나 둘 이상이면 None → 계산하지 않고 되묻는다
     """
-    with_more: list[ExtraAmount] = []
-    others: list[ExtraAmount] = []
+    found: set[ExtraAmount] = set()
     for match in DOSE_AMOUNT.finditer(text):
-        has_unit = match["unit"] or match["half_unit"]
-        is_more = bool(match["before"] or match["after"])
-        # 단위도 '더'도 없는 숫자는 복용량이 아니다 ('8시간', '500mg'의 500)
-        if not (has_unit or is_more):
+        has_unit = bool(match["unit"] or match["half_unit"])
+        # '하나 더'는 단위가 없어도 되지만 '더 2시간'의 2는 양이 아니라서, 앞에 '더'가 오면 단위가 있어야 한다
+        if not (match["after"] or (match["before"] and has_unit)):
             continue
-        amount = _to_amount(match)
-        if is_more:
-            with_more.append(amount)
-        elif not TAKEN_AFTER.match(text, match.end()):
-            others.append(amount)
-    found = set(with_more) or set(others)
+        # '1알 더 먹었는데'처럼 이미 먹은 양은 뺀다
+        if TAKEN_AFTER.match(text, match.end()):
+            continue
+        found.add(_to_amount(match))
     return found.pop() if len(found) == 1 else None
 
 

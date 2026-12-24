@@ -532,13 +532,16 @@ async def test_amount_already_taken_is_not_read_as_extra() -> None:
         "◎◎정 더 먹어도 돼?",  # 양을 말하지 않음
         "◎◎정 1알 먹었는데 더 먹어도 돼?",  # 이미 먹은 양만 말함
         "◎◎정 1알 더 아니면 2알 더 먹어도 돼?",  # 양이 둘
+        "◎◎정 하루 세 번 먹는 약인데 더 먹어도 돼?",  # 하루 복용 횟수
+        "◎◎정 2알 먹고 더 먹어도 돼?",  # 이미 먹은 양
     ],
 )
 async def test_unclear_extra_amount_asks_again_without_comparing(content: str) -> None:
     limits = FakeDosageLimitFinder({OTC_SEQ: otc_limit(DUR_RULE)})
     deps = extra_dose_deps([DrugMention("◎◎정", True)], dosage_limit_finder=limits)
+    today = [dose(9032, 50, "TAKEN", 2)]  # 리뷰 조건: 등록 1회 1정, 오늘 기록 2정
 
-    state = await run(otc_request(content, []), deps)
+    state = await run(otc_request(content, today), deps)
 
     assert state["response_type"] == ResponseType.ANSWER
     assert state["content"] == EXTRA_AMOUNT_CLARIFY_REPLY
@@ -628,10 +631,20 @@ def test_judge_follows_drg02_rules(
         ("하나 더 먹어도 돼?", ExtraAmount(1, None)),
         ("한 포 더 먹어도 돼?", ExtraAmount(1, "포")),
         ("한 번 더 먹어도 돼?", ExtraAmount(1, None, per_dose=True)),
-        # '더'가 없으면 이미 먹은 양을 뺀 나머지 하나
-        ("2정 먹어도 돼?", ExtraAmount(2, "정")),
-        ("아침에 1알 먹었는데 2알 먹어도 돼?", ExtraAmount(2, None)),
+        ("더 두 알 먹어도 돼?", ExtraAmount(2, None)),
         ("아침에 1알 먹었는데 2알 더 먹어도 돼?", ExtraAmount(2, None)),
+        (
+            "하루 세 번 먹는 약인데 한 번 더 먹어도 돼?",
+            ExtraAmount(1, None, per_dose=True),
+        ),
+        # '더'가 붙지 않은 양은 쓰지 않는다 → 되묻는다
+        ("2정 먹어도 돼?", None),
+        ("아침에 1알 먹었는데 2알 먹어도 돼?", None),
+        ("하루 세 번 먹는 약인데 더 먹어도 돼?", None),  # 하루 복용 횟수
+        ("2알 먹고 더 먹어도 돼?", None),  # 이미 먹은 양
+        ("1알 더 먹었는데 또 먹어도 돼?", None),  # '더'가 붙어도 이미 먹은 양
+        ("더 2시간 기다려야 해?", None),  # 앞에 '더'가 와도 단위가 없으면 양이 아니다
+        # 그 밖에 확실하지 않으면 NoneExtraAmount(2, None)),
         # 확실하지 않으면 None → 되묻는다
         ("더 먹어도 돼?", None),
         ("1알 먹었는데 더 먹어도 돼?", None),
