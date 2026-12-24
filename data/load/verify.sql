@@ -185,7 +185,7 @@ WHERE i.item_seq = '202106092';
 \echo '== 7. DUR 테이블 건수 =='
 -- 원본 7종 4,962행 → 삭제 표시 249행 제외(R1) → 같은 규칙 10행 합침(R2) → dur_rule 4,703
 -- dur_ingredient: 규칙 양쪽(병용금기 상대 포함)에 나온 D코드 전부(R8)
--- dur_ingredient_map: 단일제 행의 M코드(R6·R7) 2,227 + 보완 연결 CSV의 AUTO·APPROVED 행(#102, 12/24 390)
+-- dur_ingredient_map: 단일제 행의 M코드(R6·R7) 2,227 + 보완 연결 CSV의 AUTO·APPROVED 행(#102, 12/24 398)
 SELECT 'dur_ingredient' AS table_name, count(*) AS cnt, count(*) BETWEEN 1450 AND 1500 AS ok FROM dur_ingredient
 UNION ALL
 SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2300 AND 2700 FROM dur_ingredient_map
@@ -257,7 +257,7 @@ JOIN dur_rule b ON b.rule_type = 'CONTRAINDICATION'
                AND b.partner_ingredient_code = a.ingredient_code
 WHERE a.rule_type = 'CONTRAINDICATION';
 
-\echo '== 10. DUR ↔ 의약품 연결 (12/24: D코드 1,098개 → 의약품 29,775개, 70%) =='
+\echo '== 10. DUR ↔ 의약품 연결 (12/24: D코드 1,098개 → 의약품 29,778개, 70%) =='
 SELECT count(DISTINCT m.ingredient_code) AS linked_dur_ingredients,
        count(DISTINCT di.item_seq) AS linked_drugs,
        round(100.0 * count(DISTINCT di.item_seq) / (SELECT count(*) FROM drug), 1) AS pct,
