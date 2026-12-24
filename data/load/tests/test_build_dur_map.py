@@ -1,6 +1,13 @@
 import pytest
 
-from build_dur_map import collect_links, merge_reviewed, parse_main_ingredients, pick_mtral, to_csv_rows
+from build_dur_map import (
+    collect_links,
+    merge_reviewed,
+    parse_main_ingredients,
+    pick_mtral,
+    select_new_links,
+    to_csv_rows,
+)
 
 UNLINKED = {"D000091": "디피리다몰", "D001743": "피네레논"}
 DIPYRIDAMOLE_MIX = "[M050305]디피리다몰/[M040355]아스피린"
@@ -48,6 +55,22 @@ def test_mtral_code_linked_elsewhere_needs_review() -> None:
     assert (row["review_status"], row["note"]) == ("PENDING", "이미 D000203에 연결된 M코드")
 
 
+def test_partially_linked_ingredient_uses_only_new_single_links() -> None:
+    names = {"D000309": "피록시캄"}
+    links, _ = collect_links([
+        make_item("D000309", "[M1]피록시캄칼륨"),              # 원본에 이미 있는 연결
+        make_item("D000309", "[M2]피록시캄"),                  # 빠져 있던 연결
+        make_item("D000309", "[M3]피록시캄베타덱스/[M9]카페인"),  # 복합제는 이름으로 고른 것이라 쓰지 않는다
+        make_item("D000309", "[M4]피록시캄ㆍ부형제"),
+    ], names)
+    map_rows = [("D000309", "M1")]
+    rows = to_csv_rows(select_new_links(links, map_rows), names, map_rows)
+    assert [(r["mtral_code"], r["review_status"], r["note"]) for r in rows] == [
+        ("M2", "AUTO", ""),
+        ("M4", "PENDING", "여러 성분이 묶인 이름"),
+    ]
+
+
 def test_same_item_is_counted_once_and_partner_side_is_read() -> None:
     partner = {"MIXTURE_INGR_CODE": "D001743", "MIXTURE_MAIN_INGR": "[M1]피네레논",
                "MIXTURE_ITEM_SEQ": "900000002", "MIXTURE_ITEM_NAME": "약2"}
@@ -72,3 +95,9 @@ def test_merge_keeps_review_result_and_manual_rows() -> None:
         ("M050305", "APPROVED", "확인", "1"),
         ("M7", "PENDING", "", "1"),
     ]
+
+
+def test_newline_in_item_name_is_removed() -> None:
+    item = make_item("D001743", "[M1]피네레논") | {"ITEM_NAME": "약1\r\n(수출용)"}
+    (row,) = to_csv_rows(collect_links([item], UNLINKED)[0], UNLINKED)
+    assert row["example_item"] == "약1 (수출용)"

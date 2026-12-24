@@ -4,10 +4,13 @@ data/load 폴더에서 실행 (fetch_dur.py·fetch_dur_product.py를 먼저 실�
     python build_dur_map.py            # data/mapping/tables/dur_ingredient_map_extra.csv 쓰기
     python build_dur_map.py --dry-run  # 쓰지 않고 건수만 확인
 
-대상은 DUR 성분정보에 M코드가 없는 D코드뿐이다. 약 한 행의 주성분(MAIN_INGR)을 보고 연결을 고른다.
+DUR 성분정보에 없는 연결만 뽑는다. 약 한 행의 주성분(MAIN_INGR)을 보고 연결을 고른다.
     SINGLE  주성분이 하나인 약. 그 M코드가 곧 이 D코드의 성분이다         → review_status AUTO
     MIX     주성분이 여럿인 약. 성분명이 들어맞는 M코드를 이름으로 고른다   → review_status PENDING (사람이 검수)
-단일 성분 약에서 찾았어도 M코드가 이미 다른 D코드에 연결되어 있으면 PENDING으로 두고 note에 그 D코드를 적는다.
+M코드가 이미 있는 D코드도 염·수화물 표기가 다른 M코드가 빠져 있을 수 있어 함께 본다. 이때는 SINGLE만 쓴다.
+단일 성분 약에서 찾았어도 다음은 PENDING으로 두고 note에 이유를 적는다.
+    - M코드가 이미 다른 D코드에 연결되어 있음
+    - M코드가 이미 있는 D코드인데, 찾은 M코드의 이름에 여러 성분이 묶여 있음 (스트렙토키나제ㆍ스트렙토도르나제)
 복합제에서 이름이 맞는 M코드가 없거나 여럿이면 고르지 않고 로그로 알린다.
 
 사람이 검수해 APPROVED·REJECTED로 바꾼 행은 다시 실행해도 review_status와 note를 그대로 둔다.
@@ -37,6 +40,7 @@ API_SOURCES = {"DUR_PRODUCT_SINGLE", "DUR_PRODUCT_MIX"}
 REVIEWED = {"APPROVED", "REJECTED"}
 
 MAIN_INGREDIENT = re.compile(r"\[(M\d+)\]([^\[]*)")   # [M050305]디피리다몰/[M040355]아스피린
+BUNDLED_NAME = re.compile(r"[·ㆍ]")
 NAME_NOISE = re.compile(r"[\s\-()·ㆍ,]")
 
 
@@ -81,26 +85,39 @@ def iter_evidence(items: Iterable[dict]) -> Iterator[tuple[str, str, str, dict[s
 
 
 def collect_links(
-    items: Iterable[dict], unlinked: dict[str, str]
+    items: Iterable[dict], targets: dict[str, str]
 ) -> tuple[dict[tuple[str, str], Link], set[str]]:
-    """M코드가 없는 성분의 연결 {(D코드, M코드): 근거}와, 약은 있지만 M코드를 고르지 못한 D코드를 돌려준다."""
+    """대상 성분 {D코드: 이름}의 연결 {(D코드, M코드): 근거}와, 약은 있지만 M코드를 고르지 못한 D코드를 돌려준다."""
     links: dict[tuple[str, str], Link] = {}
     seen: set[str] = set()
     for code, item_seq, item_name, mains in iter_evidence(items):
-        if code not in unlinked:
+        if code not in targets:
             continue
         seen.add(code)
-        picked = pick_mtral(unlinked[code], mains)
+        picked = pick_mtral(targets[code], mains)
         if picked is None:
             continue
         mtral_code, is_single = picked
         link = links.setdefault((code, mtral_code), Link(mains[mtral_code]))
-        (link.single_items if is_single else link.mix_items)[item_seq] = item_name
+        # 품목명에 줄바꿈이 든 약이 있어 CSV가 한 행에 한 줄이 되게 공백을 정리한다
+        (link.single_items if is_single else link.mix_items)[item_seq] = " ".join(item_name.split())
     return links, seen - {code for code, _ in links}
 
 
+def select_new_links(
+    links: dict[tuple[str, str], Link], map_rows: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], Link]:
+    """원본에 없는 연결만 남긴다. M코드가 이미 있는 D코드는 단일 성분 약으로 확인된 것만 쓴다."""
+    known = set(map_rows)
+    linked = {code for code, _ in known}
+    return {
+        key: link for key, link in links.items()
+        if key not in known and (key[0] not in linked or link.single_items)
+    }
+
+
 def to_csv_rows(
-    links: dict[tuple[str, str], Link], unlinked: dict[str, str], map_rows: Iterable[tuple[str, str]] = ()
+    links: dict[tuple[str, str], Link], names: dict[str, str], map_rows: Iterable[tuple[str, str]] = ()
 ) -> list[dict[str, str]]:
     """연결 근거를 CSV 행으로 바꾼다. 단일 성분 약이 하나라도 있으면 그 약을 근거로 삼는다.
 
@@ -109,20 +126,25 @@ def to_csv_rows(
     linked_codes = defaultdict(list)
     for code, mtral_code in map_rows:
         linked_codes[mtral_code].append(code)
+    linked = {code for codes in linked_codes.values() for code in codes}
     rows = []
     for (code, mtral_code), link in sorted(links.items()):
         items = link.single_items or link.mix_items
-        others = linked_codes.get(mtral_code, [])
+        notes = []
+        if others := linked_codes.get(mtral_code):
+            notes.append(f"이미 {'·'.join(others)}에 연결된 M코드")
+        if code in linked and BUNDLED_NAME.search(link.mtral_name):
+            notes.append("여러 성분이 묶인 이름")
         rows.append({
             "ingredient_code": code,
-            "ingredient_name": unlinked[code],
+            "ingredient_name": names[code],
             "mtral_code": mtral_code,
             "mtral_name": link.mtral_name,
             "source": "DUR_PRODUCT_SINGLE" if link.single_items else "DUR_PRODUCT_MIX",
             "item_count": str(len(items)),
             "example_item": items[min(items)],
-            "review_status": "AUTO" if link.single_items and not others else "PENDING",
-            "note": f"이미 {'·'.join(others)}에 연결된 M코드" if others else "",
+            "review_status": "AUTO" if link.single_items and not notes else "PENDING",
+            "note": "; ".join(notes),
         })
     return rows
 
@@ -172,16 +194,22 @@ def main() -> None:
 
     ingredient_rows, map_rows, rule_rows = build_rows()
     unlinked, contraindicated = find_unlinked(ingredient_rows, map_rows, rule_rows)
-    links, unpicked = collect_links(iter_product_items(), unlinked)
-    rows = merge_reviewed(to_csv_rows(links, unlinked, map_rows), read_csv(EXTRA_MAP_PATH))
+    names = {row[0]: row[1] for row in ingredient_rows}
+    links, unpicked = collect_links(iter_product_items(), names)
+    unpicked &= unlinked.keys()
+    links = select_new_links(links, map_rows)
+    rows = merge_reviewed(to_csv_rows(links, names, map_rows), read_csv(EXTRA_MAP_PATH))
 
     codes_by_status = defaultdict(set)
     for row in rows:
         codes_by_status[row["review_status"]].add(row["ingredient_code"])
-    found = {row["ingredient_code"] for row in rows}
-    log.info("M코드 없는 성분 %d개 중 %d개에서 연결 %d행을 찾음 (병용금기 %d개 중 %d개)",
-             len(unlinked), len(found), len(rows),
+    found = {row["ingredient_code"] for row in rows} & unlinked.keys()
+    partial = [row for row in rows if row["ingredient_code"] not in unlinked]
+    log.info("CSV 전체 %d행. M코드 없는 성분 %d개 중 %d개에서 연결을 찾음 (병용금기 %d개 중 %d개)",
+             len(rows), len(unlinked), len(found),
              len(contraindicated), len(found & set(contraindicated)))
+    log.info("M코드가 일부만 있던 성분 %d개에서 빠진 연결 %d행을 찾음",
+             len({row["ingredient_code"] for row in partial}), len(partial))
     log.info("검수 상태별 성분 수: %s", {status: len(codes) for status, codes in sorted(codes_by_status.items())})
     if unpicked:
         log.warning("약은 있지만 M코드를 고르지 못한 성분 %d개: %s", len(unpicked),
