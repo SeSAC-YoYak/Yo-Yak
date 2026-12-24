@@ -15,16 +15,13 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from pydantic import SecretStr
 
 from app.core.tracing import get_langfuse
-from app.graph.state import Evidence
-from app.schemas.chat import Intent, Topic
+from app.schemas.chat import Topic
 from app.services.chat_service import ChatService
 from tests.chat_fake import (
-    FakeClassifier,
-    FakeSearcher,
     RecordingMasker,
     make_deps,
     make_request,
-    make_source,
+    make_symptom_deps,
 )
 from tests.conftest import make_settings
 
@@ -43,14 +40,7 @@ def readable(value: object) -> str:
 
 
 def symptom_deps():
-    evidence = Evidence(
-        "SRC:10231", "이 약은 두통, 치통, 발열 등에 사용합니다.", make_source()
-    )
-    return make_deps(
-        masker=RecordingMasker(RAW_NAME, "***"),
-        intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
-        document_searcher=FakeSearcher([evidence]),
-    )
+    return make_symptom_deps(masker=RecordingMasker(RAW_NAME, "***"))
 
 
 @pytest.fixture

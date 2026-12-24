@@ -96,6 +96,19 @@ def make_source(item_seq: str = "200000004", section: str = "효능") -> Source:
     )
 
 
+def make_ingredient(code: str, name: str) -> IngredientAmount:
+    """함량은 증상 문의에서 쓰지 않아 비워 둔다"""
+    return IngredientAmount(
+        ingredient_code=code,
+        ingredient_name=name,
+        active_amount=None,
+        salt_amount=None,
+        unit=None,
+        per_amount=None,
+        per_unit=None,
+    )
+
+
 class RecordingMasker:
     def __init__(self, replace_from: str = "", replace_to: str = "") -> None:
         self.replace_from = replace_from
@@ -268,6 +281,24 @@ class BrokenSearcher:
 
 def make_deps(**overrides: Any) -> ChatDeps:
     return replace(ChatDeps(), **overrides)
+
+
+def make_symptom_deps(**overrides: Any) -> ChatDeps:
+    """증상 문의가 답변까지 가는 묶음: 두통에 쓰는 일반약 하나, 성분 하나, SAF-01 경고 없음"""
+    source = make_source()
+    defaults: dict[str, Any] = {
+        "intent_classifier": FakeClassifier(Intent.SYMPTOM_INQUIRY),
+        "document_searcher": FakeSearcher(
+            [Evidence("SRC:10231", "이 약은 두통, 치통, 발열 등에 사용합니다.", source)]
+        ),
+        "ingredient_finder": FakeIngredientFinder(
+            {source.item_seq: [make_ingredient("M040702", "아세트아미노펜")]}
+        ),
+        "safety_checker": FakeSafetyChecker(
+            SafetyCheckOutcome(checked_item_seqs=(source.item_seq,))
+        ),
+    }
+    return make_deps(**{**defaults, **overrides})
 
 
 class FakeQueryPlanner:
