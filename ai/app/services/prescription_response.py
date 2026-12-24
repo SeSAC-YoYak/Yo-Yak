@@ -1,35 +1,20 @@
-"""약봉투 추출 결과를 REG-09 응답으로 바꾼다. 추출 결과(Extracted*)는 고치지 않는다.
-
-[임시] 의약품 DB 대조가 아직 연결되지 않았다 (#37 4단계, 매칭 기준 협의 중).
-모든 약을 NOT_FOUND·후보 없음으로 보내는데, 'DB에서 찾아봤지만 없었다'는 뜻이 아니다.
-대조를 연결하면 UNMATCHED를 쓰는 곳을 대조 결과로 바꾸고 이 설명과 MATCHING_STATE를 지운다.
-"""
+"""약봉투 추출 결과와 의약품 DB 대조 결과를 REG-09 응답으로 바꾼다. 추출 결과(Extracted*)는 고치지 않는다."""
 
 from datetime import date
-from typing import Any
 
 from app.schemas.chat import SlotType, TimingType
 from app.schemas.prescription import (
     ExtractedMedication,
     ExtractedPrescription,
     ExtractedTiming,
-    NameStatus,
     PrescriptionMedication,
     PrescriptionRecognitionData,
     PrescriptionTiming,
 )
+from app.services.drug_matching_service import DrugMatch
 
 # schema.sql medication_schedule의 CHECK와 같다 (MED-01·MED-02도 이 값만 받는다)
 ALLOWED_OFFSET_MINUTES = (0, 30, 60)
-
-# 로그에 남겨 실제 검색 실패와 구분한다
-MATCHING_STATE = "NOT_CONNECTED"
-UNMATCHED: dict[str, Any] = {
-    "name_status": NameStatus.NOT_FOUND,
-    "item_seq": None,
-    "item_name": None,
-    "candidates": [],
-}
 
 
 def _to_timing(timing: ExtractedTiming) -> PrescriptionTiming | None:
@@ -73,8 +58,9 @@ def to_timings(medication: ExtractedMedication) -> list[PrescriptionTiming] | No
 
 
 def to_recognition_data(
-    extracted: ExtractedPrescription,
+    extracted: ExtractedPrescription, matches: list[DrugMatch]
 ) -> PrescriptionRecognitionData:
+    """matches는 extracted.medications와 같은 순서의 DB 대조 결과다."""
     return PrescriptionRecognitionData(
         dispensed_date=(
             date.fromisoformat(extracted.dispensed_date)
@@ -90,8 +76,13 @@ def to_recognition_data(
                 daily_frequency=medication.daily_frequency,
                 total_days=medication.total_days,
                 timings=to_timings(medication) or [],
-                **UNMATCHED,
+                name_status=match.name_status,
+                item_seq=match.item_seq,
+                item_name=match.item_name,
+                candidates=list(match.candidates),
             )
-            for number, medication in enumerate(extracted.medications, start=1)
+            for number, (medication, match) in enumerate(
+                zip(extracted.medications, matches, strict=True), start=1
+            )
         ],
     )
