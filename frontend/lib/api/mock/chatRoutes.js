@@ -228,6 +228,27 @@ function buildReply(account, session, content, hasImage) {
       ],
     };
   }
+  if (session.topic === "SYMPTOM") {
+    // AI 서버 to_card(ai/app/graph/nodes/symptom.py)와 같은 모양: warnings 대신 title·rows
+    return {
+      responseType: "ANSWER",
+      content: `(예시 답변) 증상에 맞는 일반의약품 성분을 보여주는 자리예요. 참고 정보이니 약사에게 확인해 주세요.${photoNote}`,
+      sources: [EXAMPLE_SOURCE],
+      cards: [
+        {
+          cardType: "CHECK_RESULT",
+          title: "주의할 성분",
+          rows: [
+            {
+              label: "(예시) 성분 가",
+              value: "성분별 주의할 점이 이렇게 보여요.",
+              level: "WARNING",
+            },
+          ],
+        },
+      ],
+    };
+  }
   return {
     responseType: "ANSWER",
     content: `(예시 답변) '${content}'에 대한 답변이 출처와 함께 이 자리에 나와요. 참고 정보이니 약사에게 확인해 주세요.${photoNote}`,
