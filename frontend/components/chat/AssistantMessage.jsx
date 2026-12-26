@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { CARD_TYPES, MESSAGES, RESPONSE_TYPES, getTopicLabel } from "@/lib/chat/chatConstants";
 import ActionCard from "./ActionCard";
 import ChatBubble from "./ChatBubble";
+import CheckResultRows from "./CheckResultRows";
 import EmergencyMessage from "./EmergencyMessage";
 import ReplyButtons, { ReplyButton } from "./ReplyButtons";
 import SourceTags from "./SourceTags";
@@ -32,12 +33,12 @@ export default function AssistantMessage({
     return <EmergencyMessage content={message.content} />;
   }
 
-  const warnings = cards
-    .filter((card) => card.cardType === CARD_TYPES.CHECK_RESULT)
-    .flatMap((card) => card.warnings ?? []);
+  const checkResultCards = cards.filter((card) => card.cardType === CARD_TYPES.CHECK_RESULT);
+  const warnings = checkResultCards.flatMap((card) => card.warnings ?? []);
+  const rowCards = checkResultCards.filter((card) => card.rows?.length > 0);
   const topicSwitchCard = cards.find((card) => card.cardType === CARD_TYPES.TOPIC_SWITCH);
   const isOffTopic = message.responseType === RESPONSE_TYPES.OFF_TOPIC || Boolean(topicSwitchCard);
-  // 명세에 없는 값: 메인 서버가 맞는 주제(topic)를 카드에 담아 주면 그 주제로 바로 바꾼다
+  // CHT-06: AI 서버가 맞는 주제(topic)를 카드에 담아 준다. 없으면 [주제 바꾸기]만 보여준다
   const suggestedTopic =
     topicSwitchCard?.topic &&
     topicSwitchCard.topic !== topic &&
@@ -49,7 +50,7 @@ export default function AssistantMessage({
     message.responseType === RESPONSE_TYPES.NO_EVIDENCE && !message.content
       ? MESSAGES.noEvidence
       : message.content;
-  const isFull = warnings.length > 0 || Boolean(message.actionCard);
+  const isFull = warnings.length > 0 || rowCards.length > 0 || Boolean(message.actionCard);
   // 증상 문의는 성분명만 안내하고 제품명은 들지 않는다 (정책정의서 4번, 12/11)
   const hideProductNames = topic === "SYMPTOM";
 
@@ -57,6 +58,9 @@ export default function AssistantMessage({
     <ChatBubble isFull={isFull}>
       {content && <p className="m-0 whitespace-pre-line">{content}</p>}
       <WarningList warnings={warnings} />
+      {rowCards.map((card, index) => (
+        <CheckResultRows key={`${card.title}-${index}`} title={card.title} rows={card.rows} />
+      ))}
       {message.actionCard && (
         <ActionCard
           message={message}
