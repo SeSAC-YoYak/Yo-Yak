@@ -1,7 +1,8 @@
-"""병용 확인 Agent: 질문 속 약 이름을 DB 약(itemSeq)으로 확정한다.
+"""병용 확인·추가 복용 Agent: 질문 속 약 이름을 DB 약(itemSeq)으로 확정한다.
 
 병용 확인 Agent 처리 내용: 약 이름을 DB 약으로 확정하고 안전 확인 API(SAF-01)로 확인한다.
 예외 상황: 약 이름을 찾지 못하면 비슷한 이름을 제안하거나 다시 입력하게 한다.
+추가 복용 Agent 예외 상황: 처방약 용량을 바꾸는 요청이면 답하지 않고 의사·약사 상담을 안내한다.
 """
 
 import logging
@@ -14,6 +15,7 @@ from app.graph.adapters.base import DrugCandidate, DrugMention
 from app.graph.deps import ChatDeps
 from app.graph.messages import (
     CLARIFY_REPLIES,
+    REFUSAL_REPLY,
     drug_not_found_reply,
     drug_suggestion_reply,
     product_name_needed_reply,
@@ -25,7 +27,6 @@ from app.schemas.chat import (
     MedicationCtx,
     MedicationType,
     ResponseType,
-    Topic,
 )
 from app.services.drug_name_normalizer import normalize_drug_name
 
@@ -38,6 +39,10 @@ MAX_SUGGESTIONS = 3
 # REG-10 similarity: 정규화한 품목명 전체를 그대로 말했을 때만 1.0이다.
 # 그래서 실제로는 대부분 '결과가 하나일 때만 확정'으로 동작한다
 EXACT_SIMILARITY = 1.0
+# 질문 속 약 이름을 확정하는 의도. 음주 질문은 먹는 약 전체로 찾는다 (SAF-03)
+DRUG_NAME_INTENTS = frozenset({Intent.COMBINATION_CHECK, Intent.EXTRA_DOSE_CHECK})
+# REG-10 etcOtc 일반의약품 값
+OTC = "OTC"
 
 
 def _compact(text: str) -> str:
@@ -90,13 +95,32 @@ def _ask(content: str) -> dict[str, Any]:
     return {"response_type": ResponseType.ANSWER, "content": content}
 
 
+def _refuse_prescription(request: ChatRequest, matched_by: str) -> dict[str, Any]:
+    """정책정의서 4번 '답하지 않는 질문': 처방약 용량은 판단하지 않는다.
+
+    '더 먹어도 돼요?'에서는 GRD-01이 RX_DOSE_CHANGE를 넘기고 여기서 거절한다 (12/21 김성은님과 합의)
+    """
+    # 약 이름은 상담 원문에서 온 값이라 남기지 않는다 (코드 컨벤션 8번)
+    logger.info(
+        "추가 복용 처방약 거절: sessionId=%s, matchedBy=%s",
+        request.session_id,
+        matched_by,
+    )
+    return {"response_type": ResponseType.REFUSAL, "content": REFUSAL_REPLY}
+
+
 async def resolve_drug_names(
     state: ChatState, runtime: Runtime[ChatDeps]
 ) -> dict[str, Any]:
-    """질문 속 약을 SAF-01 후보(candidate_item_seqs)로 확정한다. 확정하지 못하면 되묻고 끝낸다."""
-    if state["intent"] != Intent.COMBINATION_CHECK:
-        # 음주 질문은 먹는 약 전체로 찾는다 (SAF-03)
+    """질문 속 약을 DB 약(candidate_item_seqs)으로 확정한다. 확정하지 못하면 되묻고 끝낸다.
+
+    병용 확인: 확정한 약이 SAF-01 후보가 된다.
+    추가 복용: 처방약(전문의약품)이면 거절하고, 일반약이면 하루 최대 용량과 비교한다.
+    """
+    intent = state["intent"]
+    if intent not in DRUG_NAME_INTENTS:
         return {}
+    is_extra_dose = intent == Intent.EXTRA_DOSE_CHECK
     request = state["request"]
     text = state["masked_content"]
     deps = runtime.context
@@ -108,13 +132,18 @@ async def resolve_drug_names(
         mentions = []
     mentions = keep_mentions_in_text(mentions, text)
     if not mentions:
-        return _ask(CLARIFY_REPLIES[Topic.COMBINATION])
+        # 주제 확인을 지났으므로 고른 주제와 의도가 맞다
+        return _ask(CLARIFY_REPLIES[request.topic])
 
     candidates: list[str] = []
     for mention in mentions:
         matched = match_current_medications(mention, request)
         if matched:
-            # 먹는 약은 DB에서 다시 찾지 않는다. 영양제는 SAF-01 대상이 아니다 (SUP-01)
+            if is_extra_dose and any(
+                m.medication_type == MedicationType.PRESCRIPTION for m in matched
+            ):
+                return _refuse_prescription(request, "CURRENT_MEDICATION")
+            # 먹는 약은 DB에서 다시 찾지 않는다. 영양제는 SAF-01·하루 최대 용량 대상이 아니다
             candidates.extend(
                 m.item_seq
                 for m in matched
@@ -131,12 +160,16 @@ async def resolve_drug_names(
             return _ask(
                 drug_suggestion_reply([c.item_name for c in found[:MAX_SUGGESTIONS]])
             )
+        # 일반약인지 모르면 처방약처럼 거절한다 (안전한 쪽)
+        if is_extra_dose and confirmed.etc_otc != OTC:
+            return _refuse_prescription(request, "DRUG_SEARCH")
         candidates.append(confirmed.item_seq)
 
     # 약 이름은 상담 원문에서 온 값이라 남기지 않는다 (코드 컨벤션 8번)
     logger.info(
-        "병용 확인 약 확정: sessionId=%s, mentionCount=%d, candidateCount=%d",
+        "약 확정: sessionId=%s, intent=%s, mentionCount=%d, candidateCount=%d",
         request.session_id,
+        intent.value,
         len(mentions),
         len(candidates),
     )

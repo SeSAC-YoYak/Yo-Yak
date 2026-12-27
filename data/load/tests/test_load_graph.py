@@ -1,6 +1,12 @@
 import pytest
 
-from load_graph import find_count_mismatches, find_empty_sources, split_codes, to_rule_row
+from load_graph import (
+    GraphSource,
+    find_count_mismatches,
+    find_empty_sources,
+    split_codes,
+    to_rule_row,
+)
 
 
 def make_record(**overrides: object) -> dict:
@@ -75,25 +81,62 @@ def test_to_rule_row_keeps_direction() -> None:
 INGREDIENTS = [{"code": "D000762"}, {"code": "D000027"}]
 SERIES = [{"code": "D000027", "seriesName": "HMG-CoA 환원효소 억제제"}]
 RULES = [to_rule_row(make_record())]
+# 가상 품목기준코드. 900000002는 DUR 성분 없이 M코드만 있는 약, 900000003은 성분 행이 없는 약
+DRUGS = [
+    {"itemSeq": "900000001", "mtralCodes": ["M000001", "M000002"]},
+    {"itemSeq": "900000002", "mtralCodes": ["M000003"]},
+    {"itemSeq": "900000003", "mtralCodes": []},
+]
+# 900000001은 성분 둘이 모두 DUR 성분과 이어진다
+CONTAINS = [
+    {"itemSeq": "900000001", "ingredientCode": "D000762"},
+    {"itemSeq": "900000001", "ingredientCode": "D000027"},
+]
+MATCHING_COUNTS = {
+    "Ingredient": 2,
+    "Series": 1,
+    "IN_SERIES": 1,
+    "CONTRAINDICATED": 1,
+    "SELF_LOOP": 0,
+    "Drug": 3,
+    "CONTAINS": 2,
+    "DRUG_WITH_INGREDIENT": 1,
+}
+
+
+def make_source(**overrides: list[dict]) -> GraphSource:
+    rows = {
+        "ingredients": INGREDIENTS,
+        "series": SERIES,
+        "rules": RULES,
+        "drugs": DRUGS,
+        "contains": CONTAINS,
+    }
+    rows.update(overrides)
+    return GraphSource(**rows)
 
 
 def test_find_empty_sources_none_when_all_present() -> None:
-    assert find_empty_sources(INGREDIENTS, SERIES, RULES) == []
+    assert find_empty_sources(make_source()) == []
 
 
 def test_find_empty_sources_names_each_empty_source() -> None:
-    assert find_empty_sources([], SERIES, []) == ["성분", "병용금기"]
+    assert find_empty_sources(make_source(ingredients=[], rules=[])) == ["성분", "병용금기"]
+
+
+def test_find_empty_sources_stops_when_drugs_not_loaded() -> None:
+    # 허가정보 적재 전에 돌리면 약 노드를 모두 지우게 되므로 멈춘다
+    assert find_empty_sources(make_source(drugs=[], contains=[])) == ["약", "약-성분 연결"]
 
 
 def test_find_count_mismatches_none_when_counts_match() -> None:
-    counts = {"Ingredient": 2, "Series": 1, "IN_SERIES": 1, "CONTRAINDICATED": 1, "SELF_LOOP": 0}
-    assert find_count_mismatches(counts, INGREDIENTS, SERIES, RULES) == []
+    assert find_count_mismatches(MATCHING_COUNTS, make_source()) == []
 
 
 def test_find_count_mismatches_reports_node_and_loop_differences() -> None:
     # 원본에서 빠진 성분이 그래프에 남은 경우와 자기 자신 금기
-    counts = {"Ingredient": 3, "Series": 1, "IN_SERIES": 1, "CONTRAINDICATED": 1, "SELF_LOOP": 1}
-    assert find_count_mismatches(counts, INGREDIENTS, SERIES, RULES) == [
+    counts = MATCHING_COUNTS | {"Ingredient": 3, "SELF_LOOP": 1}
+    assert find_count_mismatches(counts, make_source()) == [
         "Ingredient: 그래프 3 != 원본 2",
         "SELF_LOOP: 그래프 1 != 원본 0",
     ]
@@ -101,5 +144,14 @@ def test_find_count_mismatches_reports_node_and_loop_differences() -> None:
 
 def test_find_count_mismatches_counts_distinct_series_names() -> None:
     series = SERIES + [{"code": "D000762", "seriesName": "HMG-CoA 환원효소 억제제"}]
-    counts = {"Ingredient": 2, "Series": 1, "IN_SERIES": 2, "CONTRAINDICATED": 1, "SELF_LOOP": 0}
-    assert find_count_mismatches(counts, INGREDIENTS, series, RULES) == []
+    counts = MATCHING_COUNTS | {"IN_SERIES": 2}
+    assert find_count_mismatches(counts, make_source(series=series)) == []
+
+
+def test_find_count_mismatches_counts_drugs_with_ingredient_once() -> None:
+    # 약-성분 연결이 2개여도 약은 1개로 센다. 정상이 아닌 약이 남으면 Drug 수가 어긋난다
+    counts = MATCHING_COUNTS | {"Drug": 4, "DRUG_WITH_INGREDIENT": 2}
+    assert find_count_mismatches(counts, make_source()) == [
+        "Drug: 그래프 4 != 원본 3",
+        "DRUG_WITH_INGREDIENT: 그래프 2 != 원본 1",
+    ]

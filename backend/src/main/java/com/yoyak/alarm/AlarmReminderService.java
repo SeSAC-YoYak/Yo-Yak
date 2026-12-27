@@ -26,10 +26,10 @@ import com.yoyak.guardian.domain.GuardianLinkStatus;
 public class AlarmReminderService {
 
     // 정책정의서 3번: 알림 대상은 처방약과 일반의약품. 영양제는 알리지 않는다
-    private static final Set<MedicationType> ALARM_TARGET_TYPES =
+    static final Set<MedicationType> ALARM_TARGET_TYPES =
         EnumSet.of(MedicationType.PRESCRIPTION, MedicationType.OTC);
 
-    private static final Set<MedicationStatus> ALARM_TARGET_STATUSES =
+    static final Set<MedicationStatus> ALARM_TARGET_STATUSES =
         EnumSet.of(MedicationStatus.ACTIVE, MedicationStatus.COMPLETED);
 
     private final DoseSlotRepository doseSlotRepository;
@@ -103,7 +103,7 @@ public class AlarmReminderService {
             doseRecord.markMissed();
         });
 
-        // 늦게 만든 회차는 복용 알림 없어서, 보하자에게 알림 안 감
+        // 늦게 만든 회차는 복용 알림 없어서, 보호자에게 알림 안 감
         if(doseSlot.getDeviceUser().isAlarmEnabled() && !doseSlot.isCreatedLate()) {
             OffsetDateTime missedAt = alarmStepPolicy.missedAt(doseSlot.getScheduledAt());
             findGuardianLink(doseSlot).ifPresent(guardianLink -> alarmRepository.save(

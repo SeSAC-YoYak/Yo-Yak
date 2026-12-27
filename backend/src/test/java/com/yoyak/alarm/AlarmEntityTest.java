@@ -78,6 +78,22 @@ class AlarmEntityTest {
     }
 
     @Test
+    @DisplayName("표시 확인과 미루기를 저장하면 DB CHECK를 통과하고 값이 남는다")
+    void saveDeliveredAndSnoozed() {
+        Alarm alarm = alarmRepository.save(Alarm.dose(doseSlot, 3, SCHEDULED_AT.plusMinutes(30)));
+        alarm.markDelivered(SCHEDULED_AT.plusMinutes(31));
+        alarm.snooze(SCHEDULED_AT.plusMinutes(32));
+        entityManager.flush();
+        entityManager.clear();
+
+        Alarm saved = alarmRepository.findById(alarm.getId()).orElseThrow();
+
+        assertThat(saved.getDeliveredAt()).isEqualTo(SCHEDULED_AT.plusMinutes(31));
+        assertThat(saved.getResponse()).isEqualTo(AlarmResponse.SNOOZE);
+        assertThat(saved.getRespondedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(32));
+    }
+
+    @Test
     @DisplayName("복용 알림 단계가 1~4가 아니면 만들 수 없다")
     void rejectInvalidStep() {
         assertThatThrownBy(() -> Alarm.dose(doseSlot, 0, SCHEDULED_AT))

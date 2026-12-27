@@ -1,4 +1,4 @@
-"""DUR 병용금기 그래프 조회 (#50). SAF-01·SAF-02의 병용금기(CONTRAINDICATION) 판정 재료.
+"""DUR 병용금기·같은 성분 그래프 조회 (#50, #51). SAF-01·SAF-02의 CONTRAINDICATION·DUPLICATE_INGREDIENT 판정 재료.
 
 그래프는 data/load/load_graph.py가 PostgreSQL dur_rule에서 만든다 (data/README.md 'DUR 성분 그래프 적재').
     (:Ingredient {code})-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)
@@ -11,11 +11,19 @@ MIX 조건(selfMix·partnerMix: 그 성분이 이 성분들과 함께 든 복합
 그래프에는 dur_ingredient의 성분이 모두 노드로 있다. 그래서 요청한 D코드가 그래프에 없으면 '금기 없음'이 아니라
 적재가 빠졌거나 어긋난 것이다. 이런 코드는 missing_codes로 따로 돌려주고, 부르는 쪽은 그 성분이 든 약을
 확인하지 못한 약(SAF-01 uncheckedItems)으로 다룬다. 빈 결과만으로는 '금기 없음'과 구분할 수 없기 때문이다.
+
+약 단위 조회 (#51)
+    (:Drug {itemSeq, itemName, mtralCodes})-[:CONTAINS {mtralCodes}]->(:Ingredient)
+    Drug는 허가 상태가 '정상'인 약만 있다. 그래프에 없는 약은 DRUG_NOT_FOUND, 성분 행이 없는 약은
+    NO_INGREDIENT_DATA로 돌려준다 (SAF-01 uncheckedItems.reason).
+    같은 성분 중복은 D코드(염·표기 차이까지 묶음)와 D코드로 이어지지 않는 M코드를 둘 다 본다 (12/22 결정).
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import combinations
+from typing import Any, Literal
 
 from neo4j import AsyncDriver, Query, Record, RoutingControl
 from neo4j.exceptions import DriverError, Neo4jError
@@ -48,6 +56,42 @@ RETURN r.ruleId AS ruleId,
        r.prohibitContent AS prohibitContent
 ORDER BY ingredientCode, partnerCode, ruleId
 """
+
+# 약마다 이름·M코드와 이어진 DUR 성분을 한 행으로 읽는다. CONTAINS가 없는 약도 행이 나오도록 OPTIONAL MATCH
+ITEM_INGREDIENTS_QUERY = """
+MATCH (d:Drug)
+WHERE d.itemSeq IN $itemSeqs
+OPTIONAL MATCH (d)-[c:CONTAINS]->(i:Ingredient)
+WITH d, c, i
+ORDER BY i.code
+RETURN d.itemSeq AS itemSeq,
+       d.itemName AS itemName,
+       d.mtralCodes AS mtralCodes,
+       [x IN collect({code: i.code, name: i.nameKr, mtralCodes: c.mtralCodes}) WHERE x.code IS NOT NULL]
+           AS ingredients
+"""
+
+# 서로 다른 두 약 사이의 금기만 찾는다. 같은 약 안의 성분끼리는 허가받은 한 제품이라 경고하지 않는다 (12/22).
+# 방향을 넣어 찾으므로 (약 A, 약 B, 규칙) 하나가 한 번만 나온다
+FIND_ITEM_CONTRAINDICATIONS_QUERY = """
+MATCH (da:Drug)-[:CONTAINS]->(a:Ingredient)-[r:CONTRAINDICATED]->(b:Ingredient)<-[:CONTAINS]-(db:Drug)
+WHERE da.itemSeq IN $itemSeqs AND db.itemSeq IN $itemSeqs AND da <> db
+RETURN da.itemSeq AS itemSeq,
+       da.itemName AS itemName,
+       db.itemSeq AS relatedItemSeq,
+       db.itemName AS relatedItemName,
+       r.ruleId AS ruleId,
+       a.code AS ingredientCode,
+       a.nameKr AS ingredientName,
+       b.code AS partnerCode,
+       b.nameKr AS partnerName,
+       r.selfMix AS selfMix,
+       r.partnerMix AS partnerMix,
+       r.prohibitContent AS prohibitContent
+ORDER BY itemSeq, relatedItemSeq, ingredientCode, partnerCode, ruleId
+"""
+
+UncheckedReason = Literal["DRUG_NOT_FOUND", "NO_INGREDIENT_DATA"]
 
 
 @dataclass(frozen=True)
@@ -102,7 +146,8 @@ async def find_contraindications(
     if len(codes) < 2:
         return ContraindicationResult()
     existing = {
-        record["code"] for record in await _read(driver, EXISTING_CODES_QUERY, codes)
+        record["code"]
+        for record in await _read(driver, EXISTING_CODES_QUERY, {"codes": codes})
     }
     missing = tuple(code for code in codes if code not in existing)
     if missing:
@@ -115,27 +160,241 @@ async def find_contraindications(
     found = sorted(existing)
     if len(found) < 2:
         return ContraindicationResult(missing_codes=missing)
-    records = await _read(driver, FIND_CONTRAINDICATIONS_QUERY, found)
+    records = await _read(driver, FIND_CONTRAINDICATIONS_QUERY, {"codes": found})
     return ContraindicationResult(
         contraindications=tuple(_to_contraindication(record) for record in records),
         missing_codes=missing,
     )
 
 
-async def _read(driver: AsyncDriver, query: str, codes: list[str]) -> list[Record]:
+async def _read(
+    driver: AsyncDriver, query: str, parameters: Mapping[str, list[str]]
+) -> list[Record]:
     try:
         records, _summary, _keys = await driver.execute_query(
             Query(query, timeout=QUERY_TIMEOUT_SECONDS),
-            {"codes": codes},
+            dict(parameters),
             routing_=RoutingControl.READ,
         )
     except (Neo4jError, DriverError, OSError) as exc:
-        # 성분 코드도 건강 정보와 이어질 수 있어 로그에 남기지 않는다 (코드 컨벤션 8번)
+        # 성분 코드·품목기준코드도 건강 정보와 이어질 수 있어 로그에 남기지 않는다 (코드 컨벤션 8번)
+        count = sum(len(values) for values in parameters.values())
         logger.warning(
-            "병용금기 조회 실패: codeCount=%d, type=%s", len(codes), type(exc).__name__
+            "그래프 조회 실패: codeCount=%d, type=%s", count, type(exc).__name__
         )
         raise DependencyUnavailableError("neo4j") from exc
     return records
+
+
+# ---------------------------------------------------------------------------
+# 약 단위 조회 (#51)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class IngredientLink:
+    """약 하나가 가진 DUR 성분 하나. mtral_codes는 이 D코드로 이어진 그 약의 M코드들."""
+
+    code: str
+    name: str | None
+    mtral_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ItemIngredients:
+    """그래프에 있는 약 하나의 성분 구성."""
+
+    item_seq: str
+    item_name: str | None
+    mtral_codes: tuple[str, ...]
+    ingredients: tuple[IngredientLink, ...]
+
+    @property
+    def ingredient_codes(self) -> frozenset[str]:
+        """이 약의 D코드."""
+        return frozenset(link.code for link in self.ingredients)
+
+    @property
+    def unlinked_mtral_codes(self) -> frozenset[str]:
+        """D코드로 이어지지 않은 M코드. 같은 성분 중복에서 M코드로 비교하는 몫이다."""
+        linked = {code for link in self.ingredients for code in link.mtral_codes}
+        return frozenset(self.mtral_codes) - linked
+
+
+@dataclass(frozen=True)
+class UncheckedItem:
+    """확인하지 못한 약 (SAF-01 uncheckedItems)."""
+
+    item_seq: str
+    reason: UncheckedReason
+
+
+@dataclass(frozen=True)
+class ItemContraindication:
+    """서로 다른 두 약 사이의 병용금기 규칙 하나.
+
+    rule의 방향은 원본 그대로다: rule.ingredient_code는 item_seq 약에, rule.partner_code는 related_item_seq 약에 있다.
+    MIX 조건(rule.self_mix·partner_mix)을 약의 성분 구성과 맞춰 보는 판단은 부르는 쪽이 한다.
+    """
+
+    item_seq: str
+    item_name: str | None
+    related_item_seq: str
+    related_item_name: str | None
+    rule: Contraindication
+
+
+@dataclass(frozen=True)
+class DuplicateIngredient:
+    """같은 성분이 든 두 약 (item_seq < related_item_seq).
+
+    ingredient_codes는 겹치는 D코드, mtral_codes는 D코드로 이어지지 않으면서 겹치는 M코드다.
+    M코드 성분명은 그래프에 없으니 화면 문구는 drug_ingredient에서 이름을 찾아 쓴다.
+    """
+
+    item_seq: str
+    item_name: str | None
+    related_item_seq: str
+    related_item_name: str | None
+    ingredient_codes: tuple[str, ...]
+    ingredient_names: tuple[str, ...]
+    mtral_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ItemContraindicationResult:
+    """약 목록의 병용금기 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다."""
+
+    contraindications: tuple[ItemContraindication, ...] = ()
+    unchecked: tuple[UncheckedItem, ...] = ()
+
+
+@dataclass(frozen=True)
+class DuplicateIngredientResult:
+    """약 목록의 같은 성분 중복 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다."""
+
+    duplicates: tuple[DuplicateIngredient, ...] = ()
+    unchecked: tuple[UncheckedItem, ...] = ()
+
+
+async def find_contraindications_by_items(
+    driver: AsyncDriver, item_seqs: Sequence[str]
+) -> ItemContraindicationResult:
+    """약 목록(품목기준코드) 안에서 서로 다른 두 약 사이의 병용금기 규칙을 모두 찾는다.
+
+    같은 품목기준코드가 여러 번 오면 하나로 본다. 약이 2개 미만이면 조회하지 않는다.
+    Neo4j 연결·조회 실패는 DependencyUnavailableError("neo4j") → 503 AI_UNAVAILABLE.
+    """
+    seqs = sorted(set(item_seqs))
+    if len(seqs) < 2:
+        return ItemContraindicationResult()
+    items, unchecked = await _load_items(driver, seqs)
+    checked = sorted(items)
+    if len(checked) < 2:
+        return ItemContraindicationResult(unchecked=unchecked)
+    records = await _read(
+        driver, FIND_ITEM_CONTRAINDICATIONS_QUERY, {"itemSeqs": checked}
+    )
+    return ItemContraindicationResult(
+        contraindications=tuple(
+            _to_item_contraindication(record) for record in records
+        ),
+        unchecked=unchecked,
+    )
+
+
+async def find_duplicate_ingredients(
+    driver: AsyncDriver, item_seqs: Sequence[str]
+) -> DuplicateIngredientResult:
+    """약 목록 안에서 같은 성분이 든 약 쌍을 모두 찾는다 (SAF-01 DUPLICATE_INGREDIENT).
+
+    같은 품목기준코드가 여러 번 오면 하나로 본다 (같은 약을 두 번 등록하는지는 부르는 쪽이 본다).
+    """
+    seqs = sorted(set(item_seqs))
+    if len(seqs) < 2:
+        return DuplicateIngredientResult()
+    items, unchecked = await _load_items(driver, seqs)
+    return DuplicateIngredientResult(
+        duplicates=find_duplicates(items.values()), unchecked=unchecked
+    )
+
+
+def find_duplicates(
+    items: Iterable[ItemIngredients],
+) -> tuple[DuplicateIngredient, ...]:
+    """약 쌍마다 겹치는 D코드와, D코드로 이어지지 않으면서 겹치는 M코드를 찾는다.
+
+    D코드로 이어진 M코드는 M코드 쪽에서 다시 비교하지 않는다. 같은 M코드는 같은 D코드로 이어지므로
+    D코드 비교에서 이미 잡힌다.
+    """
+    duplicates = []
+    for a, b in combinations(sorted(items, key=lambda item: item.item_seq), 2):
+        shared_codes = sorted(a.ingredient_codes & b.ingredient_codes)
+        shared_mtral = sorted(a.unlinked_mtral_codes & b.unlinked_mtral_codes)
+        if not shared_codes and not shared_mtral:
+            continue
+        names = {link.code: link.name for link in a.ingredients}
+        duplicates.append(
+            DuplicateIngredient(
+                item_seq=a.item_seq,
+                item_name=a.item_name,
+                related_item_seq=b.item_seq,
+                related_item_name=b.item_name,
+                ingredient_codes=tuple(shared_codes),
+                ingredient_names=tuple(names[code] or code for code in shared_codes),
+                mtral_codes=tuple(shared_mtral),
+            )
+        )
+    return tuple(duplicates)
+
+
+async def _load_items(
+    driver: AsyncDriver, item_seqs: list[str]
+) -> tuple[dict[str, ItemIngredients], tuple[UncheckedItem, ...]]:
+    """그래프에서 약의 성분 구성을 읽는다. 성분 행이 없는 약은 확인할 수 없어 items에서 뺀다."""
+    records = await _read(driver, ITEM_INGREDIENTS_QUERY, {"itemSeqs": item_seqs})
+    found = {record["itemSeq"]: _to_item_ingredients(record) for record in records}
+    unchecked = []
+    for seq in item_seqs:
+        item = found.get(seq)
+        if item is None:
+            unchecked.append(UncheckedItem(seq, "DRUG_NOT_FOUND"))
+        elif not item.mtral_codes:
+            unchecked.append(UncheckedItem(seq, "NO_INGREDIENT_DATA"))
+            del found[seq]
+    if unchecked:
+        # 품목기준코드는 남기지 않고 개수만 남긴다
+        logger.info(
+            "그래프에서 확인하지 못한 약: uncheckedCount=%d, itemCount=%d",
+            len(unchecked),
+            len(item_seqs),
+        )
+    return found, tuple(unchecked)
+
+
+def _to_item_ingredients(record: Record) -> ItemIngredients:
+    links: list[dict[str, Any]] = record["ingredients"] or []
+    return ItemIngredients(
+        item_seq=record["itemSeq"],
+        item_name=record["itemName"],
+        mtral_codes=tuple(record["mtralCodes"] or ()),
+        ingredients=tuple(
+            IngredientLink(
+                code=link["code"],
+                name=link["name"],
+                mtral_codes=tuple(link["mtralCodes"] or ()),
+            )
+            for link in links
+        ),
+    )
+
+
+def _to_item_contraindication(record: Record) -> ItemContraindication:
+    return ItemContraindication(
+        item_seq=record["itemSeq"],
+        item_name=record["itemName"],
+        related_item_seq=record["relatedItemSeq"],
+        related_item_name=record["relatedItemName"],
+        rule=_to_contraindication(record),
+    )
 
 
 def _to_contraindication(record: Record) -> Contraindication:

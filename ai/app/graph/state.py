@@ -65,6 +65,7 @@ class Evidence:
     """답변 근거 하나 = GRD-02 verify_evidence()의 evidence 입력
 
     evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
+    / LIM:{itemSeq}:{성분코드} (하루 최대 용량) / DOSE:{itemSeq}:{성분코드} (오늘 복용량 계산)
     순번은 0부터, SAF는 같은 warningType/itemSeq 경고끼리, ALC는 약 하나의 sentences[] 안에서 매긴다
     retrieve_evidence가 ID로 중복을 지우므로, 서로 다른 근거는 ID가 달라야 한다
     """
@@ -85,7 +86,7 @@ class ChatState(TypedDict, total=False):
     # 의도 분류·주제 확인, 담당 Agent
     intent: Intent
     agent: Agent
-    # 병용 확인: 질문 속 약을 DB 약으로 확정한 것 (SAF-01 candidateItemSeqs)
+    # 병용 확인·추가 복용: 질문 속 약을 DB 약으로 확정한 것 (병용 확인은 SAF-01 candidateItemSeqs)
     candidate_item_seqs: list[str]
     # 질문 분해 및 경로 선택, 근거
     sub_questions: list[SubQuestion]

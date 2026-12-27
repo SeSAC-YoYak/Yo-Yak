@@ -5,8 +5,10 @@ START → mask_input → check_danger_symptom ─(EMERGENCY·REFUSE)────
                                      └→ select_agent (담당 Agent)                       │
                                           ├→ reply_guide (GUIDE) ──────────────────────┤
                                           ├→ propose_action (DOSE_RECORD) ─────────────┤
-                                          ├→ resolve_drug_names (COMBINATION) ─(되묻기)─┤
-                                          │    └→ plan_retrieval                        │
+                                          ├→ resolve_drug_names ─(되묻기·처방약 거절)───┤
+                                          │    ├→ compare_daily_dose (EXTRA_DOSE) ─(최대 용량 없음)─┤
+                                          │    │    └→ generate_answer                  │
+                                          │    └→ plan_retrieval (COMBINATION)          │
                                           └→ plan_retrieval (그 밖의 Agent)             │
                                                → retrieve_evidence ─(근거 없음)─────────┤
                                                → generate_answer → verify_evidence ────┴→ build_response → END
@@ -27,6 +29,7 @@ from app.graph.nodes.answer import (
     retrieve_evidence,
     verify_evidence,
 )
+from app.graph.nodes.dose import compare_daily_dose
 from app.graph.nodes.drug import resolve_drug_names
 from app.graph.nodes.guard import check_danger_symptom, mask_input
 from app.graph.nodes.respond import build_response
@@ -58,6 +61,7 @@ def build_chat_graph() -> CompiledStateGraph:
     graph.add_node("reply_guide", reply_guide)
     graph.add_node("propose_action", propose_action)
     graph.add_node("resolve_drug_names", resolve_drug_names)
+    graph.add_node("compare_daily_dose", compare_daily_dose)
     graph.add_node("plan_retrieval", plan_retrieval)
     graph.add_node("retrieve_evidence", retrieve_evidence)
     graph.add_node("generate_answer", generate_answer)
@@ -87,7 +91,12 @@ def build_chat_graph() -> CompiledStateGraph:
     graph.add_conditional_edges(
         "resolve_drug_names",
         route_after_drug_names,
-        ["plan_retrieval", "build_response"],
+        ["compare_daily_dose", "plan_retrieval", "build_response"],
+    )
+    graph.add_conditional_edges(
+        "compare_daily_dose",
+        route_after_retrieval,
+        ["generate_answer", "build_response"],
     )
     graph.add_edge("plan_retrieval", "retrieve_evidence")
     graph.add_conditional_edges(

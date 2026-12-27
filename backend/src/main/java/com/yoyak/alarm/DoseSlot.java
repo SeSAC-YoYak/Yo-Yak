@@ -114,6 +114,14 @@ public class DoseSlot {
         return createdAt.isAfter(scheduledAt.plusMinutes(LATE_CREATION_GRACE_MINUTES));
     }
 
+    public boolean hasNextReminder() {
+        return nextAlarmAt != null && alarmStep < LAST_ALARM_STEP;
+    }
+
+    public boolean isFinishedWithoutMissed() {
+        return nextAlarmAt == null && missedProcessedAt == null;
+    }
+
     public boolean isGuardianNotified() {
         return guardianNotifiedAt != null;
     }

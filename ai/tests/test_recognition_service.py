@@ -142,7 +142,7 @@ async def test_uses_temporary_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
 
     await _extract()
 
-    assert received["timeout"] == 15.0
+    assert received["timeout"] == 20.0
 
 
 def test_extraction_schema_has_no_personal_info_fields() -> None:

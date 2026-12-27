@@ -56,6 +56,9 @@ CLARIFY_REPLIES: dict[Topic, str] = {
     Topic.OTHER: CLARIFY_REPLY,
 }
 
+# [임시] 추가 복용 Agent: 더 먹을 양을 알 수 없으면 짐작해서 계산하지 않고 되묻는다
+EXTRA_AMOUNT_CLARIFY_REPLY = "더 드시려는 양을 알려 주세요. 예: 1정, 반 알"
+
 
 def product_name_needed_reply(name: str) -> str:
     """[임시] 병용 확인 Agent 예외 상황: '감기약'처럼 종류나 성분만 말하면 어떤 제품인지 묻는다.
