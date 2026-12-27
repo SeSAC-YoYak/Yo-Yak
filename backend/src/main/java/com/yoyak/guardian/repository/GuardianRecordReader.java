@@ -77,10 +77,10 @@ public class GuardianRecordReader {
     }
 
     // 그 회차에 보호자가 마지막으로 '알림 한 번 더'를 보낸 시각
-    // alarm 테이블은 아직 엔티티가 없어 SQL로 읽는다. 알림 엔티티가 생기면 그쪽으로 바꾼다
+    // 알림 한 번 더(NUDGE)는 보낸 즉시 전달 대상이라 deliver_at이 보낸 시각이다 (GDN-07)
     public Optional<OffsetDateTime> findLastNudgedAt(Long slotId) {
         return jdbcClient.sql("""
-                SELECT max(created_at) FROM alarm
+                SELECT max(deliver_at) FROM alarm
                 WHERE dose_slot_id = :slotId AND alarm_type = 'NUDGE'
                 """)
             .param("slotId", slotId)

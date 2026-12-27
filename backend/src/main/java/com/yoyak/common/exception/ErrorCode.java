@@ -16,6 +16,10 @@ public enum ErrorCode {
     GUARDIAN_ALREADY_CONNECTED(HttpStatus.CONFLICT, "이미 연결된 보호자가 있어요. 연결을 해제한 뒤 다시 시도해 주세요."),
     LINK_NOT_FOUND(HttpStatus.NOT_FOUND, "연결 정보를 찾을 수 없어요."),
     ALREADY_DISCONNECTED(HttpStatus.CONFLICT, "이미 해제됐어요."),
+    // API 명세 GDN-07
+    SLOT_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
+    ALREADY_TAKEN(HttpStatus.CONFLICT, "이미 드셨어요."),
+    NUDGE_TOO_FREQUENT(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 보낼 수 있어요."),
     FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
     DOSAGE_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "허가된 용법을 넘었어요. 약사에게 먼저 확인해 주세요."),
     RECOGNITION_FAILED(HttpStatus.BAD_REQUEST, "약 이름을 읽지 못했어요. 이름으로 검색해 주세요."),
