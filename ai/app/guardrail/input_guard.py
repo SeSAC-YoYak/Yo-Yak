@@ -29,6 +29,21 @@ from app.schemas.chat import HistoryItem, Topic
 logger = logging.getLogger(__name__)
 
 
+def _pass_extra_dose(result: GuardrailResult, topic: Topic) -> GuardrailResult:
+    """'더 먹어도 돼요?' 주제에서는 용량 변경 거절(RX_DOSE_CHANGE)을 넘긴다.
+
+    12/21 김규리 님과 합의: 이 주제는 일반약 추가 복용을 계산하고, 처방약 거절은 상담 흐름(nodes/drug.py)이 한다.
+    위험 증상·진단·끊기 판단 요청은 이 주제에서도 그대로 막는다.
+    """
+    if (
+        topic == Topic.EXTRA_DOSE
+        and result.verdict == GuardVerdict.REFUSE
+        and result.refusal_reason == "RX_DOSE_CHANGE"
+    ):
+        return GuardrailResult(verdict=GuardVerdict.PASS)
+    return result
+
+
 class GuardJudge(Protocol):
     async def judge(
         self,
@@ -62,8 +77,8 @@ class LlmGuardrail:
             )
         except DependencyUnavailableError:
             logger.warning("위험 증상 분류 실패, 규칙으로 판정")
-            return self._fallback.check(text)
-        return self._to_result(judged)
+            return _pass_extra_dose(self._fallback.check(text), topic)
+        return _pass_extra_dose(self._to_result(judged), topic)
 
     def _to_result(self, judged: GuardJudgement) -> GuardrailResult:
         danger = self._fallback.danger
@@ -114,7 +129,7 @@ class RuleGuardrail:
     async def check_input(
         self, text: str, topic: Topic, history: list[HistoryItem]
     ) -> GuardrailResult:
-        return self.check(text)
+        return _pass_extra_dose(self.check(text), topic)
 
     def check(self, text: str) -> GuardrailResult:
         normalized = normalize(text)

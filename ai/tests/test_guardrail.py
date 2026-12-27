@@ -508,3 +508,53 @@ async def test_judge_uses_fixed_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured["model"] == llm_judge.GUARD_JUDGE_MODEL == "gpt-4o-mini"
     assert captured["temperature"] == 0
     assert captured["timeout"] == llm_judge.GUARD_JUDGE_TIMEOUT_SECONDS
+
+
+# '더 먹어도 돼요?' 주제는 용량 변경 거절만 넘긴다 (12/21 김규리 님 합의, #58 4차 리뷰)
+
+
+async def extra_dose_check(
+    judge: FakeJudge, text: str, topic: Topic = Topic.EXTRA_DOSE
+):
+    return await LlmGuardrail(judge=judge, fallback=GUARD).check_input(text, topic, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "타이레놀 두 알 먹어도 돼?",
+        "감기약 두 알 먹어도 돼?",
+        "진통제 반 알 더 먹어도 돼?",
+    ],
+)
+async def test_extra_dose_passes_dose_change(text: str) -> None:
+    # 분류 모델이 용량 변경으로 거절해도 통과
+    result = await extra_dose_check(FakeJudge(judged(refusal="RX_DOSE_CHANGE")), text)
+    assert result.verdict == GuardVerdict.PASS
+    # 분류 모델이 실패해 규칙으로 판정해도 통과
+    result = await extra_dose_check(FakeJudge(None), text)
+    assert result.verdict == GuardVerdict.PASS
+
+
+@pytest.mark.asyncio
+async def test_other_topic_still_refuses_dose_change() -> None:
+    text = "타이레놀 두 알 먹어도 돼?"
+    result = await extra_dose_check(
+        FakeJudge(judged(refusal="RX_DOSE_CHANGE")), text, Topic.COMBINATION
+    )
+    assert result.verdict == GuardVerdict.REFUSE
+    assert check(text).verdict == GuardVerdict.REFUSE
+
+
+@pytest.mark.asyncio
+async def test_extra_dose_keeps_danger_and_other_refusals() -> None:
+    result = await extra_dose_check(
+        FakeJudge(judged("A", ("약 과다 복용",))), "타이레놀 한 통 다 먹었어"
+    )
+    assert result.verdict == GuardVerdict.EMERGENCY
+    result = await extra_dose_check(
+        FakeJudge(judged(refusal="RX_STOP_DECISION")), "혈압약 끊어도 돼?"
+    )
+    assert result.verdict == GuardVerdict.REFUSE
+    assert result.refusal_reason == "RX_STOP_DECISION"
