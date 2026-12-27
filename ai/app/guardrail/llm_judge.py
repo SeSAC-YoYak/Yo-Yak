@@ -18,8 +18,11 @@ from app.guardrail.rules import DangerRules
 from app.schemas.chat import HistoryItem, Topic
 
 # [임시] 상담 전체 10초(NFR-007) 안에서 의도 분류·검색 시간을 남긴다.
-# 12/18 gpt-4o-mini 실측 0.4~1.2초(첫 호출이 가장 느림). 2초로는 첫 호출이 넘어서 3초로 둔다
-GUARD_JUDGE_TIMEOUT_SECONDS = 3.0
+# 12/23 gpt-4o-mini 비교 실험: 평균 1.8초, p95 2.5초, 3초 초과 2.4%. 키워드로 빠지는 일을 줄이려고 4초로 둔다
+GUARD_JUDGE_TIMEOUT_SECONDS = 4.0
+# 비교 실험(docs/experiments/grd01-classifier-compare.md)을 이 모델로 했다.
+# OPENAI_MODEL(상담용)은 temperature를 받지 않는 모델일 수 있어서 따로 고정한다 (12/24 gpt-6-luna 400 확인)
+GUARD_JUDGE_MODEL = "gpt-4o-mini"
 GUARD_HISTORY_SIZE = 4
 
 DangerLevel = Literal["A", "B", "S", "NONE"]
@@ -67,6 +70,7 @@ class LlmGuardJudge:
                 ChatTurn(role=CHAT_ROLES[h.role], content=h.content)
                 for h in history[-GUARD_HISTORY_SIZE:]
             ],
+            model=GUARD_JUDGE_MODEL,
             timeout=GUARD_JUDGE_TIMEOUT_SECONDS,
             temperature=0,
         )

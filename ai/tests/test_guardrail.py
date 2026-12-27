@@ -482,3 +482,29 @@ async def test_falls_back_to_rules_when_judge_fails(
     assert judge.calls == [text]
     assert result == check(text)
     assert result.verdict == verdict
+
+
+@pytest.mark.asyncio
+async def test_judge_uses_fixed_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """판정은 상담용 모델(OPENAI_MODEL)과 상관없이 비교 실험한 모델로 부른다.
+
+    상담용 모델이 temperature를 받지 않아도(gpt-6-luna 400, #58 4차 리뷰) 판정이 실패하지 않게 한다.
+    """
+    from app.guardrail import llm_judge
+
+    captured: dict = {}
+
+    async def fake_parse_structured(**kwargs):
+        captured.update(kwargs)
+        return GuardJudgement(
+            reason="", danger_level="NONE", symptoms=[], refusal_reason="NONE"
+        )
+
+    monkeypatch.setattr(llm_judge, "parse_structured", fake_parse_structured)
+    await llm_judge.LlmGuardJudge().judge(
+        "타이레놀 먹어도 돼?", Topic.OTHER, [], DANGER
+    )
+
+    assert captured["model"] == llm_judge.GUARD_JUDGE_MODEL == "gpt-4o-mini"
+    assert captured["temperature"] == 0
+    assert captured["timeout"] == llm_judge.GUARD_JUDGE_TIMEOUT_SECONDS
