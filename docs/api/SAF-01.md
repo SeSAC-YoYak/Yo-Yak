@@ -111,6 +111,13 @@ URL: /ai/v1/safety-check
               "text": "아세트아미노펜 325mg"
             }
           }
+        ],
+        "notices": [
+          {
+            "noticeType": "PARTIALLY_CHECKED",
+            "message": "일부 성분(△△)은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요. 약사에게 확인하세요.",
+            "ingredientNames": ["△△"]
+          }
         ]
       }
     ],
@@ -128,7 +135,7 @@ URL: /ai/v1/safety-check
 | data.results | Object[] | Y | 후보 약마다 하나 |
 | results[].itemSeq | String | Y | 품목기준코드 |
 | results[].itemName | String | Y | 허가 품목명 |
-| results[].checked | Boolean | Y | 성분 데이터가 있어 확인했으면 true |
+| results[].checked | Boolean | Y | 성분 데이터가 있어 확인했으면 true. 성분 일부만 확인한 복합제도 true이고 `notices`로 알림 |
 | results[].warnings | Object[] | Y | 경고 목록. 없으면 빈 배열 |
 | warnings[].warningType | String | Y | 아래 경고 종류 표 |
 | warnings[].title | String | Y | 카드 제목 |
@@ -140,6 +147,10 @@ URL: /ai/v1/safety-check
 | evidence.sourceType | String | Y | `DUR_INGREDIENT` / `PERMIT_INGREDIENT` / `PERMIT_NB` / `EASY` |
 | evidence.sourceName | String | Y | 출처 이름 |
 | evidence.text | String | N | 금기 사유·주의사항 원문 |
+| results[].notices | Object[] | Y | 등록은 되지만 알려야 할 안내 (12/28 추가). 없으면 빈 배열. 경고가 아니므로 `hasWarning`에 넣지 않음 |
+| notices[].noticeType | String | Y | 아래 안내 종류 표 |
+| notices[].message | String | Y | 화면에 그대로 보여줄 안내 문구 |
+| notices[].ingredientNames | String[] | N | 확인하지 못한 성분명 전체. `PARTIALLY_CHECKED`일 때만 |
 | data.uncheckedItems | Object[] | Y | 확인하지 못한 약. 화면에 "안전 확인을 하지 못했어요" 표시. 하나라도 있으면 등록할 수 없음 (REG-07, 12/11) |
 | uncheckedItems[].itemSeq | String | Y | 품목기준코드 |
 | uncheckedItems[].reason | String | Y | `DRUG_NOT_FOUND` (DB에 없음) / `NO_INGREDIENT_DATA` (성분 정보가 없거나, DUR 성분과 하나도 연결되지 않았거나, 연결을 확정하지 못해 보류한 성분이 있음) |
@@ -160,6 +171,14 @@ URL: /ai/v1/safety-check
 | ELDERLY | ELDERLY | 노인 주의 (12/11 추가) | `dur_rule` (ELDERLY) + 생년월일 (만 65세 이상) | "어르신은 주의가 필요한 성분(○○)이 있어요. 약사에게 확인하세요." |
 | PREGNANCY | PREGNANCY | 임부 금기 | `dur_rule` (PREGNANCY) | "임신 중 주의가 필요한 성분이 있어요. 약사에게 꼭 확인하세요." |
 | LACTATION | LACTATION | 수유부 주의 | `drug_caution` (LACTATION) | "수유 중 주의 문구가 있어요. 약사에게 확인하세요." |
+
+### 안내 종류 (noticeType)
+
+| noticeType | 내용 | 문구 |
+| --- | --- | --- |
+| PARTIALLY_CHECKED | 성분 일부만 DUR 성분과 연결된 복합제 | "일부 성분(○○)은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요. 약사에게 확인하세요." 성분이 4개 이상이면 "○○, △△, □□ 외 N개" |
+| PERMIT_ENDED | 허가가 끝난 약 (취하·유효기간만료 등) | "지금은 허가가 끝난 약이에요. 약사에게 확인하세요." |
+- 한 약이 두 가지에 모두 해당하면 표 순서대로 둘 다 넣는다.
 - 문구는 판단하지 않고 "참고 정보 + 약사 확인"으로 끝낸다. "먹어도 돼요", "드세요"는 쓰지 않는다 (정책정의서 4번, NFR-006).
 
 ### Status Code
@@ -188,7 +207,7 @@ URL: /ai/v1/safety-check
 - (12/9 결정) 확인 실패(503)이면 등록을 막는다. 메인 서버는 확인 토큰을 발급하지 않는다 (REG-07). 대신 등록·상담 등록도 같다.
 - (12/11 결정) `uncheckedItems`(`DRUG_NOT_FOUND`, `NO_INGREDIENT_DATA`)가 하나라도 있으면 등록을 막는다 (REG-07이 토큰을 발급하지 않음).
 - (12/28 결정) DUR 성분과 하나도 연결되지 않은 약과 연결을 확정하지 못해 보류한 성분이 든 약은 병용금기 같은 DUR 확인을 하지 못하므로 `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣고 등록을 막는다. DUR 성분과 연결되지 않은 약의 등록을 허용한 12/24 결정을 바꾼 것이다.
-- (12/28 결정) 성분 일부만 DUR 성분과 연결된 복합제는 `uncheckedItems`에 넣지 않고 등록을 허용한다. 연결된 성분으로 병용금기 등을 확인하고, 확인하지 못한 성분이 있다는 점을 안내한다. 보류한 성분이 들어 있으면 등록을 막는다. 안내를 담을 응답 필드와 문구는 #86 구현 전에 정한다.
-- (12/24 결정) 허가가 끝난 약은 성분을 확인하고 등록을 허용하며, 안내 문구를 보여준다. 확인하지 못한 약에 해당하면 똑같이 등록을 막는다.
+- (12/28 결정) 성분 일부만 DUR 성분과 연결된 복합제는 `uncheckedItems`에 넣지 않고 등록을 허용한다. 연결된 성분으로 병용금기 등을 확인하고, 확인하지 못한 성분은 `notices`의 `PARTIALLY_CHECKED`로 안내한다. 보류한 성분이 들어 있으면 등록을 막는다.
+- (12/24 결정) 허가가 끝난 약은 성분을 확인하고 등록을 허용하며, `notices`의 `PERMIT_ENDED`로 안내한다. 확인하지 못한 약에 해당하면 똑같이 등록을 막는다.
 - (12/11 결정) 노인 주의(DUR 노인주의 148건)를 등록 전 확인에 넣는다 (ELDERLY).
 - (12/11 결정) 입력 오류는 메인 서버와 같은 `INVALID_INPUT`을 쓴다 (INVALID_REQUEST는 만들지 않음).

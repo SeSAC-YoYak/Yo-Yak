@@ -48,7 +48,7 @@ URL: /api/v1/medications/safety-check
 
 ### Response Body
 
-SAF-01 응답의 `data`를 그대로 돌려준다 (`hasWarning`, `results[].warnings[]`, `uncheckedItems`, `notice`). 필드 설명은 SAF-01 참고. 메인 서버가 아래 두 필드를 더한다.
+SAF-01 응답의 `data`를 그대로 돌려준다 (`hasWarning`, `results[].warnings[]`, `results[].notices[]`, `uncheckedItems`, `notice`). 필드 설명은 SAF-01 참고. 메인 서버가 아래 두 필드를 더한다.
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ SAF-01 응답의 `data`를 그대로 돌려준다 (`hasWarning`, `results[].warn
   "message": "확인을 마쳤어요.",
   "data": {
     "hasWarning": true,
-    "results": [ { "itemSeq": "200000003", "itemName": "○○콜드정", "checked": true, "warnings": [] } ],
+    "results": [ { "itemSeq": "200000003", "itemName": "○○콜드정", "checked": true, "warnings": [], "notices": [] } ],
     "uncheckedItems": [],
     "notice": "참고 정보예요. 최종 판단은 약사에게 확인하세요.",
     "safetyCheckToken": "eyJ0YXJnZXQiOjMs...",
@@ -71,6 +71,7 @@ SAF-01 응답의 `data`를 그대로 돌려준다 (`hasWarning`, `results[].warn
 ```
 
 - 화면 색: 병용금기·같은 성분은 빨강, 알레르기·질환·연령·임부·수유는 주황, 없으면 초록 (SCR-015). 경고가 있어도 [확인했어요]를 누르면 등록할 수 있다.
+- 경고가 없어도 `notices`가 있으면 초록만 보여주지 않고 안내 문구를 함께 보여준다 (12/28 추가). 안내가 있어도 등록할 수 있다.
 
 ### Status Code · 예외 상황
 
