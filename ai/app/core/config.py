@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # ai/.env (실행 위치와 상관없이 ai 폴더 기준). 루트 .env(docker compose용)와는 다른 파일이다.
 AI_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
+# 위험 판정(GRD-01)·근거 검증(GRD-02) 비교 실험을 이 모델로 했다 (docs/experiments/grd01·grd02)
+DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
+
 
 class Settings(BaseSettings):
     """AI 서버 환경변수. 목록은 docs/dev-environment.md 9번 'AI 서버 — .env' + INTERNAL_API_KEY.
@@ -28,6 +31,11 @@ class Settings(BaseSettings):
 
     openai_api_key: SecretStr | None = None
     openai_model: str | None = None
+    # 위험 판정·근거 검증이 같이 쓰는 판정 모델. 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를
+    # 받지 않아 판정 호출이 매번 실패하므로 따로 둔다 (12/24 400 확인). 비어 있으면 기본 모델을 쓴다.
+    openai_judge_model: str = DEFAULT_JUDGE_MODEL
+    # 비어 있으면 temperature를 보내지 않는다 (temperature를 받지 않는 모델로 바꿀 때)
+    openai_judge_temperature: float | None = 0
     openai_embedding_model: str = "text-embedding-3-large"
     # schema.sql doc_chunk.embedding VECTOR(1536)과 같아야 한다 (12/14 결정)
     openai_embedding_dimensions: int = 1536
@@ -48,6 +56,7 @@ class Settings(BaseSettings):
         "internal_api_key",
         "openai_api_key",
         "openai_model",
+        "openai_judge_temperature",
         "database_url",
         "neo4j_password",
         "data_go_kr_service_key",
@@ -62,6 +71,14 @@ class Settings(BaseSettings):
         # .env.example을 복사하면 'OPENAI_API_KEY=' 처럼 빈 값이 들어온다. 설정 안 함으로 본다.
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("openai_judge_model", mode="before")
+    @classmethod
+    def blank_judge_model_to_default(cls, value: object) -> object:
+        # 비워 두면 OPENAI_MODEL로 넘어가지 않고 기본 판정 모델을 쓴다
+        if isinstance(value, str) and not value.strip():
+            return DEFAULT_JUDGE_MODEL
         return value
 
 
