@@ -16,8 +16,7 @@ public enum ErrorCode {
     GUARDIAN_ALREADY_CONNECTED(HttpStatus.CONFLICT, "이미 연결된 보호자가 있어요. 연결을 해제한 뒤 다시 시도해 주세요."),
     LINK_NOT_FOUND(HttpStatus.NOT_FOUND, "연결 정보를 찾을 수 없어요."),
     ALREADY_DISCONNECTED(HttpStatus.CONFLICT, "이미 해제됐어요."),
-    // API 명세 GDN-07
-    SLOT_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
+    // API 명세 GDN-07 (SLOT_NOT_FOUND는 SLT-01·02와 같이 씀)
     ALREADY_TAKEN(HttpStatus.CONFLICT, "이미 드셨어요."),
     NUDGE_TOO_FREQUENT(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 보낼 수 있어요."),
     FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
@@ -34,7 +33,10 @@ public enum ErrorCode {
     DOSAGE_LIMIT_UNAVAILABLE(HttpStatus.BAD_REQUEST, "허가 용법을 확인하지 못해 등록할 수 없어요. 약사에게 확인해 주세요."),
     SNOOZE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "마지막 알림이라 더 미룰 수 없어요."),
     ALARM_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없어요."),
-    ALREADY_RESPONDED(HttpStatus.CONFLICT, "이미 기록했어요.");
+    ALREADY_RESPONDED(HttpStatus.CONFLICT, "이미 기록했어요."),
+    SLOT_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
+    ALREADY_RECORDED(HttpStatus.CONFLICT, "이미 기록했어요."),
+    CHAT_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "상담을 다시 시작해 주세요.");
 
     private final HttpStatus status;
     private final String message;

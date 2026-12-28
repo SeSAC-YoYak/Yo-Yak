@@ -1,6 +1,9 @@
 import pytest
 
 from load_graph import (
+    CONTAINS_SQL,
+    DRUG_QUERY,
+    DRUG_SQL,
     GraphSource,
     find_count_mismatches,
     find_empty_sources,
@@ -149,9 +152,24 @@ def test_find_count_mismatches_counts_distinct_series_names() -> None:
 
 
 def test_find_count_mismatches_counts_drugs_with_ingredient_once() -> None:
-    # 약-성분 연결이 2개여도 약은 1개로 센다. 정상이 아닌 약이 남으면 Drug 수가 어긋난다
+    # 약-성분 연결이 2개여도 약은 1개로 센다. 원본에서 빠진 약이 남으면 Drug 수가 어긋난다
     counts = MATCHING_COUNTS | {"Drug": 4, "DRUG_WITH_INGREDIENT": 2}
     assert find_count_mismatches(counts, make_source()) == [
         "Drug: 그래프 4 != 원본 3",
         "DRUG_WITH_INGREDIENT: 그래프 2 != 원본 1",
     ]
+
+
+# ---------------------------------------------------------------------------
+# 허가가 끝난 약도 넣고 permitStatus로 구분 (#102)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("sql", [DRUG_SQL, CONTAINS_SQL])
+def test_drug_sources_do_not_filter_by_permit_status(sql: str) -> None:
+    # 한쪽만 거르면 약 노드는 있는데 성분 연결이 빠져 금기가 경고 없이 지나간다
+    assert "WHERE d.permit_status" not in sql
+
+
+def test_permit_status_is_read_and_updated() -> None:
+    assert 'd.permit_status AS "permitStatus"' in DRUG_SQL
+    # SET에 있어야 다시 적재할 때 바뀐 상태로 갱신된다
+    assert "d.permitStatus = row.permitStatus" in DRUG_QUERY.split("SET")[1]

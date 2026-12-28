@@ -1,4 +1,4 @@
-"""PostgreSQL의 DUR 성분·병용금기 규칙과 의약품 제품을 Neo4j 그래프로 옮긴다 (이슈 #50, #51).
+"""PostgreSQL의 DUR 성분·병용금기 규칙과 의약품 제품을 Neo4j 그래프로 옮긴다 (이슈 #50, #51, #102).
 
 data/load 폴더에서 실행 (PostgreSQL에 load_drug.py·load_dur.py 적재가 끝나 있고, Neo4j가 떠 있어야 함):
     python load_graph.py            # 적재 후 노드·관계 수 확인
@@ -10,15 +10,16 @@ data/load 폴더에서 실행 (PostgreSQL에 load_drug.py·load_dur.py 적재가
     (:Ingredient)-[:IN_SERIES]->(:Series)
     (:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)
         dur_rule 병용금기 한 행 = 관계 하나. 방향은 원본(ingredient_code → partner_ingredient_code) 그대로
-    (:Drug {itemSeq, itemName, etcOtc, atcCode, mtralCodes})          허가 상태 '정상'인 drug 한 행, itemSeq UNIQUE
+    (:Drug {itemSeq, itemName, etcOtc, atcCode, permitStatus, mtralCodes})  drug 한 행, itemSeq UNIQUE
+        허가가 끝난 약(취하·유효기간만료 등)도 넣고 permitStatus로 구분한다 (#102)
         mtralCodes는 drug_ingredient의 M코드 목록 (없으면 []). DUR 성분과 이어지지 않는 약도 노드를 만든다
     (:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)
         drug_ingredient의 M코드를 dur_ingredient_map으로 D코드에 이은 것. 약·성분 쌍마다 하나.
         mtralCodes는 이 D코드로 이어진 그 약의 M코드들 (염이 다른 M코드 둘이 한 D코드로 갈 수 있음)
 
 같은 성분 중복은 둘 다 본다 (12/22): D코드가 있으면 CONTAINS로 염·표기 차이까지 묶고,
-없으면 mtralCodes로 비교한다. M코드만 쓰면 염만 다른 같은 성분을 놓치고(D코드 하나에 M코드 여럿인 경우 444개),
-D코드만 쓰면 DUR 성분과 이어지지 않는 정상 약(약 12,100개)을 판정하지 못한다.
+없으면 mtralCodes로 비교한다. M코드만 쓰면 염만 다른 같은 성분을 놓치고(D코드 하나에 M코드 여럿인 경우 533개),
+D코드만 쓰면 DUR 성분과 이어지지 않는 정상 약(약 10,600개)을 판정하지 못한다.
 
 노드는 MERGE로 갱신하고 원본에 없는 노드는 지운다. 관계는 한 트랜잭션 안에서 모두 지우고 다시 만든다.
 여러 번 실행해도 결과가 같다. 원본이 비어 있으면 쓰지 않고, 적재 후 수가 원본과 다르면 종료 코드 1로 끝난다.
@@ -69,7 +70,8 @@ WHERE rule_type = 'CONTRAINDICATION'
 ORDER BY id
 """
 
-# 성분 행이 없는 약(571개)도 노드는 만든다 → LEFT JOIN.
+# 허가 상태로 거르지 않는다. 허가가 끝난 약도 성분은 확인할 수 있어야 한다 (#102).
+# 성분 행이 없는 약도 노드는 만든다 → LEFT JOIN.
 # LEFT JOIN에서 성분이 없으면 mtral_code가 NULL인 행 하나가 되어 array_agg가 {NULL}을 만든다.
 # FILTER로 NULL을 빼면 남는 행이 없어 NULL이 되므로 COALESCE로 빈 배열로 바꾼다
 DRUG_SQL = """
@@ -77,28 +79,25 @@ SELECT d.item_seq AS "itemSeq",
        d.item_name AS "itemName",
        d.etc_otc AS "etcOtc",
        d.atc_code AS "atcCode",
+       d.permit_status AS "permitStatus",
        COALESCE(
            array_agg(i.mtral_code ORDER BY i.mtral_code) FILTER (WHERE i.mtral_code IS NOT NULL),
            '{}'
        ) AS "mtralCodes"
 FROM drug d
 LEFT JOIN drug_ingredient i USING (item_seq)
-WHERE d.permit_status = '정상'
 GROUP BY d.item_seq
 ORDER BY d.item_seq
 """
 
 # 한 약의 M코드 둘이 같은 D코드로 이어질 수 있어 약·D코드로 묶고 M코드는 배열로 모은다.
 # 같은 성분 중복을 볼 때 D코드로 이미 비교된 M코드를 M코드 쪽에서 다시 세지 않으려고 M코드를 남긴다.
-# Drug 노드가 없는 약(정상 아님)의 행은 MATCH에서 조용히 빠지므로 여기서 같은 조건으로 거른다
 CONTAINS_SQL = """
 SELECT i.item_seq AS "itemSeq",
        m.ingredient_code AS "ingredientCode",
        array_agg(DISTINCT i.mtral_code ORDER BY i.mtral_code) AS "mtralCodes"
 FROM drug_ingredient i
 JOIN dur_ingredient_map m USING (mtral_code)
-JOIN drug d USING (item_seq)
-WHERE d.permit_status = '정상'
 GROUP BY i.item_seq, m.ingredient_code
 ORDER BY "itemSeq", "ingredientCode"
 """
@@ -166,10 +165,11 @@ MERGE (d:Drug {itemSeq: row.itemSeq})
 SET d.itemName = row.itemName,
     d.etcOtc = row.etcOtc,
     d.atcCode = row.atcCode,
+    d.permitStatus = row.permitStatus,
     d.mtralCodes = row.mtralCodes
 """
 
-# 허가 상태가 '정상'에서 바뀐 약(취하·유효기간만료 등)은 그래프에서 지운다
+# drug 테이블에서 빠진 약만 지운다. 허가 상태가 바뀐 약은 DRUG_QUERY가 permitStatus를 갱신한다
 DELETE_STALE_DRUGS_QUERY = """
 MATCH (d:Drug)
 WHERE NOT d.itemSeq IN $itemSeqs
