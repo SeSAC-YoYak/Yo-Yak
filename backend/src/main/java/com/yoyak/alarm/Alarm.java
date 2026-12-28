@@ -105,6 +105,22 @@ public class Alarm {
         return guardian(AlarmType.GUARDIAN_MISSED, doseSlot, guardian, guardianLink, deliverAt);
     }
 
+    // GDN-07 알림 한 번 더: 받는 사람은 복약자(회차 주인), 보낸 사람은 보호자. alarm CHECK: NUDGE면 sender 필수
+    public static Alarm nudge(DoseSlot doseSlot, DeviceUser guardian,
+                              GuardianLink guardianLink, OffsetDateTime deliverAt) {
+        if (!guardianLink.isConnected()) {
+            throw new IllegalArgumentException("연결이 해제된 보호자는 알림을 보낼 수 없습니다: " + guardianLink.getId());
+        }
+        Alarm alarm = new Alarm();
+        alarm.receiver = doseSlot.getDeviceUser();
+        alarm.sender = Objects.requireNonNull(guardian);
+        alarm.doseSlot = doseSlot;
+        alarm.guardianLink = guardianLink;
+        alarm.alarmType = AlarmType.NUDGE;
+        alarm.deliverAt = deliverAt;
+        return alarm;
+    }
+
     // 받는 사람은 보호자. alarm CHECK: DOSE가 아니면 guardian_link_id 필수, NUDGE가 아니면 sender 없음
     private static Alarm guardian(AlarmType alarmType, DoseSlot doseSlot, DeviceUser guardian,
                                   GuardianLink guardianLink, OffsetDateTime deliverAt) {
@@ -147,6 +163,17 @@ public class Alarm {
         }
         this.response = AlarmResponse.SNOOZE;
         this.respondedAt = Objects.requireNonNull(snoozedAt);
+    }
+
+    public void take(OffsetDateTime takenAt) {
+        if (isForGuardian()) {
+            throw new IllegalStateException("보호자 알림에는 복용 응답을 남길 수 없습니다: " + id);
+        }
+        if (isResponded()) {
+            return;
+        }
+        this.response = AlarmResponse.TAKE;
+        this.respondedAt = Objects.requireNonNull(takenAt);
     }
 
 }

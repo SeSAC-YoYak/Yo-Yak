@@ -1,4 +1,4 @@
--- 의약품(1~6)·DUR 성분정보(7~12) 적재 결과 확인
+-- 의약품(1~6)·DUR 성분정보(7~12)·일반의약품 용법 범위(13) 적재 결과 확인
 -- 실행: psql -d yoyak -f data/load/verify.sql
 --       (docker) docker exec -i yoyak-postgres psql -U yoyak -d yoyak < data/load/verify.sql
 -- 기대값은 의약품 2026-12-14, DUR 2026-12-15 수집분 기준. 공공데이터가 갱신되면 조금씩 달라질 수 있다.
@@ -185,10 +185,10 @@ WHERE i.item_seq = '202106092';
 \echo '== 7. DUR 테이블 건수 =='
 -- 원본 7종 4,962행 → 삭제 표시 249행 제외(R1) → 같은 규칙 10행 합침(R2) → dur_rule 4,703
 -- dur_ingredient: 규칙 양쪽(병용금기 상대 포함)에 나온 D코드 전부(R8)
--- dur_ingredient_map: 단일제 행의 M코드만(R6·R7)
+-- dur_ingredient_map: 단일제 행의 M코드(R6·R7) 2,227 + 보완 연결 CSV의 AUTO·APPROVED 행(#102, 12/24 398)
 SELECT 'dur_ingredient' AS table_name, count(*) AS cnt, count(*) BETWEEN 1450 AND 1500 AS ok FROM dur_ingredient
 UNION ALL
-SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2150 AND 2300 FROM dur_ingredient_map
+SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2300 AND 2700 FROM dur_ingredient_map
 UNION ALL
 SELECT 'dur_rule', count(*), count(*) BETWEEN 4600 AND 4800 FROM dur_rule;
 
@@ -243,8 +243,8 @@ FROM dur_ingredient i
 WHERE NOT EXISTS (SELECT 1 FROM dur_rule r WHERE i.ingredient_code IN (r.ingredient_code, r.partner_ingredient_code))
 UNION ALL
 -- 매핑 없는 D코드 320 = 단일제 행이 없음 70 (R6) + 단일제 행에 A·C·I 코드만 있음 250 (R7).
--- 이 성분의 규칙은 제품과 이어지지 않는다. 크게 늘면 매핑 규칙을 다시 본다
-SELECT '제품 매핑 없는 D코드', count(*), count(*) < 350
+-- 그중 190개는 보완 연결 CSV로 이어져 130 (#102, 12/24). 검수하면 더 줄어든다. 320으로 돌아가면 CSV가 적재되지 않은 것
+SELECT '제품 매핑 없는 D코드', count(*), count(*) < 250
 FROM dur_ingredient i
 WHERE NOT EXISTS (SELECT 1 FROM dur_ingredient_map m WHERE m.ingredient_code = i.ingredient_code)
 UNION ALL
@@ -257,11 +257,11 @@ JOIN dur_rule b ON b.rule_type = 'CONTRAINDICATION'
                AND b.partner_ingredient_code = a.ingredient_code
 WHERE a.rule_type = 'CONTRAINDICATION';
 
-\echo '== 10. DUR ↔ 의약품 연결 (12/15: D코드 892개 → 의약품 26,850개, 63%) =='
+\echo '== 10. DUR ↔ 의약품 연결 (12/24: D코드 1,098개 → 의약품 29,778개, 70%) =='
 SELECT count(DISTINCT m.ingredient_code) AS linked_dur_ingredients,
        count(DISTINCT di.item_seq) AS linked_drugs,
        round(100.0 * count(DISTINCT di.item_seq) / (SELECT count(*) FROM drug), 1) AS pct,
-       count(DISTINCT di.item_seq) BETWEEN 25000 AND 28500 AS ok
+       count(DISTINCT di.item_seq) BETWEEN 26900 AND 30000 AS ok
 FROM dur_ingredient_map m
 JOIN drug_ingredient di USING (mtral_code);
 
@@ -302,3 +302,31 @@ JOIN dur_ingredient_map m USING (mtral_code)
 JOIN dur_rule r ON m.ingredient_code IN (r.ingredient_code, r.partner_ingredient_code)
 GROUP BY s.norm, r.rule_type
 ORDER BY s.norm, r.rule_type;
+
+\echo '== 13. 일반의약품 용법 범위 drug_dosage_limit (load_dosage_limit.py, 12/24) =='
+-- 12/24 적재 기준: 약 3,640개, 행 4,827 (CALCULATED 4,278 / EASY_DOC 470 / UD_DOC 79)
+SELECT limit_source, count(*) AS cnt, count(DISTINCT item_seq) AS drugs
+FROM drug_dosage_limit GROUP BY limit_source ORDER BY limit_source;
+
+-- 정상 일반의약품에만 있고, 1회 최대량이 하루 최대를 넘지 않고, 근거 원문이 있어야 한다
+SELECT count(*) > 0 AND count(*) FILTER (
+           WHERE d.etc_otc <> 'OTC' OR d.permit_status IS DISTINCT FROM '정상'
+              OR l.dose_min <= 0 OR l.freq_min < 1 OR l.dose_max > l.daily_max
+              OR l.daily_max_unit IS DISTINCT FROM l.dose_unit OR l.source_text IS NULL
+       ) = 0 AS ok
+FROM drug_dosage_limit l JOIN drug d USING (item_seq);
+
+-- 한 약 안에서 나이가 겹치면 안 된다. age_from·age_to가 둘 다 NULL이면 성인 기준
+SELECT count(*) AS overlap_cnt, count(*) = 0 AS ok
+FROM drug_dosage_limit a JOIN drug_dosage_limit b ON a.item_seq = b.item_seq AND a.id < b.id
+WHERE int4range(coalesce(a.age_from, 19), a.age_to, '[]') && int4range(coalesce(b.age_from, 19), b.age_to, '[]');
+
+-- 시드 일반의약품 2개: 베아제정 1정·3회·하루 3정, 타이레놀정 1~2정·3~4회·하루 8정(용법 글에 적힌 값)
+SELECT s.norm, l.dose_min, l.dose_max, l.dose_unit, l.freq_min, l.freq_max, l.daily_max, l.limit_source,
+       (l.dose_max, l.freq_max, l.daily_max) IS NOT DISTINCT FROM (s.dose_max, s.freq_max, s.daily_max) AS ok
+FROM (VALUES
+    ('198700405', '베아제정', 1::numeric, 3::smallint, 3::numeric),
+    ('202106092', '타이레놀정500mg', 2::numeric, 4::smallint, 8::numeric)
+) AS s(item_seq, norm, dose_max, freq_max, daily_max)
+LEFT JOIN drug_dosage_limit l USING (item_seq)
+ORDER BY s.item_seq;

@@ -260,7 +260,7 @@ public class GuardianDashboardService {
     }
 
     // 예: "1회 1정 · 하루 3번", 필요할 때만 먹는 약은 "1회 1정 · 필요할 때"
-    static String doseText(MedicationRow medication) {
+    public static String doseText(MedicationRow medication) {
         String perDose = "1회 " + medication.doseAmount().stripTrailingZeros().toPlainString() + medication.doseUnit();
         if (medication.durationType() == DurationType.AS_NEEDED) {
             return perDose + " · 필요할 때";

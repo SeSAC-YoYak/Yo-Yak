@@ -50,6 +50,7 @@ from tests.chat_fake import (
     make_deps,
     make_request,
     make_source,
+    make_symptom_deps,
 )
 
 GRAPH = build_chat_graph()
@@ -224,18 +225,18 @@ async def test_action_without_target_asks_again() -> None:
 @pytest.mark.asyncio
 async def test_symptom_question_searches_otc_efficacy_and_answers_with_source() -> None:
     searcher = FakeSearcher([SYMPTOM_EVIDENCE])
-    deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
-        document_searcher=searcher,
-    )
-    state = await run(make_request(Topic.SYMPTOM, "머리가 아프고 열이 나요"), deps)
+    deps = make_symptom_deps(document_searcher=searcher)
+    state = await run(make_request(Topic.SYMPTOM, "머리가 너무 아픈데"), deps)
 
     (sub_question,) = searcher.calls
     assert sub_question.route == RetrievalRoute.DOCUMENT_SEARCH
     assert sub_question.search_type == "SYMPTOM"
     assert sub_question.etc_otc == "OTC"
     assert state["response_type"] == ResponseType.ANSWER
-    assert state["content"] == f"{SYMPTOM_EVIDENCE.text} {CLOSING_NOTICE}"
+    assert state["content"] == (
+        "아세트아미노펜 성분이 든 일반의약품은 허가된 효능에 '두통' 표시가 있어요. "
+        f"{CLOSING_NOTICE}"
+    )
     # 정책정의서 4번: 증상 문의는 제품명을 보내지 않는다
     assert state["sources"] == [
         SYMPTOM_EVIDENCE.source.model_copy(update={"item_name": None})
@@ -259,11 +260,7 @@ async def test_no_evidence_skips_answer_generation() -> None:
 
 @pytest.mark.asyncio
 async def test_unsupported_answer_becomes_no_evidence() -> None:
-    deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
-        document_searcher=FakeSearcher([SYMPTOM_EVIDENCE]),
-        answer_writer=FakeWriter("근거에 없는 내용이에요."),
-    )
+    deps = make_symptom_deps(answer_writer=FakeWriter("근거에 없는 내용이에요."))
     state = await run(make_request(Topic.SYMPTOM, "머리 아파"), deps)
 
     assert state["response_type"] == ResponseType.NO_EVIDENCE

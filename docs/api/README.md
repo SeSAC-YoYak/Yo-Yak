@@ -148,7 +148,7 @@
 
 | API ID | Method | URL | 기능 | 인증 | 담당 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [SUP-01](SUP-01.md) | POST | `/ai/v1/supplements/check` | 영양제 탭 확인 | 서버 간 | 한수민 | 시작전 |
+| [SUP-01](SUP-01.md) | POST | `/ai/v1/supplements/check` | 영양제 탭 확인 | 서버 간 | 유지수 | 시작전 |
 
 ## 오늘
 

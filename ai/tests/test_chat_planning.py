@@ -106,12 +106,13 @@ async def test_planner_output_outside_policy_is_dropped() -> None:
         alcohol_caution_finder=alcohol,
         query_planner=planner,
     )
-    await run(make_request(Topic.SYMPTOM, "어지러운데 뭐 먹어?"), deps)
+    await run(make_request(Topic.SYMPTOM, "머리가 아픈데 뭐 먹어?"), deps)
 
     assert alcohol.calls == []
+    # 먹는 약으로 좁혀지지 않은 검색은 버리고, 매핑표로 만든 효능 검색만 남는다
     (q,) = searcher.calls
     assert q.item_seqs == ()
-    assert q.sections == ("부작용",)
+    assert q.sections == ("효능",)
     assert q.etc_otc == "OTC"
 
 

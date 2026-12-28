@@ -62,7 +62,7 @@ public class AiServerClient {
         this.recognitionClient = createRestClient(RECOGNITION_READ_TIMEOUT);
     }
 
-    private RestClient createRestClient(Duration readTimeout) {
+    public RestClient createRestClient(Duration readTimeout) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(readTimeout);
 

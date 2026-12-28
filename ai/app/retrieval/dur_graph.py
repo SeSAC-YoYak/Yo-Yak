@@ -1,4 +1,4 @@
-"""DUR 병용금기·같은 성분 그래프 조회 (#50, #51). SAF-01·SAF-02의 CONTRAINDICATION·DUPLICATE_INGREDIENT 판정 재료.
+"""DUR 병용금기·같은 성분 그래프 조회 (#50, #51, #102). SAF-01·SAF-02의 CONTRAINDICATION·DUPLICATE_INGREDIENT 판정 재료.
 
 그래프는 data/load/load_graph.py가 PostgreSQL dur_rule에서 만든다 (data/README.md 'DUR 성분 그래프 적재').
     (:Ingredient {code})-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)
@@ -13,16 +13,18 @@ MIX 조건(selfMix·partnerMix: 그 성분이 이 성분들과 함께 든 복합
 확인하지 못한 약(SAF-01 uncheckedItems)으로 다룬다. 빈 결과만으로는 '금기 없음'과 구분할 수 없기 때문이다.
 
 약 단위 조회 (#51)
-    (:Drug {itemSeq, itemName, mtralCodes})-[:CONTAINS {mtralCodes}]->(:Ingredient)
-    Drug는 허가 상태가 '정상'인 약만 있다. 그래프에 없는 약은 DRUG_NOT_FOUND, 성분 행이 없는 약은
-    NO_INGREDIENT_DATA로 돌려준다 (SAF-01 uncheckedItems.reason).
+    (:Drug {itemSeq, itemName, permitStatus, mtralCodes})-[:CONTAINS {mtralCodes}]->(:Ingredient)
+    Drug는 허가가 끝난 약(취하·유효기간만료 등)도 있다 (#102). 성분은 똑같이 확인하고 허가 상태는
+    permit_statuses로 함께 돌려준다. 등록을 막을지는 부르는 쪽이 정한다 (#86).
+    DB에 없는 약은 DRUG_NOT_FOUND, 성분 행이 없는 약은 NO_INGREDIENT_DATA로 돌려준다 (SAF-01 uncheckedItems.reason).
     같은 성분 중복은 D코드(염·표기 차이까지 묶음)와 D코드로 이어지지 않는 M코드를 둘 다 본다 (12/22 결정).
 """
 
+import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, product
 from typing import Any, Literal
 
 from neo4j import AsyncDriver, Query, Record, RoutingControl
@@ -34,6 +36,13 @@ logger = logging.getLogger(__name__)
 
 # 조회 하나의 최대 실행 시간. 로컬 실측은 수십 ms. 상담 전체 제한(10초) 안에서 다른 확인 시간을 남긴다
 QUERY_TIMEOUT_SECONDS = 3.0
+
+# Neo4j를 켠 직후 첫 조회는 실행 계획을 만드느라 12초쯤 걸렸다 (12/28 로컬, 부하가 높을 때). 3초에 끊으면 계획이 남지 않아
+# 다음 조회도 계속 실패한다. 서버 시작 때 뒤에서 길게 기다려 미리 만들어 둔다
+WARM_UP_TIMEOUT_SECONDS = 60.0
+WARM_UP_RETRY_SECONDS = 10.0
+# 실행 계획은 목록 길이에 따라 따로 만들어진다. 약이 10개를 넘으면 새로 만들어 4~5초가 걸렸다 (12/28 측정)
+WARM_UP_ITEM_COUNTS = (2, 40)
 
 # 요청한 코드 중 그래프에 있는 것. 없는 코드는 확인하지 못한 성분이다
 EXISTING_CODES_QUERY = """
@@ -66,6 +75,7 @@ WITH d, c, i
 ORDER BY i.code
 RETURN d.itemSeq AS itemSeq,
        d.itemName AS itemName,
+       d.permitStatus AS permitStatus,
        d.mtralCodes AS mtralCodes,
        [x IN collect({code: i.code, name: i.nameKr, mtralCodes: c.mtralCodes}) WHERE x.code IS NOT NULL]
            AS ingredients
@@ -167,6 +177,34 @@ async def find_contraindications(
     )
 
 
+async def warm_up_graph(
+    driver: AsyncDriver, retry_seconds: float = WARM_UP_RETRY_SECONDS
+) -> None:
+    """확인 API가 쓰는 조회를 한 번씩 실행해 둔다. Neo4j가 늦게 떠도 될 때까지 다시 시도한다."""
+    while True:
+        try:
+            for query, count in product(
+                (ITEM_INGREDIENTS_QUERY, FIND_ITEM_CONTRAINDICATIONS_QUERY),
+                WARM_UP_ITEM_COUNTS,
+            ):
+                await driver.execute_query(
+                    Query(query, timeout=WARM_UP_TIMEOUT_SECONDS),
+                    # 없는 코드라 결과는 비지만 실행 계획은 똑같이 만들어진다
+                    {"itemSeqs": [f"-{n}" for n in range(count)]},
+                    routing_=RoutingControl.READ,
+                )
+        except (Neo4jError, DriverError, OSError) as exc:
+            logger.warning(
+                "그래프 준비 실패, %.0f초 뒤 다시 시도: type=%s",
+                retry_seconds,
+                type(exc).__name__,
+            )
+            await asyncio.sleep(retry_seconds)
+            continue
+        logger.info("그래프 준비 완료")
+        return
+
+
 async def _read(
     driver: AsyncDriver, query: str, parameters: Mapping[str, list[str]]
 ) -> list[Record]:
@@ -228,6 +266,14 @@ class UncheckedItem:
 
 
 @dataclass(frozen=True)
+class ItemPermitStatus:
+    """약 하나의 허가 상태 (drug.permit_status: 정상 / 유효기간만료 / 취하 등). 원본에 값이 없으면 None."""
+
+    item_seq: str
+    permit_status: str | None
+
+
+@dataclass(frozen=True)
 class ItemContraindication:
     """서로 다른 두 약 사이의 병용금기 규칙 하나.
 
@@ -261,18 +307,26 @@ class DuplicateIngredient:
 
 @dataclass(frozen=True)
 class ItemContraindicationResult:
-    """약 목록의 병용금기 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다."""
+    """약 목록의 병용금기 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다.
+
+    permit_statuses에는 그래프에 있는 약이 모두 들어간다 (성분 행이 없어 unchecked인 약 포함).
+    """
 
     contraindications: tuple[ItemContraindication, ...] = ()
     unchecked: tuple[UncheckedItem, ...] = ()
+    permit_statuses: tuple[ItemPermitStatus, ...] = ()
 
 
 @dataclass(frozen=True)
 class DuplicateIngredientResult:
-    """약 목록의 같은 성분 중복 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다."""
+    """약 목록의 같은 성분 중복 조회 결과. unchecked가 있으면 그 약은 확인하지 못한 것이다.
+
+    permit_statuses에는 그래프에 있는 약이 모두 들어간다 (성분 행이 없어 unchecked인 약 포함).
+    """
 
     duplicates: tuple[DuplicateIngredient, ...] = ()
     unchecked: tuple[UncheckedItem, ...] = ()
+    permit_statuses: tuple[ItemPermitStatus, ...] = ()
 
 
 async def find_contraindications_by_items(
@@ -286,10 +340,12 @@ async def find_contraindications_by_items(
     seqs = sorted(set(item_seqs))
     if len(seqs) < 2:
         return ItemContraindicationResult()
-    items, unchecked = await _load_items(driver, seqs)
+    items, unchecked, permit_statuses = await _load_items(driver, seqs)
     checked = sorted(items)
     if len(checked) < 2:
-        return ItemContraindicationResult(unchecked=unchecked)
+        return ItemContraindicationResult(
+            unchecked=unchecked, permit_statuses=permit_statuses
+        )
     records = await _read(
         driver, FIND_ITEM_CONTRAINDICATIONS_QUERY, {"itemSeqs": checked}
     )
@@ -298,6 +354,7 @@ async def find_contraindications_by_items(
             _to_item_contraindication(record) for record in records
         ),
         unchecked=unchecked,
+        permit_statuses=permit_statuses,
     )
 
 
@@ -311,9 +368,11 @@ async def find_duplicate_ingredients(
     seqs = sorted(set(item_seqs))
     if len(seqs) < 2:
         return DuplicateIngredientResult()
-    items, unchecked = await _load_items(driver, seqs)
+    items, unchecked, permit_statuses = await _load_items(driver, seqs)
     return DuplicateIngredientResult(
-        duplicates=find_duplicates(items.values()), unchecked=unchecked
+        duplicates=find_duplicates(items.values()),
+        unchecked=unchecked,
+        permit_statuses=permit_statuses,
     )
 
 
@@ -348,10 +407,21 @@ def find_duplicates(
 
 async def _load_items(
     driver: AsyncDriver, item_seqs: list[str]
-) -> tuple[dict[str, ItemIngredients], tuple[UncheckedItem, ...]]:
-    """그래프에서 약의 성분 구성을 읽는다. 성분 행이 없는 약은 확인할 수 없어 items에서 뺀다."""
+) -> tuple[
+    dict[str, ItemIngredients],
+    tuple[UncheckedItem, ...],
+    tuple[ItemPermitStatus, ...],
+]:
+    """그래프에서 약의 성분 구성과 허가 상태를 읽는다.
+
+    성분 행이 없는 약은 확인할 수 없어 items에서 빼지만, 허가 상태는 알 수 있어 함께 돌려준다.
+    """
     records = await _read(driver, ITEM_INGREDIENTS_QUERY, {"itemSeqs": item_seqs})
     found = {record["itemSeq"]: _to_item_ingredients(record) for record in records}
+    permit_statuses = tuple(
+        ItemPermitStatus(record["itemSeq"], record["permitStatus"])
+        for record in sorted(records, key=lambda record: record["itemSeq"])
+    )
     unchecked = []
     for seq in item_seqs:
         item = found.get(seq)
@@ -367,7 +437,7 @@ async def _load_items(
             len(unchecked),
             len(item_seqs),
         )
-    return found, tuple(unchecked)
+    return found, tuple(unchecked), permit_statuses
 
 
 def _to_item_ingredients(record: Record) -> ItemIngredients:

@@ -24,6 +24,7 @@ from app.graph.adapters.base import (
     SafetyChecker,
     Verifier,
 )
+from app.graph.adapters.evidence_verifier import LlmVerifier
 from app.graph.adapters.stubs import (
     EmptyAlcoholCautionFinder,
     EmptyDocumentSearcher,
@@ -35,7 +36,6 @@ from app.graph.adapters.stubs import (
     NoActionPlanner,
     NoDrugNameExtractor,
     NoQueryPlanner,
-    SubstringVerifier,
     TopicDefaultIntentClassifier,
 )
 from app.guardrail.input_guard import LlmGuardrail
@@ -60,6 +60,6 @@ class ChatDeps:
         default_factory=EmptyAlcoholCautionFinder
     )
     answer_writer: AnswerWriter = field(default_factory=EvidenceEchoAnswerWriter)
-    verifier: Verifier = field(default_factory=SubstringVerifier)
+    verifier: Verifier = field(default_factory=LlmVerifier)
     action_planner: ActionPlanner = field(default_factory=NoActionPlanner)
     query_planner: QueryPlanner = field(default_factory=NoQueryPlanner)
