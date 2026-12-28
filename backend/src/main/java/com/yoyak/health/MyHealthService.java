@@ -2,6 +2,7 @@ package com.yoyak.health;
 
 import com.yoyak.common.exception.BusinessException;
 import com.yoyak.common.exception.ErrorCode;
+import com.yoyak.config.ClockConfig;
 import com.yoyak.device.DeviceUser;
 import com.yoyak.device.DeviceUserRepository;
 import com.yoyak.guardian.domain.GuardianLinkStatus;
@@ -9,6 +10,7 @@ import com.yoyak.guardian.repository.GuardianLinkRepository;
 import com.yoyak.guardian.repository.GuardianRecordReader;
 import com.yoyak.guardian.service.GuardianDashboardService;
 import com.yoyak.medication.MedicationType;
+import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -94,7 +96,7 @@ public class MyHealthService {
             surgeries(deviceUserId),
             deviceUser.getIsPregnant(),
             deviceUser.getIsLactating(),
-            deviceUser.getHealthCheckedAt(),
+            toKst(deviceUser.getHealthCheckedAt()),
             findGuardian(deviceUserId).map(DeviceUser::getName).orElse(null));
     }
 
@@ -151,5 +153,10 @@ public class MyHealthService {
     private DeviceUser findUser(Long deviceUserId) {
         return deviceUserRepository.findById(deviceUserId)
             .orElseThrow(() -> new BusinessException(ErrorCode.DEVICE_TOKEN_INVALID));
+    }
+
+    // DB에서 읽은 시각은 UTC로 올 수 있다. 화면이 앞 10글자를 날짜로 쓰므로 KST(+09:00)로 맞춘다 (#116 리뷰)
+    private static OffsetDateTime toKst(OffsetDateTime time) {
+        return time == null ? null : time.atZoneSameInstant(ClockConfig.KST).toOffsetDateTime();
     }
 }

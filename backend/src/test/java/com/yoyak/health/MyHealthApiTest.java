@@ -128,6 +128,23 @@ class MyHealthApiTest {
     }
 
     @Test
+    @DisplayName("HLT-01 최근 확인 시각은 한국 시각으로 준다 (오전 9시 전에 저장해도 날짜가 하루 전으로 보이지 않게)")
+    void healthCheckedAtInKst() throws Exception {
+        saveHealth();
+        deviceUserRepository.flush();
+        // 한국 시각 12/28 오전 8시 = UTC 12/27 23시
+        jdbcClient.sql("UPDATE device_user SET health_checked_at = :at WHERE id = :id")
+            .param("at", OffsetDateTime.parse("2026-12-27T23:00:00Z"))
+            .param("id", patient.getId())
+            .update();
+        entityManager.clear();
+
+        mockMvc.perform(get("/api/v1/me/health").header("X-Device-Token", PATIENT_TOKEN))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.healthCheckedAt").value("2026-12-28T08:00:00+09:00"));
+    }
+
+    @Test
     @DisplayName("HLT-02 보낸 목록으로 통째로 바꾸고 최근 확인 시각을 남긴다")
     void updateHealth() throws Exception {
         saveHealth();
