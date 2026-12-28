@@ -93,6 +93,9 @@ class FakeDriver:
     def __init__(self) -> None:
         self.closed = False
 
+    async def execute_query(self, *args: object, **kwargs: object) -> tuple:
+        return [], None, []  # 서버 시작 때 미리 조회 (warm_up_graph)
+
     async def close(self) -> None:
         self.closed = True
 

@@ -5,6 +5,7 @@
 - 규칙 4704: 이트라코나졸(D000762) → 심바스타틴(D000027), 조건 없음
 """
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from app.retrieval.dur_graph import (
     FIND_ITEM_CONTRAINDICATIONS_QUERY,
     ITEM_INGREDIENTS_QUERY,
     QUERY_TIMEOUT_SECONDS,
+    WARM_UP_ITEM_COUNTS,
     DuplicateIngredient,
     IngredientLink,
     ItemIngredients,
@@ -24,6 +26,7 @@ from app.retrieval.dur_graph import (
     find_contraindications_by_items,
     find_duplicate_ingredients,
     find_duplicates,
+    warm_up_graph,
 )
 
 
@@ -346,3 +349,24 @@ async def test_duplicate_lookup_reports_permit_status() -> None:
         ItemPermitStatus("900000001", "취하"),
         ItemPermitStatus("900000002", "정상"),
     )
+
+
+# --- 서버 시작 때 미리 조회 (#86) ---
+def test_warm_up_runs_item_queries_and_retries_until_neo4j_is_ready() -> None:
+    class LateDriver(FakeDriver):
+        async def execute_query(
+            self, query: Query, parameters: dict, **kwargs: Any
+        ) -> tuple:
+            self.error = None if self.calls else ServiceUnavailable("secret")
+            return await super().execute_query(query, parameters, **kwargs)
+
+    driver = LateDriver()
+    asyncio.run(warm_up_graph(driver, retry_seconds=0))  # type: ignore[arg-type]
+    assert driver.queries == [
+        ITEM_INGREDIENTS_QUERY,  # 연결 실패
+        *[ITEM_INGREDIENTS_QUERY] * 2,
+        *[FIND_ITEM_CONTRAINDICATIONS_QUERY] * 2,
+    ]
+    counts = [len(c["parameters"]["itemSeqs"]) for c in driver.calls[1:]]
+    assert counts == [*WARM_UP_ITEM_COUNTS] * 2
+    assert all(c["query"].timeout > QUERY_TIMEOUT_SECONDS for c in driver.calls)
