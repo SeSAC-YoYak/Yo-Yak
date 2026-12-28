@@ -38,6 +38,11 @@ def test_every_expression_in_table_finds_its_own_symptom() -> None:
         ("손발이 저려", ["수족저림"]),
         # 먹고 있는 약 이름은 증상이 아니다
         ("감기약 먹는 중인데 두통약 뭐 있어?", ["두통"]),
+        # '안 나'(기침은 안 나)와 달리 낫지 않는다는 말은 증상이 있는 것이다
+        ("두통이 안 나아", ["두통"]),
+        ("기침이 안 나았어요", ["기침"]),
+        ("감기가 안 나으면 어떡해", ["감기"]),
+        ("두통이 없어지지 않아", ["두통"]),
     ],
 )
 def test_finds_symptoms_in_spoken_sentences(text: str, expected: list[str]) -> None:
@@ -55,6 +60,8 @@ def test_finds_symptoms_in_spoken_sentences(text: str, expected: list[str]) -> N
         "이 약 때문에 아파",  # '이(치아) 아파'가 아니다
         "구멍 난 봉투에 있던 약",  # '멍'이 아니다
         "머리가 멍해",
+        "콧물은 안 나와",
+        "두통은 없어졌어",
     ],
 )
 def test_does_not_find_symptom(text: str) -> None:
