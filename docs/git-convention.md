@@ -619,7 +619,7 @@ public class MedicationController {
 
 ### 4.3 AI 코드 규칙
 
-- **OpenAI 호출은 `clients/`의 공통 모듈로만 한다.** 다른 곳에서 직접 호출하지 않는다. 상담 질문의 마스킹은 정책정의서 4번대로 메인 서버가 AI 서버로 보내기 전에 한다 (12/11 확인).
+- **OpenAI 호출은 `clients/`의 공통 모듈로만 한다.** 다른 곳에서 직접 호출하지 않는다. 상담 질문의 마스킹은 정책정의서 4번대로 AI 서버가 OpenAI를 부르기 전에 한다 (12/28 확인).
 - 프롬프트는 코드 안 문자열이 아니라 `prompts/` 파일로 관리하고, 바꾸면 PR의 "AI 변경 사항"에 적는다.
 - 이미지 인식 결과는 Structured Outputs의 Pydantic 모델로 받는다. 약봉투 인식 모델에는 환자 이름 칸을 두지 않고, 저장 전에 응답 텍스트에 마스킹을 다시 적용한다. 사진은 메모리에서만 다루고 파일·S3·임시 폴더에 쓰지 않는다.
 - LangGraph 노드 이름은 동사로 시작한다. 예: `classify_intent`, `check_danger_symptom`, `verify_evidence`.
