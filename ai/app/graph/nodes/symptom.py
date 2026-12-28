@@ -6,6 +6,7 @@ SAF-01로 알레르기·병용금기 성분을 빼고 성분명만 안내한다 
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any
@@ -18,6 +19,7 @@ from app.graph.nodes.answer import NO_EVIDENCE_UPDATE, current_item_seqs
 from app.graph.state import ChatState, Evidence, Symptom
 from app.graph.symptom_match import find_efficacy_terms, find_symptoms
 from app.schemas.chat import Card, CardType, ChatRequest, MedicationType, Source
+from app.services.drug_search_service import EXPORT_ONLY_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +43,11 @@ CAUTION_ONLY_WARNINGS = frozenset(
     {"DUPLICATE_INGREDIENT", "DISEASE", "ELDERLY", "LACTATION"}
 )
 
-# [임시] SAF-01로 확인할 성분 조합 수와 안내할 수. 상담 10초 안에 끝내고 2~4문장으로 답하려는 값
-MAX_CHECKED_CANDIDATES = 6
+# [임시] 안내할 성분 조합 수(2~4문장으로 답하려는 값)와 SAF-01로 확인할 수(상담 10초 안에 끝내려는 값).
+# 통과한 성분이 모자라면 다음 후보를 이어서 확인한다. 한 번에 부르는 수는 DB 연결 풀 최대값(5)에 맞춘다
 MAX_SHOWN_CANDIDATES = 3
+CHECK_BATCH_SIZE = 5
+MAX_CHECKED_CANDIDATES = 15
 
 
 @dataclass(frozen=True)
@@ -81,12 +85,18 @@ def pick_candidates(
     ingredients: dict[str, list[IngredientAmount]],
     symptoms: list[Symptom],
 ) -> list[SymptomCandidate]:
-    """효능에 그 증상이 적힌 약만 성분 구성별로 하나씩 남긴다. 성분을 모르는 약은 뺀다"""
-    found: dict[frozenset[str], SymptomCandidate] = {}
+    """효능에 그 증상이 적힌 약만 성분 구성별로 하나씩, 검색 순위대로 남긴다
+
+    성분을 모르는 약과 국내에서 팔지 않는 수출용은 뺀다
+    """
+    # 이름이 같은데 코드가 다른 성분이 있어 코드 구성과 이름 구성을 모두 본다
+    seen: set[frozenset[str]] = set()
     ranked: dict[Symptom, list[SymptomCandidate]] = {s: [] for s in symptoms}
     for item in evidence:
         source = item.source
         if source is None or not ingredients.get(source.item_seq or ""):
+            continue
+        if re.search(EXPORT_ONLY_PATTERN, source.item_name or ""):
             continue
         written = find_efficacy_terms(item.text)
         matched = {
@@ -94,24 +104,23 @@ def pick_candidates(
             for symptom in symptoms
             if written.intersection(symptom)
         }
-        composition = frozenset(i.ingredient_code for i in ingredients[source.item_seq])
-        if not matched or composition in found:
+        codes = frozenset(i.ingredient_code for i in ingredients[source.item_seq])
+        names = frozenset(i.ingredient_name for i in ingredients[source.item_seq])
+        if not matched or codes in seen or names in seen:
             continue
+        seen |= {codes, names}
         candidate = SymptomCandidate(
             item_seq=source.item_seq,
             # 같은 성분이 여러 줄로 와도 이름은 한 번만 쓴다
             ingredients=tuple(
-                {i.ingredient_code: i for i in ingredients[source.item_seq]}.values()
+                {i.ingredient_name: i for i in ingredients[source.item_seq]}.values()
             ),
             efficacies=tuple(matched.values()),
             source=source,
         )
-        found[composition] = candidate
         for symptom in matched:
             ranked[symptom].append(candidate)
-    # 성분이 적은 약부터. 증상이 여럿이면 한 증상이 자리를 다 차지하지 않게 번갈아 고른다
-    for candidates in ranked.values():
-        candidates.sort(key=lambda c: len(c.ingredients))
+    # 증상이 여럿이면 한 증상이 자리를 다 차지하지 않게 번갈아 고른다
     mixed = [c for group in zip_longest(*ranked.values()) for c in group if c]
     return list({c.item_seq: c for c in mixed}.values())[:MAX_CHECKED_CANDIDATES]
 
@@ -202,19 +211,24 @@ async def filter_symptom_ingredients(
     )
     ingredients = await deps.ingredient_finder.find(item_seqs) if item_seqs else {}
     candidates = pick_candidates(products, ingredients, state["symptoms"])
-    outcomes = await asyncio.gather(*(_check(c, request, deps) for c in candidates))
-    passed = [
-        (candidate, cautions)
-        for candidate, outcome in zip(candidates, outcomes, strict=True)
-        if (cautions := find_cautions(candidate, outcome)) is not None
-    ]
+    passed: list[tuple[SymptomCandidate, list[str]]] = []
+    checked_count = 0
+    while checked_count < len(candidates) and len(passed) < MAX_SHOWN_CANDIDATES:
+        batch = candidates[checked_count : checked_count + CHECK_BATCH_SIZE]
+        outcomes = await asyncio.gather(*(_check(c, request, deps) for c in batch))
+        passed += [
+            (candidate, cautions)
+            for candidate, outcome in zip(batch, outcomes, strict=True)
+            if (cautions := find_cautions(candidate, outcome)) is not None
+        ]
+        checked_count += len(batch)
     logger.info(
         "증상 성분 거르기: sessionId=%s, productCount=%d, candidateCount=%d, "
         "excludedCount=%d",
         request.session_id,
         len(item_seqs),
-        len(candidates),
-        len(candidates) - len(passed),
+        checked_count,
+        checked_count - len(passed),
     )
     shown = passed[:MAX_SHOWN_CANDIDATES]
     if not shown:

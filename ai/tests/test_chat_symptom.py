@@ -1,5 +1,6 @@
 """증상 문의: 찾은 일반의약품에서 알레르기·병용금기 성분을 빼고 성분명만 안내하는지 본다."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
 from app.graph.messages import CLOSING_NOTICE, NO_EVIDENCE_REPLY, VISIT_CLINIC_NOTICE
 from app.graph.nodes.symptom import (
+    CHECK_BATCH_SIZE,
     MAX_CHECKED_CANDIDATES,
     MAX_SHOWN_CANDIDATES,
     SYMPTOM_CHECKS,
@@ -207,9 +209,7 @@ async def test_only_products_with_the_symptom_in_efficacy_are_used() -> None:
 
 
 @pytest.mark.asyncio
-async def test_same_composition_is_checked_once_and_single_ingredient_comes_first() -> (
-    None
-):
+async def test_same_composition_is_checked_once_in_search_order() -> None:
     checker = CheckerByDrug()
 
     state = await ask(
@@ -219,8 +219,8 @@ async def test_same_composition_is_checked_once_and_single_ingredient_comes_firs
     )
 
     assert [candidate for _, candidate, _ in checker.calls] == [
-        [TYLENOL_LIKE],
         [COMBINED],
+        [TYLENOL_LIKE],
     ]
     # 복합제는 성분을 떼어 놓지 않고 함께 든 약으로 안내한다
     assert (
@@ -229,19 +229,89 @@ async def test_same_composition_is_checked_once_and_single_ingredient_comes_firs
 
 
 @pytest.mark.asyncio
-async def test_candidates_are_limited() -> None:
-    item_seqs = [f"2000001{i:02d}" for i in range(MAX_CHECKED_CANDIDATES + 4)]
+async def test_same_ingredient_name_with_other_code_is_shown_once() -> None:
     finder = FakeIngredientFinder(
+        {
+            TYLENOL_LIKE: [make_ingredient("M1", "포비돈요오드")],
+            IBUPROFEN_LIKE: [make_ingredient("M9", "포비돈요오드")],
+        }
+    )
+    checker = CheckerByDrug()
+
+    await ask(
+        deps_with(
+            [efficacy(TYLENOL_LIKE), efficacy(IBUPROFEN_LIKE)],
+            checker,
+            ingredient_finder=finder,
+        )
+    )
+
+    assert [candidate for _, candidate, _ in checker.calls] == [[TYLENOL_LIKE]]
+
+
+@pytest.mark.asyncio
+async def test_export_only_product_is_not_used() -> None:
+    export_only = replace(
+        efficacy(IBUPROFEN_LIKE),
+        source=make_source(IBUPROFEN_LIKE).model_copy(
+            update={"item_name": "○○정(수출용)"}
+        ),
+    )
+    checker = CheckerByDrug()
+
+    await ask(deps_with([export_only, efficacy(TYLENOL_LIKE)], checker))
+
+    assert [candidate for _, candidate, _ in checker.calls] == [[TYLENOL_LIKE]]
+
+
+def many_products(count: int) -> tuple[list[str], FakeIngredientFinder]:
+    """성분이 모두 다른 약 여러 개"""
+    item_seqs = [f"2000001{i:02d}" for i in range(count)]
+    return item_seqs, FakeIngredientFinder(
         {s: [make_ingredient(f"X{s}", f"성분{s}")] for s in item_seqs}
     )
+
+
+@pytest.mark.asyncio
+async def test_check_stops_when_enough_ingredients_passed() -> None:
+    item_seqs, finder = many_products(MAX_CHECKED_CANDIDATES)
     checker = CheckerByDrug()
 
     state = await ask(
         deps_with([efficacy(s) for s in item_seqs], checker, ingredient_finder=finder)
     )
 
-    assert len(checker.calls) == MAX_CHECKED_CANDIDATES
+    assert len(checker.calls) == CHECK_BATCH_SIZE
     assert len(state["evidence"]) == MAX_SHOWN_CANDIDATES
+
+
+@pytest.mark.asyncio
+async def test_next_candidates_are_checked_when_first_ones_are_unchecked() -> None:
+    item_seqs, finder = many_products(MAX_CHECKED_CANDIDATES)
+    checker = CheckerByDrug(unchecked=frozenset(item_seqs[:CHECK_BATCH_SIZE]))
+
+    state = await ask(
+        deps_with([efficacy(s) for s in item_seqs], checker, ingredient_finder=finder)
+    )
+
+    assert len(checker.calls) == CHECK_BATCH_SIZE * 2
+    assert [e.evidence_id for e in state["evidence"]] == [
+        f"ING:{s}"
+        for s in item_seqs[CHECK_BATCH_SIZE : CHECK_BATCH_SIZE + MAX_SHOWN_CANDIDATES]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_candidates_are_limited() -> None:
+    item_seqs, finder = many_products(MAX_CHECKED_CANDIDATES + 4)
+    checker = CheckerByDrug(unchecked=frozenset(item_seqs))
+
+    state = await ask(
+        deps_with([efficacy(s) for s in item_seqs], checker, ingredient_finder=finder)
+    )
+
+    assert len(checker.calls) == MAX_CHECKED_CANDIDATES
+    assert state["response_type"] == ResponseType.NO_EVIDENCE
 
 
 @pytest.mark.asyncio
@@ -261,6 +331,7 @@ async def test_two_symptoms_are_searched_apart_and_take_turns() -> None:
     )
 
     assert [q.text.split()[0] for q in searcher.calls] == ["두통", "콧물"]
+    assert searcher.calls[1].fallback_texts == ("콧물", "재채기")
     assert [candidate for _, candidate, _ in checker.calls] == [
         [TYLENOL_LIKE],
         [IBUPROFEN_LIKE],
