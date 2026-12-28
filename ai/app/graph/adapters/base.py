@@ -148,7 +148,7 @@ class DosageLimit:
     dose_max: float | None = None  # applied.doseMax: 1회 최대량
     daily_max: float | None = None  # applied.dailyMax
     daily_max_unit: str | None = None
-    limit_source: str | None = None  # DUR_CAPACITY / UD_DOC / CALCULATED
+    limit_source: str | None = None  # DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC
     ingredient_daily_max: tuple[IngredientDailyMax, ...] = ()
 
 
