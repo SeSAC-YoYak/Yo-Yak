@@ -352,7 +352,7 @@ def _merge_ages(ages: list[tuple[int | None, int | None]]) -> tuple[int | None, 
     return age_from, age_to
 
 
-def _to_decimal(value: Fraction) -> Decimal:
+def to_decimal(value: Fraction) -> Decimal:
     return (Decimal(value.numerator) / Decimal(value.denominator)).quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
@@ -411,7 +411,7 @@ def _to_limits(blocks: list[_Block], source_text: str) -> tuple[DosageLimit, ...
             raise UnreadableUsage("성분량과 개수의 범위가 맞지 않음")
         freq_min, freq_max = shared or _only(block.frequencies, "하루 횟수가")
         # 2/3포는 0.67로 저장된다. 0.67 × 3 = 2.01이 하루 최대 2.00을 넘지 않게 큰 쪽을 쓴다
-        daily, source = max(high, Fraction(_to_decimal(high))) * freq_max, CALCULATED
+        daily, source = max(high, Fraction(to_decimal(high))) * freq_max, CALCULATED
         if block.caps:
             daily, cap_unit = _only(block.caps, "하루 최대가")
             source = UD_DOC
@@ -420,15 +420,15 @@ def _to_limits(blocks: list[_Block], source_text: str) -> tuple[DosageLimit, ...
             if daily < high:
                 raise UnreadableUsage("하루 최대가 1회량보다 적음")
         limits.append(DosageLimit(
-            age_from, age_to, _to_decimal(low), _to_decimal(high), unit, freq_min, freq_max,
-            _to_decimal(daily), unit, source, source_text,
+            age_from, age_to, to_decimal(low), to_decimal(high), unit, freq_min, freq_max,
+            to_decimal(daily), unit, source, source_text,
         ))
     if not limits:
         raise UnreadableUsage("만 나이로 나타낼 수 없음")
-    return _without_overlap(limits)
+    return without_overlap(limits)
 
 
-def _without_overlap(limits: list[DosageLimit]) -> tuple[DosageLimit, ...]:
+def without_overlap(limits: list[DosageLimit]) -> tuple[DosageLimit, ...]:
     """나이가 겹치지 않게 한다. '3~12세'와 '12세 이상'은 12세를 뒤쪽에 넣는다. 그 밖에 겹치면 읽지 못한 것으로 한다."""
     adults = [limit for limit in limits if limit.age_from is None]
     numbered = sorted((limit for limit in limits if limit.age_from is not None), key=lambda limit: limit.age_from)

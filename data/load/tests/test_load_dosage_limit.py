@@ -48,9 +48,9 @@ def test_unit_matches_name(name: str, unit: str, expected: bool) -> None:
 
 def test_build_rows() -> None:
     rows, skipped = build_rows([
-        ("1", "가정", "성인 1회 2정, 1일 3회\n8~14세 1회 1정, 1일 3회", None),
-        ("2", "나연고", "1일 수회 적당량을 환부에 바른다.", None),
-        ("3", "다캡슐", "성인 1회 1정, 1일 3회", None),
+        ("1", "가정", "성인 1회 2정, 1일 3회\n8~14세 1회 1정, 1일 3회", None, None),
+        ("2", "나연고", "1일 수회 적당량을 환부에 바른다.", None, None),
+        ("3", "다캡슐", "성인 1회 1정, 1일 3회", None, None),
     ])
     assert [row[:3] for row in rows] == [("1", None, None), ("1", 8, 14)]
     assert skipped == {"모르는 말": 1, "제품명의 제형과 단위가 다름": 1}
