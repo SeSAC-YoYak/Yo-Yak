@@ -57,16 +57,24 @@ def warning(warning_type: str, message: str = "확인이 필요해요.") -> dict
     return {"warningType": warning_type, "title": "주의", "message": message}
 
 
+def notice(notice_type: str, message: str = "확인하지 못했어요.") -> dict[str, Any]:
+    return {"noticeType": notice_type, "message": message}
+
+
 class CheckerByDrug:
-    """후보 약마다 돌려줄 SAF-01 경고를 정해 둔다. unchecked에 든 약은 확인하지 못한 약"""
+    """후보 약마다 돌려줄 SAF-01 경고·안내를 정해 둔다. unchecked에 든 약은 확인하지 못한 약"""
 
     def __init__(
         self,
         warnings: dict[str, list[dict[str, Any]]] | None = None,
         unchecked: frozenset[str] = frozenset(),
+        notices: dict[str, list[dict[str, Any]]] | None = None,
+        unchecked_checks: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.warnings = warnings or {}
         self.unchecked = unchecked
+        self.notices = notices or {}
+        self.unchecked_checks = unchecked_checks or {}
         self.calls: list[tuple[list[str], list[str], list[str]]] = []
 
     async def check(
@@ -83,6 +91,12 @@ class CheckerByDrug:
             ),
             checked_item_seqs=tuple(
                 s for s in candidate_item_seqs if s not in self.unchecked
+            ),
+            notices=tuple(
+                n for s in candidate_item_seqs for n in self.notices.get(s, [])
+            ),
+            unchecked_checks=tuple(
+                c for s in candidate_item_seqs for c in self.unchecked_checks.get(s, ())
             ),
         )
 
@@ -161,6 +175,59 @@ async def test_caution_is_shown_with_the_ingredient(warning_type: str) -> None:
     (card,) = state["cards"]
     assert card.card_type == CardType.CHECK_RESULT
     assert card.rows == [{"label": "이부프로펜", "value": message, "level": "WARNING"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "notice_type",
+    [
+        "PARTIALLY_CHECKED",
+        "PERMIT_ENDED",
+        "NEW_TYPE",  # 문서에 없는 종류도 빼는 쪽으로 둔다
+    ],
+)
+async def test_partially_checked_ingredient_is_not_shown(notice_type: str) -> None:
+    checker = CheckerByDrug(notices={IBUPROFEN_LIKE: [notice(notice_type)]})
+
+    state = await ask(
+        deps_with([efficacy(IBUPROFEN_LIKE), efficacy(TYLENOL_LIKE)], checker)
+    )
+
+    assert "이부프로펜" not in state["content"]
+    assert [e.evidence_id for e in state["evidence"]] == [f"ING:{TYLENOL_LIKE}"]
+    assert state["cards"] == []
+
+
+@pytest.mark.asyncio
+async def test_unlinked_current_medicine_is_told_with_the_ingredient() -> None:
+    # 먹는 약 때문에 오는 안내라, 빼면 이 사용자는 어떤 증상을 물어도 답을 받지 못한다
+    message = "지금 드시는 약(○○정)과 함께 먹으면 안 되는지 모두 확인하지는 못했어요."
+    checker = CheckerByDrug(
+        notices={TYLENOL_LIKE: [notice("CURRENT_DRUG_PARTIALLY_CHECKED", message)]}
+    )
+
+    state = await ask(deps_with([efficacy(TYLENOL_LIKE)], checker))
+
+    assert message in state["evidence"][0].text
+    assert state["cards"][0].rows == [
+        {"label": "아세트아미노펜", "value": message, "level": "WARNING"}
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("check", ["ALLERGY", "PREGNANCY"])
+async def test_ingredient_is_left_out_when_required_check_was_not_done(
+    check: str,
+) -> None:
+    checker = CheckerByDrug(
+        unchecked_checks={IBUPROFEN_LIKE: (check,), TYLENOL_LIKE: ("AGE",)}
+    )
+
+    state = await ask(
+        deps_with([efficacy(IBUPROFEN_LIKE), efficacy(TYLENOL_LIKE)], checker)
+    )
+
+    assert [e.evidence_id for e in state["evidence"]] == [f"ING:{TYLENOL_LIKE}"]
 
 
 @pytest.mark.asyncio

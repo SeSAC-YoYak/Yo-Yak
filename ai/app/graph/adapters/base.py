@@ -71,6 +71,10 @@ class SafetyCheckOutcome:
     ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
     # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
     checked_item_seqs: tuple[str, ...] = ()
+    # results[].notices 그대로. 경고는 아니지만 다 확인하지 못했다는 안내 등 (12/28 추가)
+    notices: tuple[dict[str, Any], ...] = ()
+    # uncheckedChecks 그대로. 이 사용자에게 필요한데 확인하지 못한 항목
+    unchecked_checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

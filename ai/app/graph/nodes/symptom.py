@@ -42,7 +42,13 @@ SYMPTOM_CHECKS = (
 CAUTION_ONLY_WARNINGS = frozenset(
     {"DUPLICATE_INGREDIENT", "DISEASE", "ELDERLY", "LACTATION"}
 )
-
+# 성분은 안내하고 문장만 붙이는 안내. 지금 먹는 약 때문이라 어느 후보에나 똑같이 온다
+# 이 밖의 안내(PARTIALLY_CHECKED 등)가 있는 약은 앱이 먼저 보여주지 않는다 (#108 리뷰)
+CAUTION_ONLY_NOTICES = frozenset({"CURRENT_DRUG_PARTIALLY_CHECKED"})
+# 경고가 있으면 성분을 빼는 항목. 확인하지 못했으면 '경고 없음'으로 보지 않고 뺀다
+# [임시] SAF-01 1차는 임부 금기를 확인하지 않아, 임신 중이면 안내할 성분이 없다
+# 연령(AGE)은 1차에서 모든 사용자에게 확인하지 못한 항목으로 와서 넣지 않는다
+REQUIRED_CHECKS = frozenset({"CONTRAINDICATION", "ALLERGY", "PREGNANCY"})
 # [임시] 안내할 성분 조합 수(2~4문장으로 답하려는 값)와 SAF-01로 확인할 수(상담 10초 안에 끝내려는 값).
 # 통과한 성분이 모자라면 다음 후보를 이어서 확인한다. 한 번에 부르는 수는 DB 연결 풀 최대값(5)에 맞춘다
 MAX_SHOWN_CANDIDATES = 3
@@ -148,11 +154,14 @@ def find_cautions(
     if candidate.item_seq not in outcome.checked_item_seqs:
         # 확인하지 못한 것을 문제없다고 보지 않는다 (SAF-01 uncheckedItems)
         return None
+    if REQUIRED_CHECKS.intersection(outcome.unchecked_checks):
+        return None
     if any(w.get("warningType") not in CAUTION_ONLY_WARNINGS for w in outcome.warnings):
         return None
-    return list(
-        dict.fromkeys(w["message"] for w in outcome.warnings if w.get("message"))
-    )
+    if any(n.get("noticeType") not in CAUTION_ONLY_NOTICES for n in outcome.notices):
+        return None
+    messages = [m.get("message") for m in (*outcome.warnings, *outcome.notices)]
+    return list(dict.fromkeys(m for m in messages if m))
 
 
 def to_evidence(candidate: SymptomCandidate, cautions: list[str]) -> Evidence:
