@@ -11,6 +11,7 @@ from langgraph.runtime import Runtime
 from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters import evidence_verifier
 from app.graph.adapters.evidence_verifier import (
+    VERIFY_MODEL,
     VERIFY_TIMEOUT_SECONDS,
     LlmVerifier,
     SentenceVerdict,
@@ -113,6 +114,8 @@ async def test_asks_each_sentence_separately_with_drug_names_in_context(
     assert call["schema"] is SentenceVerdict
     assert call["timeout"] == VERIFY_TIMEOUT_SECONDS
     assert call["temperature"] == 0
+    # 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를 받지 않아, 실험한 모델을 직접 넘긴다
+    assert call["model"] == VERIFY_MODEL == "gpt-4o-mini"
     # 근거 원문에 약 이름이 없어도 다른 약 내용을 가려낼 수 있게 출처의 약 이름을 붙인다. 내 기록은 출처가 없다
     assert call["context"] == (
         "[근거]\n"
@@ -147,25 +150,39 @@ async def test_unknown_evidence_id_counts_as_unsupported(use_llm) -> None:
 
 
 @pytest.mark.asyncio
-async def test_failed_sentence_falls_back_to_exact_match_only(use_llm) -> None:
-    # OpenAI가 실패한 문장은 근거 원문에 글자 그대로 있을 때만 남긴다. 다른 문장은 LLM 판단을 쓴다
+async def test_exact_sentence_is_kept_without_asking_llm(use_llm) -> None:
+    # 근거에 글자 그대로 있는 문장은 LLM이 뺄 수 있어서 묻지 않고 남긴다 (#114 리뷰)
     exact = "1일 최대 8정을 초과하여 복용하지 마십시오."
+    judged = "두통이 나타날 수 있어요."
+    fake = use_llm({exact: unsupported(), judged: supported("SRC:202")})
+
+    result = await LlmVerifier().verify(
+        f"{exact} {judged}", [DOSAGE, SIDE_EFFECT], None
+    )
+
+    assert result.verified_answer == f"{exact} {judged}"
+    assert result.evidence_ids == ("SRC:102", "SRC:202")
+    assert [c["user_input"] for c in fake.calls] == [f"[답변 문장]\n{judged}"]
+
+
+@pytest.mark.asyncio
+async def test_failed_sentence_is_removed_unless_exact(use_llm) -> None:
+    # OpenAI가 실패한 문장은 빼고, 다른 문장은 LLM 판단을 쓴다
     paraphrased = "하루 8정을 넘기지 마세요."
     judged = "두통이 나타날 수 있어요."
     use_llm(
         {
-            exact: DependencyUnavailableError("openai"),
             paraphrased: DependencyUnavailableError("openai"),
             judged: supported("SRC:202"),
         }
     )
 
     result = await LlmVerifier().verify(
-        f"{exact} {paraphrased} {judged}", [DOSAGE, SIDE_EFFECT], None
+        f"{paraphrased} {judged}", [DOSAGE, SIDE_EFFECT], None
     )
 
-    assert result.verified_answer == f"{exact} {judged}"
-    assert result.evidence_ids == ("SRC:102", "SRC:202")
+    assert result.verified_answer == judged
+    assert result.evidence_ids == ("SRC:202",)
     assert result.removed_sentences == (paraphrased,)
 
 

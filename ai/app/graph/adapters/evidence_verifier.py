@@ -85,28 +85,35 @@ async def _judge_one(
 async def judge_sentences(
     sentences: list[str], evidence: list[Evidence]
 ) -> list[tuple[bool, tuple[str, ...]]]:
-    """문장마다 (근거 있음, 기댄 근거 ID). OpenAI가 실패한 문장은 글자 비교로 판단한다."""
+    """문장마다 (근거 있음, 기댄 근거 ID).
+
+    근거 원문에 글자 그대로 있는 문장은 LLM에 묻지 않고 남긴다 (LLM이 그대로 옮긴 문장을 빼는 일이 있음).
+    나머지만 LLM에 묻고, OpenAI가 실패한 문장은 글자 비교 결과(근거 없음)를 쓴다.
+    """
     if not evidence:
         return [(False, ()) for _ in sentences]
+    verdicts = [_substring_verdict(s, evidence) for s in sentences]
+    to_ask = [i for i, (exact, _) in enumerate(verdicts) if not exact]
+    if not to_ask:
+        return verdicts
     context = _context(evidence)
     results = await asyncio.gather(
-        *(_judge_one(s, evidence, context) for s in sentences), return_exceptions=True
+        *(_judge_one(sentences[i], evidence, context) for i in to_ask),
+        return_exceptions=True,
     )
-    verdicts: list[tuple[bool, tuple[str, ...]]] = []
     failed = 0
-    for sentence, result in zip(sentences, results, strict=True):
+    for i, result in zip(to_ask, results, strict=True):
         if isinstance(result, DependencyUnavailableError):
             failed += 1
-            verdicts.append(_substring_verdict(sentence, evidence))
         elif isinstance(result, BaseException):
             raise result
         else:
-            verdicts.append(result)
+            verdicts[i] = result
     if failed:
         logger.warning(
             "근거 검증 LLM 실패: failed=%d, total=%d (글자 비교로 대신함)",
             failed,
-            len(sentences),
+            len(to_ask),
         )
     return verdicts
 
