@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 # [임시] 문장 하나 판단 제한 시간. 12/27 실측(gpt-4o-mini, 근거 8개) 중간 2.1초·최대 4.2초.
 # 상담 전체 10초(NFR-007) 안에 들어가는지 김규리 님과 측정 후 조정
 VERIFY_TIMEOUT_SECONDS = 5.0
+# 비교 실험(docs/experiments/grd02-evidence-verifier-compare.md)을 이 모델로 했다.
+# OPENAI_MODEL(상담용 gpt-6-luna)은 temperature를 받지 않아 매번 실패하므로 따로 고정한다 (가드레일과 같음)
+VERIFY_MODEL = "gpt-4o-mini"
 
 
 class SentenceVerdict(BaseModel):
@@ -69,6 +72,7 @@ async def _judge_one(
         schema=SentenceVerdict,
         user_input=f"[답변 문장]\n{sentence}",
         context=context,
+        model=VERIFY_MODEL,
         timeout=VERIFY_TIMEOUT_SECONDS,
         temperature=0,
     )
