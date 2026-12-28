@@ -142,7 +142,7 @@ URL: /ai/v1/safety-check
 | evidence.text | String | N | 금기 사유·주의사항 원문 |
 | data.uncheckedItems | Object[] | Y | 확인하지 못한 약. 화면에 "안전 확인을 하지 못했어요" 표시. 하나라도 있으면 등록할 수 없음 (REG-07, 12/11) |
 | uncheckedItems[].itemSeq | String | Y | 품목기준코드 |
-| uncheckedItems[].reason | String | Y | `DRUG_NOT_FOUND` (DB에 없음) / `NO_INGREDIENT_DATA` (성분 정보가 없거나, DUR 성분과 연결되지 않았거나, 연결을 확정하지 못해 보류한 성분이 있음) |
+| uncheckedItems[].reason | String | Y | `DRUG_NOT_FOUND` (DB에 없음) / `NO_INGREDIENT_DATA` (성분 정보가 없거나, DUR 성분과 하나도 연결되지 않았거나, 연결을 확정하지 못해 보류한 성분이 있음) |
 | data.notice | String | Y | 공통 안내 문구 |
 
 ### 경고 종류 (warningType)
@@ -178,7 +178,7 @@ URL: /ai/v1/safety-check
 | --- | --- | --- | --- |
 | candidateItemSeqs가 비었거나 품목기준코드 형식(9자리 숫자)이 아님 | 400 | INVALID_INPUT | 요청 확인 |
 | DB에 없는 품목기준코드 | 200 | - | 전체를 실패시키지 않고 `uncheckedItems`에 `DRUG_NOT_FOUND`로 넣음 |
-| 성분 정보가 없는 약, DUR 성분과 연결되지 않은 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣음 |
+| 성분 정보가 없는 약, DUR 성분과 하나도 연결되지 않은 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣음 |
 | Neo4j·DB 연결 실패 | 503 | AI_UNAVAILABLE | "잠시 후 다시 시도해 주세요." |
 
 ### 확인 필요
@@ -187,7 +187,8 @@ URL: /ai/v1/safety-check
 - (12/11 결정) 서버 간 인증 헤더는 `X-Internal-Api-Key`. 키가 없거나 다르면 401 `INTERNAL_KEY_INVALID`.
 - (12/9 결정) 확인 실패(503)이면 등록을 막는다. 메인 서버는 확인 토큰을 발급하지 않는다 (REG-07). 대신 등록·상담 등록도 같다.
 - (12/11 결정) `uncheckedItems`(`DRUG_NOT_FOUND`, `NO_INGREDIENT_DATA`)가 하나라도 있으면 등록을 막는다 (REG-07이 토큰을 발급하지 않음).
-- (12/28 결정) DUR 성분과 연결되지 않은 약과 연결을 확정하지 못해 보류한 성분이 든 약은 병용금기 같은 DUR 확인을 하지 못하므로 `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣고 등록을 막는다. DUR 성분과 연결되지 않은 약의 등록을 허용한 12/24 결정을 바꾼 것이다.
+- (12/28 결정) DUR 성분과 하나도 연결되지 않은 약과 연결을 확정하지 못해 보류한 성분이 든 약은 병용금기 같은 DUR 확인을 하지 못하므로 `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣고 등록을 막는다. DUR 성분과 연결되지 않은 약의 등록을 허용한 12/24 결정을 바꾼 것이다.
+- (12/28 결정) 성분 일부만 DUR 성분과 연결된 복합제는 `uncheckedItems`에 넣지 않고 등록을 허용한다. 연결된 성분으로 병용금기 등을 확인하고, 확인하지 못한 성분이 있다는 점을 안내한다. 보류한 성분이 들어 있으면 등록을 막는다. 안내를 담을 응답 필드와 문구는 #86 구현 전에 정한다.
 - (12/24 결정) 허가가 끝난 약은 성분을 확인하고 등록을 허용하며, 안내 문구를 보여준다. 확인하지 못한 약에 해당하면 똑같이 등록을 막는다.
 - (12/11 결정) 노인 주의(DUR 노인주의 148건)를 등록 전 확인에 넣는다 (ELDERLY).
 - (12/11 결정) 입력 오류는 메인 서버와 같은 `INVALID_INPUT`을 쓴다 (INVALID_REQUEST는 만들지 않음).
