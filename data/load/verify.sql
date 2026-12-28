@@ -185,10 +185,10 @@ WHERE i.item_seq = '202106092';
 \echo '== 7. DUR 테이블 건수 =='
 -- 원본 7종 4,962행 → 삭제 표시 249행 제외(R1) → 같은 규칙 10행 합침(R2) → dur_rule 4,703
 -- dur_ingredient: 규칙 양쪽(병용금기 상대 포함)에 나온 D코드 전부(R8)
--- dur_ingredient_map: 단일제 행의 M코드만(R6·R7)
+-- dur_ingredient_map: 단일제 행의 M코드(R6·R7) 2,227 + 보완 연결 CSV의 AUTO·APPROVED 행(#102, 12/24 398)
 SELECT 'dur_ingredient' AS table_name, count(*) AS cnt, count(*) BETWEEN 1450 AND 1500 AS ok FROM dur_ingredient
 UNION ALL
-SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2150 AND 2300 FROM dur_ingredient_map
+SELECT 'dur_ingredient_map', count(*), count(*) BETWEEN 2300 AND 2700 FROM dur_ingredient_map
 UNION ALL
 SELECT 'dur_rule', count(*), count(*) BETWEEN 4600 AND 4800 FROM dur_rule;
 
@@ -243,8 +243,8 @@ FROM dur_ingredient i
 WHERE NOT EXISTS (SELECT 1 FROM dur_rule r WHERE i.ingredient_code IN (r.ingredient_code, r.partner_ingredient_code))
 UNION ALL
 -- 매핑 없는 D코드 320 = 단일제 행이 없음 70 (R6) + 단일제 행에 A·C·I 코드만 있음 250 (R7).
--- 이 성분의 규칙은 제품과 이어지지 않는다. 크게 늘면 매핑 규칙을 다시 본다
-SELECT '제품 매핑 없는 D코드', count(*), count(*) < 350
+-- 그중 190개는 보완 연결 CSV로 이어져 130 (#102, 12/24). 검수하면 더 줄어든다. 320으로 돌아가면 CSV가 적재되지 않은 것
+SELECT '제품 매핑 없는 D코드', count(*), count(*) < 250
 FROM dur_ingredient i
 WHERE NOT EXISTS (SELECT 1 FROM dur_ingredient_map m WHERE m.ingredient_code = i.ingredient_code)
 UNION ALL
@@ -257,11 +257,11 @@ JOIN dur_rule b ON b.rule_type = 'CONTRAINDICATION'
                AND b.partner_ingredient_code = a.ingredient_code
 WHERE a.rule_type = 'CONTRAINDICATION';
 
-\echo '== 10. DUR ↔ 의약품 연결 (12/15: D코드 892개 → 의약품 26,850개, 63%) =='
+\echo '== 10. DUR ↔ 의약품 연결 (12/24: D코드 1,098개 → 의약품 29,778개, 70%) =='
 SELECT count(DISTINCT m.ingredient_code) AS linked_dur_ingredients,
        count(DISTINCT di.item_seq) AS linked_drugs,
        round(100.0 * count(DISTINCT di.item_seq) / (SELECT count(*) FROM drug), 1) AS pct,
-       count(DISTINCT di.item_seq) BETWEEN 25000 AND 28500 AS ok
+       count(DISTINCT di.item_seq) BETWEEN 26900 AND 30000 AS ok
 FROM dur_ingredient_map m
 JOIN drug_ingredient di USING (mtral_code);
 

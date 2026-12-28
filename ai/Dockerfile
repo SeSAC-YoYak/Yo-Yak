@@ -13,7 +13,7 @@ RUN python -c "import tomllib; deps = tomllib.load(open('pyproject.toml', 'rb'))
 # AI 서버가 읽는 data 파일만 넣는다
 COPY data/load/normalize.py /srv/yoyak/data/load/normalize.py
 COPY data/mapping/tables /srv/yoyak/data/mapping/tables
-# #58 머지 후: COPY data/guardrail /srv/yoyak/data/guardrail
+COPY data/guardrail /srv/yoyak/data/guardrail
 
 COPY ai/app ./app
 
