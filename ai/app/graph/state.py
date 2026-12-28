@@ -62,6 +62,8 @@ class SubQuestion:
     item_seqs: tuple[str, ...] = ()  # SRC-01 filters.itemSeqs, SAF-03 itemSeqs
     candidate_item_seqs: tuple[str, ...] = ()  # SAF-01 candidateItemSeqs
     checks: tuple[str, ...] = ()  # SAF-01 checks
+    # text로 근거를 찾지 못하면 하나씩 다시 찾을 검색어 (증상 문의의 허가 효능 용어)
+    fallback_texts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -137,6 +137,7 @@ def plan_sub_questions(
                     search_type="SYMPTOM",
                     sections=("효능",),
                     etc_otc="OTC",
+                    fallback_texts=symptom if len(symptom) > 1 else (),
                 )
                 for symptom in symptoms or []
             ]

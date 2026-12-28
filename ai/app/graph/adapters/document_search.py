@@ -3,6 +3,9 @@
 상담은 같은 서버 안이라 /ai/v1/search를 HTTP로 부르지 않고 서비스를 바로 부른다
 """
 
+import asyncio
+from itertools import zip_longest
+
 from app.graph.state import Evidence, SubQuestion
 from app.retrieval.models import SearchType
 from app.schemas.chat import Source
@@ -22,13 +25,27 @@ class SearchDocumentSearcher:
         self._service = service
 
     async def search(self, sub_question: SubQuestion) -> list[Evidence]:
+        found = await self._search_text(sub_question, sub_question.text)
+        if found or not sub_question.fallback_texts:
+            return found
+        # '구역 구토 메스꺼'처럼 이어 붙이면 근거를 못 찾는 증상이 있다 (#108 리뷰).
+        # 용어마다 다시 찾고, 한 용어가 자리를 다 차지하지 않게 순위대로 번갈아 담는다
+        results = await asyncio.gather(
+            *(self._search_text(sub_question, t) for t in sub_question.fallback_texts)
+        )
+        mixed = [e for group in zip_longest(*results) for e in group if e]
+        return list({e.evidence_id: e for e in mixed}.values())[:SYMPTOM_TOP_K]
+
+    async def _search_text(
+        self, sub_question: SubQuestion, text: str
+    ) -> list[Evidence]:
         is_open_symptom_search = (
             sub_question.search_type == SearchType.SYMPTOM
             and not sub_question.item_seqs
         )
         data = await self._service.search(
             SearchRequest(
-                query=sub_question.text,
+                query=text,
                 search_type=SearchType(sub_question.search_type),
                 filters=SearchFiltersRequest(
                     etc_otc=sub_question.etc_otc,

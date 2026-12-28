@@ -1,5 +1,7 @@
 """SRC-01 검색 어댑터(SearchDocumentSearcher) 테스트. DB 없이 가짜 검색 서비스로 본다."""
 
+from dataclasses import replace
+
 import pytest
 
 from app.graph.adapters.document_search import (
@@ -14,8 +16,11 @@ from app.schemas.search import SearchRequest, SearchResponseData, SearchResultIt
 
 
 class FakeSearchService:
-    def __init__(self, has_evidence: bool = True) -> None:
+    def __init__(
+        self, has_evidence: bool = True, no_evidence_queries: tuple[str, ...] = ()
+    ) -> None:
         self.has_evidence = has_evidence
+        self.no_evidence_queries = no_evidence_queries
         self.requests: list[SearchRequest] = []
 
     async def search(self, request: SearchRequest) -> SearchResponseData:
@@ -23,7 +28,8 @@ class FakeSearchService:
         return SearchResponseData(
             search_type_used=request.search_type,
             expanded_terms=[],
-            has_evidence=self.has_evidence,
+            has_evidence=self.has_evidence
+            and request.query not in self.no_evidence_queries,
             results=[
                 SearchResultItem(
                     chunk_id=10231,
@@ -99,3 +105,34 @@ async def test_results_without_evidence_are_not_used() -> None:
     service = FakeSearchService(has_evidence=False)
 
     assert await SearchDocumentSearcher(service).search(SYMPTOM_SEARCH) == []
+
+
+@pytest.mark.asyncio
+async def test_terms_are_searched_one_by_one_when_joined_terms_find_nothing() -> None:
+    service = FakeSearchService(no_evidence_queries=("구역 구토 메스꺼", "메스꺼"))
+    question = replace(
+        SYMPTOM_SEARCH,
+        text="구역 구토 메스꺼",
+        fallback_texts=("구역", "구토", "메스꺼"),
+    )
+
+    found = await SearchDocumentSearcher(service).search(question)
+
+    assert [r.query for r in service.requests] == [
+        "구역 구토 메스꺼",
+        "구역",
+        "구토",
+        "메스꺼",
+    ]
+    # 같은 문서 조각은 한 번만
+    assert [e.evidence_id for e in found] == ["SRC:10231"]
+
+
+@pytest.mark.asyncio
+async def test_terms_are_not_searched_again_when_joined_terms_find_evidence() -> None:
+    service = FakeSearchService()
+    question = replace(SYMPTOM_SEARCH, fallback_texts=("두통", "편두통"))
+
+    await SearchDocumentSearcher(service).search(question)
+
+    assert [r.query for r in service.requests] == ["두통 편두통"]
