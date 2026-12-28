@@ -149,4 +149,15 @@ public class Alarm {
         this.respondedAt = Objects.requireNonNull(snoozedAt);
     }
 
+    public void take(OffsetDateTime takenAt) {
+        if (isForGuardian()) {
+            throw new IllegalStateException("보호자 알림에는 복용 응답을 남길 수 없습니다: " + id);
+        }
+        if (isResponded()) {
+            return;
+        }
+        this.response = AlarmResponse.TAKE;
+        this.respondedAt = Objects.requireNonNull(takenAt);
+    }
+
 }

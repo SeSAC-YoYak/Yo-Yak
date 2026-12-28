@@ -87,4 +87,39 @@ class AlarmTest {
             .isInstanceOf(IllegalStateException.class);
         assertThat(alarm.getRespondedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(16));
     }
+
+    @Test
+    @DisplayName("[먹었어요]로 응답하면 TAKE와 시각이 남는다 (마지막 4단계도 됨)")
+    void take() {
+        Alarm alarm = Alarm.dose(doseSlot, 4, SCHEDULED_AT.plusMinutes(60));
+
+        alarm.take(SCHEDULED_AT.plusMinutes(61));
+
+        assertThat(alarm.getResponse()).isEqualTo(AlarmResponse.TAKE);
+        assertThat(alarm.getRespondedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(61));
+    }
+
+    @Test
+    @DisplayName("이미 미룬 알림은 처음 응답이 그대로 남는다")
+    void takeAfterSnooze() {
+        Alarm alarm = Alarm.dose(doseSlot, 1, SCHEDULED_AT);
+        alarm.snooze(SCHEDULED_AT.plusMinutes(1));
+
+        alarm.take(SCHEDULED_AT.plusMinutes(5));
+
+        assertThat(alarm.getResponse()).isEqualTo(AlarmResponse.SNOOZE);
+        assertThat(alarm.getRespondedAt()).isEqualTo(SCHEDULED_AT.plusMinutes(1));
+    }
+
+    @Test
+    @DisplayName("보호자 알림에는 복용 응답을 남길 수 없다")
+    void guardianAlarmCannotTake() {
+        GuardianLink guardianLink = GuardianLink.connect(1L, 2L, null, SCHEDULED_AT.minusDays(1));
+        Alarm alarm = Alarm.guardianUnchecked(
+            doseSlot, DeviceUser.create("guardian-hash"), guardianLink, SCHEDULED_AT.plusMinutes(30));
+
+        assertThatThrownBy(() -> alarm.take(SCHEDULED_AT.plusMinutes(31)))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(alarm.isResponded()).isFalse();
+    }
 }

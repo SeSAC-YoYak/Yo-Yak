@@ -31,6 +31,8 @@ public enum ErrorCode {
     SNOOZE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "마지막 알림이라 더 미룰 수 없어요."),
     ALARM_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없어요."),
     ALREADY_RESPONDED(HttpStatus.CONFLICT, "이미 기록했어요."),
+    SLOT_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
+    ALREADY_RECORDED(HttpStatus.CONFLICT, "이미 기록했어요.");
     CHAT_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "상담을 다시 시작해 주세요.");
 
     private final HttpStatus status;

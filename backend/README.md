@@ -48,7 +48,7 @@ notepad .env                          # DB_USERNAME, DB_PASSWORD (로컬 기본 
 | `INTERNAL_API_KEY` | AI 호출 시 | (빈 값) | AI 서버와 같은 값. 팀장에게 따로 받음 |
 | `DB_URL` | | `jdbc:postgresql://localhost:5432/yoyak` | |
 | `AI_SERVER_URL` | | `http://localhost:8000` | |
-| `CORS_ALLOWED_ORIGINS` | | `http://localhost:3000` | API를 부를 수 있는 프론트 주소. 여러 개면 쉼표. |
+| `CORS_ALLOWED_ORIGINS` | | `http://localhost:3000` | API를 부를 수 있는 프론트 주소. 여러 개면 쉼표. `http://127.0.0.1:3000`이나 휴대폰에서 PC IP(`http://PC_IP:3000`)로 접속하면 403이 나므로 그 주소도 추가 |
 | `DDL_AUTO` | | `update` | 배포는 `validate` |
 | `SPRING_PROFILES_ACTIVE` | | `local` | |
 
