@@ -2,6 +2,7 @@
 
 허가 용법(drug.usage_doc)을 먼저 읽고, 읽지 못한 약만 e약은요(drug_easy_info.use_method)로 채운다.
 e약은요 값은 허가 용법과 하루 횟수·나이가 같을 때만 쓰고 limit_source를 EASY_DOC으로 남긴다.
+둘 다 읽지 못하면 LLM으로 뽑아 사람이 승인한 용법(dosage_usage_reviewed.csv)을 쓴다.
 확실히 읽지 못한 약과 바르는 약은 저장하지 않는다 → DRG-02에 용법 범위가 없어 등록할 수 없다.
 
 data/load 폴더에서 실행 (load_drug.py를 먼저 실행해야 함):
@@ -19,6 +20,7 @@ import psycopg
 
 from config import DATABASE_URL
 from dosage_limit import DosageLimit, ParseResult, normalize_usage, parse_usage
+from reviewed_dosage import ReviewedUsages, read_rows
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ EASY_DOC = "EASY_DOC"
 
 # 허가 상태가 '정상'인 일반의약품만 (이슈 #88)
 SOURCE_SQL = """
-SELECT d.item_seq, d.item_name, d.usage_doc, e.use_method
+SELECT d.item_seq, d.item_name, d.usage_doc, e.use_method, d.material_name
 FROM drug d LEFT JOIN drug_easy_info e USING (item_seq)
 WHERE d.etc_otc = 'OTC' AND d.permit_status = '정상'
 ORDER BY d.item_seq
@@ -88,12 +90,21 @@ def choose_limits(item_name: str, usage_doc: str | None, use_method: str | None)
     return result
 
 
-def build_rows(drugs: list[tuple]) -> tuple[list[tuple], Counter]:
-    """(item_seq, item_name, usage_doc, use_method) 목록 → 저장할 행, 저장하지 않은 이유별 약 수."""
+def choose_reviewed(item_name: str, usage_doc: str | None, material_name: str | None, reviewed: ReviewedUsages) -> tuple[DosageLimit, ...]:
+    """사람이 승인한 용법. 제품명의 제형과 단위가 다르면 쓰지 않는다."""
+    limits = reviewed.find(usage_doc, material_name)
+    return limits if all(unit_matches_name(item_name, limit.dose_unit) for limit in limits) else ()
+
+
+def build_rows(drugs: list[tuple], reviewed: ReviewedUsages | None = None) -> tuple[list[tuple], Counter]:
+    """(item_seq, item_name, usage_doc, use_method, material_name) 목록 → 저장할 행, 저장하지 않은 이유별 약 수."""
+    reviewed = reviewed or ReviewedUsages([])
     rows: list[tuple] = []
     skipped: Counter = Counter()
-    for item_seq, item_name, usage_doc, use_method in drugs:
+    for item_seq, item_name, usage_doc, use_method, material_name in drugs:
         result = choose_limits(item_name, usage_doc, use_method)
+        if not result.limits and (limits := choose_reviewed(item_name, usage_doc, material_name, reviewed)):
+            result = ParseResult(limits=limits)
         if not result.limits:
             # '모르는 말' 뒤의 글은 약마다 달라 이유로 묶이지 않는다
             skipped[(result.reason or "").split(":")[0]] += 1
@@ -115,11 +126,13 @@ def log_summary(drugs: list[tuple], rows: list[tuple], skipped: Counter) -> None
 
 
 def run(dry_run: bool) -> int:
+    reviewed = ReviewedUsages(read_rows())
+    log.info("사람이 승인한 용법 글 %d개", len(reviewed))
     with psycopg.connect(DATABASE_URL) as conn:
         if dry_run:
             conn.read_only = True
         drugs = conn.execute(SOURCE_SQL).fetchall()
-        rows, skipped = build_rows(drugs)
+        rows, skipped = build_rows(drugs, reviewed)
         log_summary(drugs, rows, skipped)
         if not rows:
             log.error("저장할 행이 없어 DB를 바꾸지 않음. load_drug.py를 먼저 실행했는지, DATABASE_URL이 맞는지 확인")
