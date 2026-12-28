@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.clients import openai_client
-from app.core import db, tracing
+from app.core import db, graph_db, tracing
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException, ErrorCode
 from app.core.security import InternalApiKey
@@ -75,6 +75,12 @@ def isolate_database(monkeypatch: pytest.MonkeyPatch) -> None:
     # 개발자 PC의 ai/.env에 DATABASE_URL이 있어도 서버 시작(lifespan)이 실제 DB에 연결하고
     # 검색기(Kiwi)를 준비하지 않게 한다. DB를 쓰는 테스트는 직접 풀을 만든다
     monkeypatch.setattr(db, "get_settings", make_settings)
+
+
+@pytest.fixture(autouse=True)
+def isolate_neo4j(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 개발자 PC의 ai/.env에 NEO4J_PASSWORD가 있어도 서버 시작(lifespan)이 실제 Neo4j를 조회하지 않게 한다
+    monkeypatch.setattr(graph_db, "get_settings", make_settings)
 
 
 @pytest.fixture(autouse=True)

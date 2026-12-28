@@ -20,10 +20,11 @@ MIX 조건(selfMix·partnerMix: 그 성분이 이 성분들과 함께 든 복합
     같은 성분 중복은 D코드(염·표기 차이까지 묶음)와 D코드로 이어지지 않는 M코드를 둘 다 본다 (12/22 결정).
 """
 
+import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, product
 from typing import Any, Literal
 
 from neo4j import AsyncDriver, Query, Record, RoutingControl
@@ -35,6 +36,13 @@ logger = logging.getLogger(__name__)
 
 # 조회 하나의 최대 실행 시간. 로컬 실측은 수십 ms. 상담 전체 제한(10초) 안에서 다른 확인 시간을 남긴다
 QUERY_TIMEOUT_SECONDS = 3.0
+
+# Neo4j를 켠 직후 첫 조회는 실행 계획을 만드느라 12초쯤 걸렸다 (12/28 로컬, 부하가 높을 때). 3초에 끊으면 계획이 남지 않아
+# 다음 조회도 계속 실패한다. 서버 시작 때 뒤에서 길게 기다려 미리 만들어 둔다
+WARM_UP_TIMEOUT_SECONDS = 60.0
+WARM_UP_RETRY_SECONDS = 10.0
+# 실행 계획은 목록 길이에 따라 따로 만들어진다. 약이 10개를 넘으면 새로 만들어 4~5초가 걸렸다 (12/28 측정)
+WARM_UP_ITEM_COUNTS = (2, 40)
 
 # 요청한 코드 중 그래프에 있는 것. 없는 코드는 확인하지 못한 성분이다
 EXISTING_CODES_QUERY = """
@@ -167,6 +175,34 @@ async def find_contraindications(
         contraindications=tuple(_to_contraindication(record) for record in records),
         missing_codes=missing,
     )
+
+
+async def warm_up_graph(
+    driver: AsyncDriver, retry_seconds: float = WARM_UP_RETRY_SECONDS
+) -> None:
+    """확인 API가 쓰는 조회를 한 번씩 실행해 둔다. Neo4j가 늦게 떠도 될 때까지 다시 시도한다."""
+    while True:
+        try:
+            for query, count in product(
+                (ITEM_INGREDIENTS_QUERY, FIND_ITEM_CONTRAINDICATIONS_QUERY),
+                WARM_UP_ITEM_COUNTS,
+            ):
+                await driver.execute_query(
+                    Query(query, timeout=WARM_UP_TIMEOUT_SECONDS),
+                    # 없는 코드라 결과는 비지만 실행 계획은 똑같이 만들어진다
+                    {"itemSeqs": [f"-{n}" for n in range(count)]},
+                    routing_=RoutingControl.READ,
+                )
+        except (Neo4jError, DriverError, OSError) as exc:
+            logger.warning(
+                "그래프 준비 실패, %.0f초 뒤 다시 시도: type=%s",
+                retry_seconds,
+                type(exc).__name__,
+            )
+            await asyncio.sleep(retry_seconds)
+            continue
+        logger.info("그래프 준비 완료")
+        return
 
 
 async def _read(
