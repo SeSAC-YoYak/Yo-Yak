@@ -205,6 +205,20 @@ class GuardianNudgeApiTest {
     }
 
     @Test
+    @DisplayName("복약자가 알림을 껐으면 409 PATIENT_ALARM_DISABLED, 알림을 만들지 않는다")
+    void patientAlarmDisabled() throws Exception {
+        // 알림 끄기 API(SET-01)가 아직 없어서 값을 직접 넣는다
+        ReflectionTestUtils.setField(patient, "alarmEnabled", false);
+
+        nudge(GUARDIAN_TOKEN, lunch.getId())
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.errorCode").value("PATIENT_ALARM_DISABLED"))
+            .andExpect(jsonPath("$.message").value("알림을 꺼 두셔서 보낼 수 없어요. 전화로 확인해 주세요."));
+
+        assertThat(nudgesOf(lunch)).isEmpty();
+    }
+
+    @Test
     @DisplayName("없는 회차면 404 SLOT_NOT_FOUND")
     void slotNotFound() throws Exception {
         nudge(GUARDIAN_TOKEN, Long.MAX_VALUE)

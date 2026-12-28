@@ -74,6 +74,10 @@ public class GuardianNudgeService {
         if (targets.stream().allMatch(record -> record.getDoseStatus() == DoseStatus.TAKEN)) {
             throw new BusinessException(ErrorCode.ALREADY_TAKEN);
         }
+        // 알림을 끈 복약자에게는 ALM-01이 알림을 돌려주지 않아, 만들어도 뜨지 않는다 (정책정의서 3번 알림 끄기)
+        if (!slot.getDeviceUser().isAlarmEnabled()) {
+            throw new BusinessException(ErrorCode.PATIENT_ALARM_DISABLED);
+        }
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         boolean isTooFrequent = guardianRecordReader.findLastNudgedAt(slotId)
