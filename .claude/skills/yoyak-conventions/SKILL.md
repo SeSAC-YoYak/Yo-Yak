@@ -110,7 +110,7 @@ API 요청·응답 형식, DB 구조, 상태값(Enum)은 임의로 바꾸지 않
 - PEP 8·Ruff, 타입 힌트 필수, 요청·응답은 Pydantic(응답 필드 camelCase alias), I/O는 `async`, 설정은 `pydantic-settings`.
 - 구조: `app/routers` `services` `graph` `retrieval` `schemas` `prompts` `clients` `core`, 실험은 `/ai/eval`, 결과는 `/docs`.
 - **OpenAI는 `app/clients/`의 공통 모듈로만 호출한다.** 다른 곳에서 직접 호출하지 않는다.
-- 상담 질문의 개인정보 마스킹은 메인 서버(backend)가 AI 서버로 보내기 전에 한다 (정책정의서 4번, 12/11). 약봉투 인식 결과 텍스트는 AI 서버가 저장 전에 다시 마스킹한다.
+- 상담 질문의 개인정보 마스킹은 AI 서버가 OpenAI를 부르기 전에 한다 (정책정의서 4번, 12/28 확인). 약봉투 인식 결과 텍스트는 AI 서버가 저장 전에 다시 마스킹한다.
 - 프롬프트는 코드 문자열이 아니라 `app/prompts/` 파일. 바꾸면 PR의 "AI 변경 사항"에 적는다.
 - 이미지 인식은 Structured Outputs Pydantic 모델. 약봉투 모델에 환자 이름 칸을 두지 않고, 저장 전 응답 텍스트에 마스킹을 다시 적용한다. 사진은 메모리에서만 다루고 파일·S3·임시 폴더에 쓰지 않는다.
 - LangGraph 노드 이름은 동사로 시작: `classify_intent`, `check_danger_symptom`, `verify_evidence`.

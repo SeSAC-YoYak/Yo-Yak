@@ -97,6 +97,7 @@ URL: /ai/v1/alcohol-cautions
 | items[].sentences[].sourceField | String | Y | `atpn` / `intrc` / `NB_DOC` |
 | items[].sentences[].sourceName | String | Y | 출처 이름 |
 - `hasCaution: false`는 '술과 문제가 없다'는 뜻이 아니라 '확인된 정보가 없다'는 뜻이다. 상담 답변에서 "마셔도 돼요"로 바꾸지 않는다.
+- (12/28 결정) 시연 약과 많이 쓰는 약부터 음주 주의 문장을 뽑아 검수한다. 검수하지 않은 약은 `hasCaution: false`로 돌려주고 "확인된 정보가 없어요"로 안내한다.
 
 ### Status Code
 

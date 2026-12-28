@@ -5,7 +5,7 @@
 Method: POST
 URL: /ai/v1/supplements/check
 기능명: 영양제 탭 확인
-담당자: 한수민
+담당자: 유지수
 분류: 영양제
 상태: 시작전
 인증: 서버 간

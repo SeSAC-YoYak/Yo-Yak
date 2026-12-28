@@ -189,6 +189,7 @@ URL: /ai/v1/safety-check
 ### 확인하지 못한 항목 (uncheckedChecks)
 - `ALLERGY`: 성분 코드와 ATC 코드가 모두 없는 알레르기, 항생제·조영제 알레르기인데 ATC가 없는 후보 약, 소염진통제 알레르기인데 DUR 성분과 연결되지 않은 성분이 든 후보 약이 있을 때
 - 1차 구현(#86)은 질환·연령·노인·임부·수유를 확인하지 않는다. 사용자에게 해당하면 `DISEASE`, `AGE`, `ELDERLY`, `PREGNANCY`, `LACTATION`을 넣는다. 생년월일이 없으면 `AGE`와 `ELDERLY`를 모두 넣는다.
+- (12/28 결정) 질환·수유 주의는 시연 약과 많이 쓰는 약부터 문장을 뽑아 검수한다. 확인을 구현한 뒤에도 후보 약 중 검수하지 않은 약이 있으면 `DISEASE`, `LACTATION`을 넣는다. 등록은 막지 않는다.
 
 ### Status Code
 
