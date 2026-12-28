@@ -122,6 +122,7 @@ URL: /ai/v1/safety-check
       }
     ],
     "uncheckedItems": [],
+    "uncheckedChecks": [],
     "notice": "참고 정보예요. 최종 판단은 약사에게 확인하세요."
   }
 }
@@ -134,8 +135,8 @@ URL: /ai/v1/safety-check
 | data.hasWarning | Boolean | Y | 경고가 하나라도 있으면 true |
 | data.results | Object[] | Y | 후보 약마다 하나 |
 | results[].itemSeq | String | Y | 품목기준코드 |
-| results[].itemName | String | Y | 허가 품목명 |
-| results[].checked | Boolean | Y | 성분 데이터가 있어 확인했으면 true. 성분 일부만 확인한 복합제도 true이고 `notices`로 알림 |
+| results[].itemName | String | N | 허가 품목명. DB에 없는 약(`DRUG_NOT_FOUND`)이면 null |
+| results[].checked | Boolean | Y | `uncheckedItems`에 들어간 약이면 false. DUR 성분과 일부만 연결되거나 하나도 연결되지 않은 약은 true이고 `notices`로 알림 |
 | results[].warnings | Object[] | Y | 경고 목록. 없으면 빈 배열 |
 | warnings[].warningType | String | Y | 아래 경고 종류 표 |
 | warnings[].title | String | Y | 카드 제목 |
@@ -153,7 +154,8 @@ URL: /ai/v1/safety-check
 | notices[].ingredientNames | String[] | N | 확인하지 못한 성분명 전체. `PARTIALLY_CHECKED`일 때만 |
 | data.uncheckedItems | Object[] | Y | 확인하지 못한 약. 화면에 "안전 확인을 하지 못했어요" 표시. 하나라도 있으면 등록할 수 없음 (REG-07, 12/11) |
 | uncheckedItems[].itemSeq | String | Y | 품목기준코드 |
-| uncheckedItems[].reason | String | Y | `DRUG_NOT_FOUND` (DB에 없음) / `NO_INGREDIENT_DATA` (성분 정보가 없거나, DUR 성분과 하나도 연결되지 않았거나, 연결을 확정하지 못해 보류한 성분이 있음) |
+| uncheckedItems[].reason | String | Y | `DRUG_NOT_FOUND` (DB에 없음) / `NO_INGREDIENT_DATA` (성분 정보가 없거나, 연결을 확정하지 못해 보류한 성분이 있음) |
+| data.uncheckedChecks | String[] | Y | 요청했고 이 사용자에게 필요하지만 확인하지 못한 항목 (`checks` 값, 12/28 추가). 없으면 빈 배열. 등록은 막지 않음. 아래 '확인하지 못한 항목' 참고 |
 | data.notice | String | Y | 공통 안내 문구 |
 
 ### 경고 종류 (warningType)
@@ -177,9 +179,16 @@ URL: /ai/v1/safety-check
 | noticeType | 내용 | 문구 |
 | --- | --- | --- |
 | PARTIALLY_CHECKED | 성분 일부만 DUR 성분과 연결된 복합제 | "일부 성분(○○)은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요. 약사에게 확인하세요." 성분이 4개 이상이면 "○○, △△, □□ 외 N개" |
+| PARTIALLY_CHECKED | DUR 성분과 하나도 연결되지 않은 약 | "이 약은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요. 약사에게 확인하세요." |
 | PERMIT_ENDED | 허가가 끝난 약 (취하·유효기간만료 등) | "지금은 허가가 끝난 약이에요. 약사에게 확인하세요." |
-- 한 약이 두 가지에 모두 해당하면 표 순서대로 둘 다 넣는다.
+| CURRENT_DRUG_PARTIALLY_CHECKED | 지금 먹는 약에 DUR 성분과 연결되지 않은 성분이 있음 | "지금 드시는 약(○○정)과 함께 먹으면 안 되는지 모두 확인하지는 못했어요. 약사에게 확인하세요." 약이 4개 이상이면 "○○정, △△정, □□정 외 N개" |
+- 한 약이 여러 가지에 해당하면 표 순서대로 모두 넣는다.
+- 후보 약이 DUR 성분과 하나도 연결되지 않았으면 `CURRENT_DRUG_PARTIALLY_CHECKED`는 넣지 않는다. "이 약은 ~" 안내가 이미 모든 약에 대한 것이다.
 - 문구는 판단하지 않고 "참고 정보 + 약사 확인"으로 끝낸다. "먹어도 돼요", "드세요"는 쓰지 않는다 (정책정의서 4번, NFR-006).
+
+### 확인하지 못한 항목 (uncheckedChecks)
+- `ALLERGY`: 성분 코드와 ATC 코드가 모두 없는 알레르기, 항생제·조영제 알레르기인데 ATC가 없는 후보 약, 소염진통제 알레르기인데 DUR 성분과 연결되지 않은 성분이 든 후보 약이 있을 때
+- 1차 구현(#86)은 질환·연령·노인·임부·수유를 확인하지 않는다. 사용자에게 해당하면 `DISEASE`, `AGE`, `ELDERLY`, `PREGNANCY`, `LACTATION`을 넣는다. 생년월일이 없으면 `AGE`와 `ELDERLY`를 모두 넣는다.
 
 ### Status Code
 
@@ -197,7 +206,8 @@ URL: /ai/v1/safety-check
 | --- | --- | --- | --- |
 | candidateItemSeqs가 비었거나 품목기준코드 형식(9자리 숫자)이 아님 | 400 | INVALID_INPUT | 요청 확인 |
 | DB에 없는 품목기준코드 | 200 | - | 전체를 실패시키지 않고 `uncheckedItems`에 `DRUG_NOT_FOUND`로 넣음 |
-| 성분 정보가 없는 약, DUR 성분과 하나도 연결되지 않은 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣음 |
+| 성분 정보가 없는 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣음 |
+| DUR 성분과 하나도 연결되지 않은 약 | 200 | - | `notices`에 `PARTIALLY_CHECKED`로 넣음 |
 | Neo4j·DB 연결 실패 | 503 | AI_UNAVAILABLE | "잠시 후 다시 시도해 주세요." |
 
 ### 확인 필요
@@ -206,7 +216,9 @@ URL: /ai/v1/safety-check
 - (12/11 결정) 서버 간 인증 헤더는 `X-Internal-Api-Key`. 키가 없거나 다르면 401 `INTERNAL_KEY_INVALID`.
 - (12/9 결정) 확인 실패(503)이면 등록을 막는다. 메인 서버는 확인 토큰을 발급하지 않는다 (REG-07). 대신 등록·상담 등록도 같다.
 - (12/11 결정) `uncheckedItems`(`DRUG_NOT_FOUND`, `NO_INGREDIENT_DATA`)가 하나라도 있으면 등록을 막는다 (REG-07이 토큰을 발급하지 않음).
-- (12/28 결정) DUR 성분과 하나도 연결되지 않은 약과 연결을 확정하지 못해 보류한 성분이 든 약은 병용금기 같은 DUR 확인을 하지 못하므로 `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣고 등록을 막는다. DUR 성분과 연결되지 않은 약의 등록을 허용한 12/24 결정을 바꾼 것이다.
+- (12/28 결정) 연결을 확정하지 못해 보류한 성분이 든 약은 `uncheckedItems`에 `NO_INGREDIENT_DATA`로 넣고 등록을 막는다. 다른 성분이 연결되어 있어도 같다.
+- (12/28 결정) DUR 성분과 하나도 연결되지 않은 약은 등록을 허용하고 `notices`의 `PARTIALLY_CHECKED`로 안내한다. 같은 날 앞서 막기로 한 것을 바꿨다. 막으면 평가용 약봉투 11묶음 중 10묶음에 등록할 수 없는 약이 있었고, 바꾼 뒤에는 3묶음이다.
+- (12/28 결정) 지금 먹는 약에 DUR 성분과 연결되지 않은 성분이 있으면 후보 약에 `CURRENT_DRUG_PARTIALLY_CHECKED`로 안내한다. 등록은 막지 않는다.
 - (12/28 결정) 성분 일부만 DUR 성분과 연결된 복합제는 `uncheckedItems`에 넣지 않고 등록을 허용한다. 연결된 성분으로 병용금기 등을 확인하고, 확인하지 못한 성분은 `notices`의 `PARTIALLY_CHECKED`로 안내한다. 보류한 성분이 들어 있으면 등록을 막는다.
 - (12/24 결정) 허가가 끝난 약은 성분을 확인하고 등록을 허용하며, `notices`의 `PERMIT_ENDED`로 안내한다. 확인하지 못한 약에 해당하면 똑같이 등록을 막는다.
 - (12/11 결정) 노인 주의(DUR 노인주의 148건)를 등록 전 확인에 넣는다 (ELDERLY).
