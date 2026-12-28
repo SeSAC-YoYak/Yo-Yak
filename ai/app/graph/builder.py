@@ -9,9 +9,13 @@ START → mask_input → check_danger_symptom ─(EMERGENCY·REFUSE)────
                                           │    ├→ compare_daily_dose (EXTRA_DOSE) ─(최대 용량 없음)─┤
                                           │    │    └→ generate_answer                  │
                                           │    └→ plan_retrieval (COMBINATION)          │
+                                          ├→ match_symptoms (SYMPTOM) ─(표에 없는 증상)─┤
+                                          │    └→ plan_retrieval                        │
                                           └→ plan_retrieval (그 밖의 Agent)             │
                                                → retrieve_evidence ─(근거 없음)─────────┤
-                                               → generate_answer → verify_evidence ────┴→ build_response → END
+                                               ├→ filter_symptom_ingredients (SYMPTOM) ─(남은 성분 없음)─┤
+                                               │    └→ generate_answer                  │
+                                               └→ generate_answer → verify_evidence ───┴→ build_response → END
 
 담당 Agent별 첫 노드는 routing.AGENT_ENTRY_NODES
 """
@@ -39,11 +43,14 @@ from app.graph.nodes.route import (
     reply_guide,
     select_agent,
 )
+from app.graph.nodes.symptom import filter_symptom_ingredients, match_symptoms
 from app.graph.routing import (
     AGENT_ENTRY_NODES,
+    route_after_check,
     route_after_drug_names,
     route_after_guard,
     route_after_retrieval,
+    route_after_symptoms,
     route_after_topic,
     route_to_agent,
 )
@@ -62,8 +69,10 @@ def build_chat_graph() -> CompiledStateGraph:
     graph.add_node("propose_action", propose_action)
     graph.add_node("resolve_drug_names", resolve_drug_names)
     graph.add_node("compare_daily_dose", compare_daily_dose)
+    graph.add_node("match_symptoms", match_symptoms)
     graph.add_node("plan_retrieval", plan_retrieval)
     graph.add_node("retrieve_evidence", retrieve_evidence)
+    graph.add_node("filter_symptom_ingredients", filter_symptom_ingredients)
     graph.add_node("generate_answer", generate_answer)
     graph.add_node("verify_evidence", verify_evidence)
     graph.add_node("build_response", build_response)
@@ -95,13 +104,23 @@ def build_chat_graph() -> CompiledStateGraph:
     )
     graph.add_conditional_edges(
         "compare_daily_dose",
-        route_after_retrieval,
+        route_after_check,
         ["generate_answer", "build_response"],
+    )
+    graph.add_conditional_edges(
+        "match_symptoms",
+        route_after_symptoms,
+        ["plan_retrieval", "build_response"],
     )
     graph.add_edge("plan_retrieval", "retrieve_evidence")
     graph.add_conditional_edges(
         "retrieve_evidence",
         route_after_retrieval,
+        ["filter_symptom_ingredients", "generate_answer", "build_response"],
+    )
+    graph.add_conditional_edges(
+        "filter_symptom_ingredients",
+        route_after_check,
         ["generate_answer", "build_response"],
     )
     graph.add_edge("generate_answer", "verify_evidence")

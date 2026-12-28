@@ -143,7 +143,8 @@ async def test_question_topics_go_to_retrieval_of_their_agent(
 ) -> None:
     deps = make_deps(intent_classifier=FakeClassifier(intent))
 
-    state = await run(make_request(topic, "질문"), deps)
+    # 증상 문의는 매핑표에 있는 증상이어야 검색까지 간다
+    state = await run(make_request(topic, "머리가 아파요"), deps)
 
     assert state["agent"] == agent
     assert {q.route for q in state["sub_questions"]} == routes
