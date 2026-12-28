@@ -458,6 +458,21 @@ async def test_product_daily_max_is_used_when_dur_max_is_missing(
 
 
 @pytest.mark.asyncio
+async def test_easy_doc_daily_max_shows_easy_drug_source() -> None:
+    # 허가 용법을 읽지 못해 e약은요에서 읽은 최대 용량은 출처도 e약은요로 보여 준다
+    limit = replace(otc_limit(), limit_source="EASY_DOC")
+    today = [dose(9029, 50, "TAKEN", 3)]
+
+    state = await run(
+        otc_request("◎◎정 한 알 더 먹어도 돼?", today), comparison_deps(limit)
+    )
+
+    lim = state["evidence"][0]
+    assert lim.source is not None
+    assert lim.source.source_name == "식약처 의약품개요정보(e약은요)"
+
+
+@pytest.mark.asyncio
 async def test_product_daily_max_needs_check_when_other_products_have_ingredient() -> (
     None
 ):
