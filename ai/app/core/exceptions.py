@@ -50,6 +50,11 @@ class ErrorCode(StatusMessageEnum):
     RECOGNITION_FAILED = (400, "약 이름을 읽지 못했어요. 이름으로 검색해 주세요.")
     # 사용자에게 보이지 않는다. 메인 서버가 AI_UNAVAILABLE로 바꿔 안내한다 (8.1).
     INTERNAL_KEY_INVALID = (401, RETRY_LATER_MESSAGE)
+    # DB에 없는 약 (DRG-01·DRG-02, 문구는 정책정의서 8번 '의약품 DB에 없는 약')
+    DRUG_NOT_FOUND = (
+        404,
+        "의약품 정보에서 찾지 못했어요. 약사에게 확인해 주세요.",
+    )
     # 없는 경로·허용 안 된 메서드·서버 내부 오류 (12/14 백엔드 협의).
     # 약·일정이 없는 경우처럼 자원 단위 404는 각 API 명세의 errorCode를 쓴다.
     NOT_FOUND = (404, RETRY_LATER_MESSAGE)
