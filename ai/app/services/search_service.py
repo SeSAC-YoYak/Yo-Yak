@@ -65,9 +65,16 @@ class SearchService:
     def __init__(self, searcher: HybridSearcher) -> None:
         self._searcher = searcher
 
-    async def search(self, request: SearchRequest) -> SearchResponseData:
+    async def search(
+        self, request: SearchRequest, *, by_combination: bool = False
+    ) -> SearchResponseData:
+        """by_combination은 상담의 증상 문의만 쓴다. SRC-01 API 요청 형식에는 없다."""
         result = await self._searcher.search(
-            request.query, to_filters(request), request.top_k, request.search_type
+            request.query,
+            to_filters(request),
+            request.top_k,
+            request.search_type,
+            by_combination=by_combination,
         )
         # 검색어·결과 본문은 남기지 않는다 (코드 컨벤션 8번)
         logger.info(

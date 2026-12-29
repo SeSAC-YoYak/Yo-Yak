@@ -22,9 +22,13 @@ class FakeSearchService:
         self.has_evidence = has_evidence
         self.no_evidence_queries = no_evidence_queries
         self.requests: list[SearchRequest] = []
+        self.by_combination: list[bool] = []
 
-    async def search(self, request: SearchRequest) -> SearchResponseData:
+    async def search(
+        self, request: SearchRequest, *, by_combination: bool = False
+    ) -> SearchResponseData:
         self.requests.append(request)
+        self.by_combination.append(by_combination)
         return SearchResponseData(
             search_type_used=request.search_type,
             expanded_terms=[],
@@ -67,6 +71,7 @@ async def test_symptom_search_keeps_filters_and_asks_for_more_results() -> None:
     assert request.filters.etc_otc == "OTC"
     assert request.filters.sections == ["효능"]
     assert request.top_k == SYMPTOM_TOP_K
+    assert service.by_combination == [True]
     assert found == [
         Evidence(
             "SRC:10231",
@@ -98,6 +103,7 @@ async def test_search_in_own_medicines_uses_default_size() -> None:
     assert request.filters.item_seqs == ["200000001"]
     assert request.filters.etc_otc is None
     assert request.top_k == DOCUMENT_TOP_K
+    assert service.by_combination == [False]
 
 
 @pytest.mark.asyncio

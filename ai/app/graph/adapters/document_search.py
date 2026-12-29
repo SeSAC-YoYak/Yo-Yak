@@ -14,7 +14,7 @@ from app.services.search_service import SearchService
 
 # SRC-01 topK 기본값
 DOCUMENT_TOP_K = 5
-# [임시] 증상 문의는 성분이 같은 제품이 여러 개 나와 SRC-01 최대값으로 찾는다
+# [임시] 증상 문의는 성분 구성마다 하나씩 받아 SAF-01로 거르므로 SRC-01 최대값으로 찾는다
 SYMPTOM_TOP_K = 20
 
 
@@ -53,7 +53,9 @@ class SearchDocumentSearcher:
                     sections=list(sub_question.sections),
                 ),
                 top_k=SYMPTOM_TOP_K if is_open_symptom_search else DOCUMENT_TOP_K,
-            )
+            ),
+            # 성분을 모두 확인할 수 있는 약만 성분 구성마다 하나씩 찾는다
+            by_combination=is_open_symptom_search,
         )
         # 결과가 있어도 근거로 쓰기 어렵다고 판단한 검색이면 쓰지 않는다 (SRC-01 hasEvidence)
         if not data.has_evidence:
