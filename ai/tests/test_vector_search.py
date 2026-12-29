@@ -43,15 +43,19 @@ class FakePool:
         self.rows = rows or []
         self.error = error
         self.params: dict[str, Any] | None = None
+        self.prepare: bool | None = None
 
     @contextmanager
     def connection(self) -> Iterator["FakePool"]:
         yield self
 
-    def execute(self, sql: str, params: dict[str, Any]) -> "FakePool":
+    def execute(
+        self, sql: str, params: dict[str, Any], *, prepare: bool | None = None
+    ) -> "FakePool":
         if self.error:
             raise self.error
         self.params = params
+        self.prepare = prepare
         return self
 
     def fetchall(self) -> list[tuple[Any, ...]]:
@@ -93,6 +97,8 @@ async def test_search_embeds_query_and_passes_filters() -> None:
     assert pool.params["sections"] == ["효능"]
     assert pool.params["source_types"] == ["EASY"]
     assert pool.params["limit"] == 20
+    # 계획을 재사용하면 반복할 때 느려진다 (vector_search.py)
+    assert pool.prepare is False
     assert hits[0].chunk_id == 10231
     assert hits[0].source_type is SourceType.EASY
     assert hits[0].score == pytest.approx(0.61)
