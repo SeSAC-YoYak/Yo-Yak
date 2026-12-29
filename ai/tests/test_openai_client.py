@@ -19,10 +19,12 @@ from app.clients import openai_client
 from app.clients.masking import PiiType
 from app.clients.openai_client import (
     ChatTurn,
+    call_with_tools,
     embed_texts,
     generate_text,
     parse_structured,
 )
+from app.clients.tool_calling import ToolCall, ToolStep, ToolTurn, to_tool_spec
 from app.core.exceptions import DependencyUnavailableError
 from tests.conftest import make_settings
 
@@ -964,3 +966,109 @@ async def test_embed_never_logs_text_or_vector(
 
     for secret in (PROMPT, FAKE_KEY, "0.123456"):
         assert secret not in caplog.text
+
+
+# ---------- 도구 호출 ----------
+
+
+class SearchInput(BaseModel):
+    """약을 찾는다."""
+
+    name: str
+
+
+REASONING_ITEM = {
+    "id": "rs_1",
+    "type": "reasoning",
+    "summary": [],
+    "encrypted_content": "encrypted",
+}
+CALL_ITEM = {
+    "id": "fc_1",
+    "type": "function_call",
+    "call_id": "call_1",
+    "name": "search",
+    "arguments": '{"name": "○○정"}',
+    "status": "completed",
+}
+
+
+def _output(*items: dict[str, object]) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "id": "resp_test",
+            "object": "response",
+            "status": "completed",
+            "output": list(items),
+        },
+    )
+
+
+async def _call_tools(**overrides: object) -> ToolTurn:
+    arguments: dict[str, object] = {
+        "instructions": "테스트 프롬프트",
+        "user_input": "○○정 찾아줘",
+        "tools": [to_tool_spec("search", SearchInput)],
+        "tool_choice": "required",
+        "timeout": 1,
+        "model": "test-model",
+    }
+    return await call_with_tools(**(arguments | overrides))
+
+
+@pytest.mark.asyncio
+async def test_call_with_tools_sends_tools_and_reads_calls(mock_api) -> None:
+    requests = mock_api(lambda _: _output(REASONING_ITEM, CALL_ITEM))
+
+    turn = await _call_tools()
+
+    assert turn.calls == (ToolCall("call_1", "search", '{"name": "○○정"}'),)
+    assert turn.text == ""
+    # SDK의 응답 객체를 내보내지 않는다
+    assert turn.provider_items == (REASONING_ITEM, CALL_ITEM)
+    body = json.loads(requests[0].content)
+    assert body["tool_choice"] == "required"
+    assert body["store"] is False
+    (tool,) = body["tools"]
+    assert (tool["type"], tool["name"], tool["strict"]) == ("function", "search", True)
+    assert tool["description"] == "약을 찾는다."
+    assert tool["parameters"]["required"] == ["name"]
+
+
+@pytest.mark.asyncio
+async def test_call_with_tools_returns_results_after_original_output(mock_api) -> None:
+    """추론 내용과 고른 도구를 받은 그대로 돌려준 뒤 실행 결과를 붙인다. 연락처는 한 번 더 가린다"""
+    requests = mock_api(
+        lambda _: (
+            _output(REASONING_ITEM, CALL_ITEM)
+            if len(requests) == 1
+            else _reply(_text("답변이에요."))
+        )
+    )
+    first = await _call_tools()
+
+    turn = await _call_tools(
+        steps=[ToolStep(first, ("근거 010-1234-5678",))], tool_choice="auto"
+    )
+
+    assert (turn.text, turn.calls) == ("답변이에요.", ())
+    question, *rest = json.loads(requests[1].content)["input"]
+    assert question == {"role": "user", "content": "○○정 찾아줘"}
+    assert rest == [
+        REASONING_ITEM,
+        CALL_ITEM,
+        {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": "근거 [연락처]",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_call_with_tools_rejects_empty_response(mock_api) -> None:
+    mock_api(lambda _: _output(REASONING_ITEM))
+
+    with pytest.raises(DependencyUnavailableError):
+        await _call_tools()

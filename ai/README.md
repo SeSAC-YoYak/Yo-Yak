@@ -735,6 +735,7 @@ OpenAI는 **반드시 [`app/clients/openai_client.py`](app/clients/openai_client
 | --- | --- | --- |
 | `generate_text` | 글 생성 | `str` |
 | `parse_structured` | 글이나 사진을 읽어 정해진 형식으로 받기 | `schema`로 넘긴 Pydantic 객체 |
+| `call_with_tools` | 모델이 도구를 고르거나 답을 쓰기 (도구 실행은 부르는 쪽) | `ToolTurn` |
 | `embed_texts` | 임베딩 | `list[list[float]]` (입력 순서, 1536차원) |
 | `mask_text` | 개인정보 마스킹 (OpenAI를 부르지 않음) | `str` |
 
@@ -820,6 +821,49 @@ async def read_label(image: bytes) -> LabelResult:
 
 - `user_input`과 `image` 중 하나는 꼭 넘깁니다. 둘 다 넘겨도 됩니다.
 - 스키마의 모든 칸은 필수로 두고, 없을 수 있는 값은 `str | None`처럼 적습니다. `dict`처럼 칸 이름이 정해지지 않은 타입은 OpenAI가 거부할 수 있습니다.
+
+#### 도구 고르기: `call_with_tools`
+
+```python
+from pydantic import BaseModel, Field
+
+from app.clients.openai_client import call_with_tools
+from app.clients.tool_calling import ToolStep, to_tool_spec
+
+
+class FindDrug(BaseModel):
+    """약 이름으로 약을 찾는다."""
+
+    name: str = Field(description="사용자가 말한 약 이름")
+
+
+TOOLS = [to_tool_spec("find_drug", FindDrug)]
+
+
+async def answer(question: str) -> str:
+    turn = await call_with_tools(
+        instructions="도구로 확인한 내용으로만 답하세요.",
+        user_input=question,
+        tools=TOOLS,
+        tool_choice="required",  # 도구를 꼭 고릅니다
+        timeout=4.0,
+    )
+    # 도구 실행은 부르는 쪽이 합니다. 결과는 turn.calls와 같은 순서로 넣습니다
+    outputs = tuple("찾은 약: ○○정" for _ in turn.calls)
+    turn = await call_with_tools(
+        instructions="도구로 확인한 내용으로만 답하세요.",
+        user_input=question,
+        tools=TOOLS,
+        tool_choice="none",  # 답만 씁니다
+        steps=[ToolStep(turn, outputs)],
+        timeout=4.0,
+    )
+    return turn.text
+```
+
+- 입력과 출력 형식은 [`app/clients/tool_calling.py`](app/clients/tool_calling.py)에 있습니다. 모델 회사가 달라도 같은 형식을 씁니다.
+- 실행 결과(`outputs`)는 `context`처럼 **주민번호와 연락처만** 가립니다. 모델에 필요한 칸만 고르고, 사용자 기록으로 만든 글은 `mask_text`를 먼저 적용합니다.
+- 호출 횟수와 전체 시간 제한은 부르는 쪽에서 관리합니다. 토큰과 비용은 호출마다 공통 모듈이 기록합니다.
 
 #### 임베딩: `embed_texts`
 
