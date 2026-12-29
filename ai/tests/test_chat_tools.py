@@ -2,6 +2,7 @@
 
 import json
 import logging
+from typing import Any
 
 import pytest
 from openai import pydantic_function_tool
@@ -14,6 +15,7 @@ from app.graph.tools import (
     TOOL_INPUTS,
     TOOL_INTENTS,
     CheckCombination,
+    DocumentSection,
     GuideKind,
     ProposeAction,
     ReplyGuide,
@@ -25,6 +27,7 @@ from app.graph.tools import (
     parse_tool_input,
     to_model_output,
     to_notices,
+    to_search_sections,
 )
 from app.schemas.chat import ActionType, Intent, ResponseType, Topic
 from app.schemas.safety_check import (
@@ -37,12 +40,21 @@ from app.schemas.safety_check import (
 
 CURRENT_SEQ = "200000001"
 NEW_SEQ = "200000004"
-ITEM_NAMES = {CURRENT_SEQ: "○○정", NEW_SEQ: "◇◇콜드시럽"}
+OTHER_SEQ = "200000005"
+ITEM_NAMES = {CURRENT_SEQ: "○○정", NEW_SEQ: "◇◇콜드시럽", OTHER_SEQ: "□□정"}
 EVIDENCE = Evidence(f"SAF:DUPLICATE_INGREDIENT:{NEW_SEQ}:0", "같은 성분이 있어요.")
 
 
 def unchecked(item_seq: str) -> UncheckedItem:
     return UncheckedItem(item_seq=item_seq, reason=UncheckedReason.NO_INGREDIENT_DATA)
+
+
+def safety_notice(
+    item_seq: str, message: str, notice_type: NoticeType = NoticeType.PARTIALLY_CHECKED
+) -> dict[str, Any]:
+    """SAF-01 안내에 그 약의 itemSeq를 더한 것 (SafetyCheckOutcome.notices)"""
+    notice = SafetyNotice(notice_type=notice_type, message=message)
+    return {"itemSeq": item_seq, **notice.model_dump(by_alias=True)}
 
 
 # ---------------------------------------------------------------- 도구 입력
@@ -94,6 +106,22 @@ def test_parse_rejects_wrong_input_without_logging_it(
 
     assert "도구 입력 형식 오류" in caplog.text
     assert "비밀약" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("section", "expected"),
+    [
+        (DocumentSection.SIDE_EFFECT, ("부작용", "주의")),
+        (DocumentSection.INTERACTION, ("상호작용", "주의")),
+        (DocumentSection.CAUTION, ("주의",)),
+        (DocumentSection.EFFICACY, ("효능",)),
+        (DocumentSection.USAGE, ("용법",)),
+    ],
+)
+def test_side_effect_and_interaction_also_search_caution(
+    section: DocumentSection, expected: tuple[str, ...]
+) -> None:
+    assert to_search_sections(section) == expected
 
 
 def test_every_tool_has_intent() -> None:
@@ -170,28 +198,55 @@ def test_all_checked_has_no_notice() -> None:
 
 
 def test_unchecked_drugs_and_checks_are_told() -> None:
-    """먹는 약을 확인하지 못한 것도 알린다. SAF-01 notices는 고치지 않고 그대로 쓴다"""
-    partial = SafetyNotice(
-        notice_type=NoticeType.PARTIALLY_CHECKED,
-        message="일부 성분(△△)은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요.",
-    ).model_dump(by_alias=True)
+    """먹는 약을 확인하지 못한 것도 알린다"""
+    message = "일부 성분(△△)은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요."
     outcome = SafetyCheckOutcome(
         unchecked_items=(unchecked(NEW_SEQ), unchecked(CURRENT_SEQ)),
-        notices=(partial, partial),
+        notices=(safety_notice(OTHER_SEQ, message),),
         unchecked_checks=("DISEASE", "LACTATION"),
     )
 
     assert to_notices(outcome, ITEM_NAMES) == (
         "안전 확인을 하지 못한 약이 있어요: ◇◇콜드시럽, ○○정. 약사에게 확인하세요.",
-        partial["message"],
+        f"□□정: {message}",
         "확인하지 못한 항목이 있어요: 질환 주의, 수유 중 주의. 약사에게 확인하세요.",
     )
 
 
+def test_same_notice_is_told_for_each_drug() -> None:
+    """문구가 같아도 어느 약 이야기인지 알 수 있게 약마다 한 줄씩 나온다 (#132 리뷰)"""
+    message = "이 약은 함께 먹으면 안 되는 약이 있는지 확인하지 못했어요."
+    outcome = SafetyCheckOutcome(
+        notices=(safety_notice(NEW_SEQ, message), safety_notice(OTHER_SEQ, message))
+    )
+
+    assert to_notices(outcome, ITEM_NAMES) == (
+        f"◇◇콜드시럽: {message}",
+        f"□□정: {message}",
+    )
+
+
+def test_current_drug_notice_is_told_once_as_written() -> None:
+    """후보 약마다 같은 문구로 오고, 지금 먹는 약 이름이 이미 들어 있다"""
+    message = "지금 드시는 약(○○정)과 함께 먹으면 안 되는지 모두 확인하지는 못했어요."
+    current = NoticeType.CURRENT_DRUG_PARTIALLY_CHECKED
+    outcome = SafetyCheckOutcome(
+        notices=(
+            safety_notice(NEW_SEQ, message, current),
+            safety_notice(OTHER_SEQ, message, current),
+        )
+    )
+
+    assert to_notices(outcome, ITEM_NAMES) == (message,)
+
+
 def test_unknown_drug_does_not_show_code() -> None:
-    outcome = SafetyCheckOutcome(unchecked_items=(unchecked("299999999"),))
+    unknown = "299999999"
+    outcome = SafetyCheckOutcome(
+        unchecked_items=(unchecked(unknown),),
+        notices=(safety_notice(unknown, "지금은 허가가 끝난 약이에요."),),
+    )
 
-    (notice,) = to_notices(outcome, ITEM_NAMES)
-
-    assert UNKNOWN_DRUG_NAME in notice
-    assert "299999999" not in notice
+    for notice in to_notices(outcome, ITEM_NAMES):
+        assert UNKNOWN_DRUG_NAME in notice
+        assert unknown not in notice

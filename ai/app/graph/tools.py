@@ -36,6 +36,7 @@ from app.graph.messages import (
 )
 from app.graph.state import Evidence
 from app.schemas.chat import ActionCard, ActionType, Card, Intent, ResponseType
+from app.schemas.safety_check import NoticeType
 from app.services.safety_check_service import shorten_names
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,19 @@ class DocumentSection(StrEnum):
     CAUTION = "주의"
     INTERACTION = "상호작용"
     SIDE_EFFECT = "부작용"
+
+
+# 부작용·상호작용 설명이 '주의' 조각에 들어 있는 약이 많아 '주의'도 함께 찾는다 (#132 리뷰)
+SECTIONS_ALSO_IN_CAUTION = frozenset(
+    {DocumentSection.INTERACTION, DocumentSection.SIDE_EFFECT}
+)
+
+
+def to_search_sections(section: DocumentSection) -> tuple[str, ...]:
+    """도구가 찾을 항목을 SRC-01 filters.sections로 바꾼다."""
+    if section in SECTIONS_ALSO_IN_CAUTION:
+        return section.value, DocumentSection.CAUTION.value
+    return (section.value,)
 
 
 class GuideKind(StrEnum):
@@ -281,8 +295,13 @@ def to_notices(
         notices.append(
             unchecked_drugs_notice(shorten_names(list(dict.fromkeys(names))))
         )
-    # SAF-01: 화면에 그대로 보여줄 안내 문구
-    notices.extend(notice["message"] for notice in outcome.notices)
+    for notice in outcome.notices:
+        message = notice["message"]
+        # SAF-01 문구는 '이 약은 ~'처럼 약 이름이 없다. 지금 먹는 약 안내에만 이름이 들어 있다
+        if notice["noticeType"] != NoticeType.CURRENT_DRUG_PARTIALLY_CHECKED:
+            name = item_names.get(notice["itemSeq"], UNKNOWN_DRUG_NAME)
+            message = f"{name}: {message}"
+        notices.append(message)
     if outcome.unchecked_checks:
         labels = [UNCHECKED_CHECK_LABELS[check] for check in outcome.unchecked_checks]
         notices.append(unchecked_checks_notice(", ".join(labels)))
