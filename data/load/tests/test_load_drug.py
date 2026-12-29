@@ -70,14 +70,34 @@ def raw_rows(monkeypatch: pytest.MonkeyPatch):
 
 def test_duplicate_ingredient_uses_later_row_when_first_has_no_amount(raw_rows) -> None:
     raw_rows([_row("1", "M1", ""), _row("1", "M1", "250(역가)", "밀리그램")])
-    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", Decimal("250"), "밀리그램")]
+    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", Decimal("250"), "밀리그램", None, None)]
 
 
 def test_duplicate_ingredient_keeps_first_row_when_it_has_amount(raw_rows) -> None:
     raw_rows([_row("1", "M1", "100"), _row("1", "M1", "200"), _row("1", "M1", "")])
-    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", Decimal("100"), "mg")]
+    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", Decimal("100"), "mg", None, None)]
 
 
 def test_duplicate_ingredient_without_any_amount_keeps_first_row(raw_rows) -> None:
     raw_rows([_row("1", "M1", "", "mg"), _row("1", "M1", "적량", "g")])
-    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", None, "mg")]
+    assert build_ingredient_rows({"1"}) == [("1", "M1", "성분", None, "mg", None, None)]
+
+
+PER_TABLET = {"1": (Decimal("1"), "정")}
+
+
+def test_per_amount_is_saved_for_each_ingredient(raw_rows) -> None:
+    raw_rows([_row("1", "M1", "100"), _row("1", "M2", "5"), _row("2", "M1", "100")])
+    rows = build_ingredient_rows({"1", "2"}, PER_TABLET)
+    assert [row[5:] for row in rows] == [(Decimal("1"), "정"), (Decimal("1"), "정"), (None, None)]
+
+
+def test_per_amount_is_null_for_repeated_ingredient(raw_rows) -> None:
+    raw_rows([_row("1", "M1", "29.25"), _row("1", "M1", "9.75"), _row("1", "M2", "5")])
+    rows = build_ingredient_rows({"1"}, PER_TABLET)
+    assert [row[5] for row in rows] == [None, Decimal("1")]
+
+
+def test_per_amount_is_null_when_total_groups_are_many(raw_rows) -> None:
+    raw_rows([_row("1", "M1", "100") | {"TAMT_SEQ": "1"}, _row("1", "M2", "5") | {"TAMT_SEQ": "2"}])
+    assert [row[5] for row in build_ingredient_rows({"1"}, PER_TABLET)] == [None, None]

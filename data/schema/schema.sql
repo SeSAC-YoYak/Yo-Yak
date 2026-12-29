@@ -679,7 +679,10 @@ CREATE TABLE drug_ingredient (
     ingredient_name VARCHAR(300) NOT NULL,
     amount NUMERIC(14,4),
     unit VARCHAR(20),
-    UNIQUE (item_seq, mtral_code)
+    per_amount NUMERIC(14,4),
+    per_unit VARCHAR(20),
+    UNIQUE (item_seq, mtral_code),
+    CONSTRAINT drug_ingredient_per_amount_check CHECK ((per_amount IS NULL) = (per_unit IS NULL) AND per_amount > 0)
 );
 COMMENT ON TABLE drug_ingredient IS '제품 성분: 허가정보 주성분 API. 제품 → 주성분 코드(M코드)·함량. 같은 성분 중복과 오늘 성분 복용량 계산에 씀.';
 COMMENT ON COLUMN drug_ingredient.id IS 'ID - 대리키';
@@ -688,6 +691,8 @@ COMMENT ON COLUMN drug_ingredient.mtral_code IS '주성분 코드(M코드) - MTR
 COMMENT ON COLUMN drug_ingredient.ingredient_name IS '성분명';
 COMMENT ON COLUMN drug_ingredient.amount IS '함량';
 COMMENT ON COLUMN drug_ingredient.unit IS '함량 단위';
+COMMENT ON COLUMN drug_ingredient.per_amount IS '함량의 기준 분량 - MATERIAL_NAME 총량에서 읽음 (1정 → 1, 100mL 중 → 100). 하나로 정할 수 없으면 NULL';
+COMMENT ON COLUMN drug_ingredient.per_unit IS '기준 단위 - 정 / 캡슐 / 포 / mL / g / 회';
 CREATE INDEX ix_drug_ingredient_item_seq ON drug_ingredient (item_seq);
 CREATE INDEX ix_drug_ingredient_mtral ON drug_ingredient (mtral_code);
 
