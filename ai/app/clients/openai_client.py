@@ -20,7 +20,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from openai import (
     APIStatusError,
@@ -32,6 +32,7 @@ from openai import (
 from openai.types import CreateEmbeddingResponse
 from openai.types.responses import (
     EasyInputMessageParam,
+    FunctionToolParam,
     Response,
     ResponseFormatTextJSONSchemaConfigParam,
     ResponseInputMessageContentListParam,
@@ -40,6 +41,13 @@ from openai.types.responses import (
 from pydantic import BaseModel, ValidationError
 
 from app.clients.masking import PiiType, mask_text, mask_types
+from app.clients.tool_calling import (
+    ToolCall,
+    ToolChoice,
+    ToolSpec,
+    ToolStep,
+    ToolTurn,
+)
 from app.core.config import get_settings
 from app.core.exceptions import DependencyUnavailableError
 from app.core.tracing import get_langfuse
@@ -362,6 +370,79 @@ async def parse_structured[T: BaseModel](
         # 오류 메시지에는 응답 내용이 들어 있어 오류 종류만 남긴다
         kinds = ",".join(sorted({error["type"] for error in exc.errors()}))
         raise _reject_response(operation, f"invalid_format:{kinds}") from None
+
+
+def _to_tool_param(spec: ToolSpec) -> FunctionToolParam:
+    return {
+        "type": "function",
+        "name": spec.name,
+        "description": spec.description,
+        "parameters": spec.parameters,
+        "strict": True,
+    }
+
+
+def _to_step_items(operation: str, step: ToolStep) -> list[dict[str, Any]]:
+    """모델이 고른 내용을 받은 그대로 돌려준 뒤 실행 결과를 붙인다."""
+    outputs = [
+        {
+            "type": "function_call_output",
+            "call_id": call.call_id,
+            "output": _guard_context(operation, output),
+        }
+        for call, output in zip(step.turn.calls, step.outputs, strict=True)
+    ]
+    return [*step.turn.provider_items, *outputs]
+
+
+async def call_with_tools(
+    *,
+    instructions: str,
+    user_input: str,
+    tools: Sequence[ToolSpec],
+    tool_choice: ToolChoice,
+    timeout: float,
+    steps: Sequence[ToolStep] = (),
+    context: str | None = None,
+    history: Sequence[ChatTurn] = (),
+    model: str | None = None,
+) -> ToolTurn:
+    """모델이 도구를 고르거나 답을 쓴다. 도구 실행과 호출 횟수 제한은 부르는 쪽이 맡는다.
+
+    steps: 같은 질문에서 이미 고른 도구와 실행 결과. 순서대로 질문 뒤에 붙인다.
+        실행 결과(outputs)는 context처럼 주민번호·연락처만 안전망으로 가린다.
+        부르는 쪽에서 필요한 것만 골라 넣는다.
+    나머지는 generate_text와 같다.
+    """
+    operation = "call_with_tools"
+    resolved_model = _resolve_model(model)
+    items: list[Any] = [*_build_input(operation, user_input, context, history)]
+    for step in steps:
+        items.extend(_to_step_items(operation, step))
+
+    async def send(client: AsyncOpenAI) -> Response:
+        return await client.responses.create(
+            model=resolved_model,
+            instructions=instructions,
+            input=items,
+            tools=[_to_tool_param(spec) for spec in tools],
+            tool_choice=tool_choice,
+            store=False,
+        )
+
+    response = await _request(operation, timeout, send, model=resolved_model)
+    if reason := _unusable_reason(response):
+        raise _reject_response(operation, reason)
+    calls = tuple(
+        ToolCall(item.call_id, item.name, item.arguments)
+        for item in response.output
+        if item.type == "function_call"
+    )
+    text = _final_text(response)
+    if not calls and not text:
+        raise _reject_response(operation, "empty")
+    provider_items = tuple(item.to_dict(mode="json") for item in response.output)
+    return ToolTurn(text, calls, provider_items)
 
 
 async def embed_texts(

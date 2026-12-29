@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from app.clients import openai_client
-from app.clients.openai_client import embed_texts, generate_text
+from app.clients.openai_client import call_with_tools, embed_texts, generate_text
 from app.core.exceptions import DependencyUnavailableError
 from tests.test_openai_client import (  # noqa: F401 - pytest fixture 재사용
     DIMENSIONS,
@@ -133,6 +133,30 @@ async def test_generate_text_records_model_and_tokens_only(
     assert _attributes(span)["langfuse.observation.model.name"] == "test-model"
     assert _usage(span) == {"input": 120, "output": 30}
     # 질문·답변 글은 남기지 않는다 (코드 컨벤션 8번)
+    recorded = _readable([span])
+    assert "홍길동" not in recorded
+    assert "비밀" not in recorded
+
+
+@pytest.mark.asyncio
+async def test_tool_call_records_model_and_tokens_only(
+    fake_openai, langfuse: Langfuse, exporter: InMemorySpanExporter
+) -> None:
+    fake_openai(lambda _: _reply_with_usage("비밀 답변이에요"))
+
+    await call_with_tools(
+        instructions="테스트 프롬프트",
+        user_input=PROMPT,
+        tools=[],
+        tool_choice="auto",
+        timeout=1,
+        model="test-model",
+    )
+
+    [span] = _finished(langfuse, exporter)
+    assert span.name == "call_with_tools"
+    assert _attributes(span)["langfuse.observation.model.name"] == "test-model"
+    assert _usage(span) == {"input": 120, "output": 30}
     recorded = _readable([span])
     assert "홍길동" not in recorded
     assert "비밀" not in recorded
