@@ -6,8 +6,8 @@ export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png"];
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const INVALID_IMAGE_MESSAGE = "사진 파일(JPG, PNG)만 올릴 수 있어요.";
 
-// NFR-008·REG-01: 인식 타임아웃 20초
-export const RECOGNIZE_TIMEOUT_MS = 20000;
+// NFR-008·REG-01: 인식 타임아웃 20초 -> 메인 서버 기다리는 시간 25초 + 여유 시간 5초
+export const RECOGNIZE_TIMEOUT_MS = 30000;
 
 // 잘라낸 사진의 긴 변 최대 길이. 글자는 읽히고 용량은 10MB보다 충분히 작게.
 const MAX_OUTPUT_SIDE = 2000;
