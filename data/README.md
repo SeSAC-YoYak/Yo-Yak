@@ -170,6 +170,9 @@ psql -d yoyak -f verify.sql
 
 - `dur_ingredient` 1,477개(계열명 있음 397개), `dur_ingredient_map` 2,227행. DUR 성분 892개가 의약품 26,850개(63%)와 이어진다.
   - 12/24 보완 연결(#102) 398행(`AUTO` 193, `APPROVED` 205)을 더해 2,625행. DUR 성분 1,098개가 의약품 29,778개(70%)와 이어진다.
+  - 12/29 아세트아미노펜(D000147)의 표기가 다른 M코드 3개(제피세립·과립·미분화)를 더해 2,628행, 의약품 29,781개.
+  - 12/29 하루 최대 용량이 있는 성분 중 이름은 같고 M코드만 빠진 6개(올메사르탄메독소밀·페람파넬·토실리주맙·레고라페닙·세프타지딤·카르복시말토오스수산화제이철착염)를 더해 2,634행, 의약품 29,816개.
+  - 12/29 시메티콘(D000814)의 산·파우더·에멀젼·유제 M코드 7개를 더해 2,641행, 의약품 29,830개. 허가정보에 '시메티콘으로서 N mg'이 적혀 있다. 이름이 비슷한 니코틴산아미드·니코틴산벤질은 니코틴산·니코틴과 다른 성분이라 연결하지 않는다.
 - `verify.sql` 통과: 시드 약 5개가 각자 자기 성분 하나에만 이어짐(노바스크 → 암로디핀 D000152 등). `load_dur.py`를 두 번 실행해도 건수 같음.
 - 병용금기에서 합친 4쌍: 원본이 완전히 같은 2쌍, 발프로산↔메로페넴(R5로 같아짐), 할로페리돌↔레보도파(저장하지 않는 `MIXTURE_CLASS`만 다름). 금기 사유가 다른 네라티닙↔리팜피신은 두 행 모두 둔다.
 - 스키마 변경 (정종일 님 승인): 연령 단위·조건 칸(`age_unit`, `age_condition` 이상/초과 추가), `form_name`, `pregnancy_grade`, `partner_mix_ingredients`.
@@ -184,17 +187,17 @@ psql -d yoyak -f verify.sql
 
 `mapping/tables/dur_ingredient_map_extra.csv`는 DUR 성분정보에 M코드가 없는 D코드 320개의 연결과, M코드가 일부만 있는 D코드에서 빠진 연결을 채운다. `load_dur.py`가 `review_status`를 보고 넣는다. DB에 직접 넣은 연결은 다시 적재할 때 지워지므로 CSV에 적는다.
 
-| `review_status` | 뜻 | 적재 | 12/24 행 |
+| `review_status` | 뜻 | 적재 | 12/29 행 |
 |---|---|---|---|
 | `AUTO` | 단일 성분 약에서 찾음 | O | 193 (성분 157개) |
 | `PENDING` | 검수 전. 복합제나 `drug_ingredient`에서 이름으로 골랐거나, M코드가 이미 다른 D코드에 연결됐거나, 여러 성분이 묶인 이름(`note`). 지금 남은 행은 모두 전문가 확인이 필요한 향후 과제 | X | 14 (성분 12개) |
-| `APPROVED` | 사람이 확인함 | O | 205 (성분 138개) |
+| `APPROVED` | 사람이 확인함 | O | 221 (성분 146개) |
 | `REJECTED` | 사람이 틀렸다고 판단함 | X | 30 (성분 11개) |
 
 - 남은 `PENDING` 14행은 약이 몸에 들어가는 길이 달라 금기를 그대로 적용해도 되는지 모르는 약이다. 바르는 약·점안액 11행, 흡입제(플루티카손) 2행, 릴피비린 주사제 1행. 전문가 확인 뒤 연결한다 (12/24 결정). 그때까지 이 연결로만 찾을 수 있는 금기는 경고하지 않는다.
 - 테노포비르알라페나미드(6행), 시프로테론아세테이트(1행)는 따로 있는 D코드에 병용금기 규칙이 없어 원래 성분에도 연결했다. 아세틸스피라마이신(1행)은 스피라마이신으로 연결했다 (12/24 결정).
 - 검수한 뒤 `load_dur.py` → `load_graph.py` 순서로 다시 적재한다. 위 네 값이 아니면 적재하지 않고 오류로 끝난다.
-- `source`가 `DRUG_NAME`인 193행은 병용금기 성분의 빠진 연결을 성분명으로 찾은 후보다(M코드가 없던 성분 66행, 일부만 있던 성분 127행). 병용금기 성분은 API로 M코드를 찾았어도 다른 표기를 더 찾는다. `item_count`는 그 M코드가 든 약의 수(허가 끝난 약 포함)다. `note`는 검수할 때 볼 점이다.
+- `source`가 `DRUG_NAME`인 209행은 `--code`로 찾은 16행(12/29, 아세트아미노펜 3행과 하루 최대 용량 성분 13행)을 빼면 병용금기 성분의 빠진 연결을 성분명으로 찾은 후보다(M코드가 없던 성분 66행, 일부만 있던 성분 127행). 병용금기 성분은 API로 M코드를 찾았어도 다른 표기를 더 찾는다. `item_count`는 그 M코드가 든 약의 수(허가 끝난 약 포함)다. `note`는 검수할 때 볼 점이다.
   - '성분명이 같음': `(미분화)`·과립 같은 표기만 다르다. 먼저 보면 빠르다.
   - '성분명이 이름 앞부분이 아님': 다른 성분일 수 있다 (에페드린 ↔ dl-메틸에페드린). 황산수소클로피도그렐처럼 염이 앞에 온 것도 있다.
   - '이름이 더 가까운 성분': 그 D코드의 M코드일 수 있다.
@@ -226,7 +229,7 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 | `(:Ingredient)-[:IN_SERIES]->(:Series)` | 계열명이 있는 성분 | 397 |
 | `(:Ingredient)-[:CONTRAINDICATED {ruleId, selfMix, partnerMix, prohibitContent}]->(:Ingredient)` | `dur_rule` 병용금기 **한 행 = 관계 하나** | 1,766 (성분 쌍 1,250) |
 | `(:Drug {itemSeq, itemName, etcOtc, atcCode, permitStatus, mtralCodes})` | `drug` 한 행. `permitStatus`는 `permit_status`, `mtralCodes`는 `drug_ingredient` M코드 목록(없으면 `[]`) | 42,670 (12/24, 정상 35,179) |
-| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 39,668 (약 29,778, 12/24) |
+| `(:Drug)-[:CONTAINS {mtralCodes}]->(:Ingredient)` | `drug_ingredient` M코드 → `dur_ingredient_map` → D코드. 약·성분 쌍마다 하나. `mtralCodes`는 이 D코드로 이어진 그 약의 M코드들 | 39,846 (약 29,830, 12/29) |
 
 - 제약조건: `Ingredient.code`, `Series.name`, `Drug.itemSeq` UNIQUE (Community는 UNIQUE만 지원).
 - 관계 방향은 원본 그대로 `ingredient_code → partner_ingredient_code`. `selfMix`는 출발 성분 쪽 조건(`mix_ingredients`), `partnerMix`는 도착 성분 쪽 조건(`partner_mix_ingredients`)이고, 조건이 없으면 `[]`.
