@@ -342,7 +342,7 @@ function RxUpload() {
               개인정보가 보이면 OpenAI로 전송될 수 있어요. 보내기 전에 꼭 확인해 주세요.
             </Note>
             {readMutation.isPending && (
-              <LoadingState message="약 정보를 읽는 중이에요 (최대 20초)" />
+              <LoadingState message="약 정보를 읽는 중이에요 (최대 30초)" />
             )}
             {readError && (
               <Note tone="red" icon="warn" title="사진을 읽지 못했어요">
