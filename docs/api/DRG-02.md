@@ -1,13 +1,13 @@
 # DRG-02
 
-> 원본: 노션 'DRG-02' 페이지 · 2026-12-22 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRG-02' 페이지 · 2026-12-29 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 기능명: 허가 용법·하루 최대 용량 조회
 담당자: 한수민
 분류: 의약품 정보
-상태: 시작전
+상태: 작성완료
 인증: 서버 간
 
 ### 기본 정보
@@ -90,13 +90,13 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
-| applied | Object | N | `age`에 맞는 범위. `age`가 없거나 맞는 범위가 없으면 null |
+| applied | Object | N | `age`에 맞는 범위. `age`가 없거나 맞는 범위가 없으면 null. 나이가 적히지 않은 성인 범위는 만 19세부터 맞는 것으로 봄 (12/29 결정) |
 | applied.doseMin / doseMax | Number | Y | 1회 최소·최대량 (선택 범위) |
 | applied.doseUnit | String | Y | 단위 (정 / 캡슐 / 포 / mL) |
 | applied.freqMin / freqMax | Integer | Y | 하루 최소·최대 횟수 |
 | applied.dailyMax | Number | N | 하루 최대 용량 |
 | applied.dailyMaxUnit | String | N | 하루 최대 용량 단위 |
-| applied.limitSource | String | Y | `DUR_CAPACITY` / `UD_DOC` / `CALCULATED` |
+| applied.limitSource | String | Y | `DUR_CAPACITY` / `UD_DOC` / `CALCULATED` / `EASY_DOC`(e약은요 용법 문서) |
 | applied.sourceText | String | N | 근거 원문 |
 | limits[] | Object[] | Y | `age`가 없을 때 나이별 범위 전체 (`applied`와 같은 구조) |
 | ingredientDailyMax[] | Object[] | Y | 성분 기준 하루 최대 용량 (DUR 용량주의). 같은 성분 합산 비교에 씀. 복합제 규칙은 성분별로 항목을 나눠 줌 |
@@ -121,7 +121,7 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 | 조건 괄호 (`(고령자)멕사졸람 1.5밀리그램`) | 4 | `condition`에 원문. `(18F)`·`(미분화)`는 성분 이름의 일부라 조건 아님 |
 | 값 없음·"비고 참고"·그 밖 | 23 | maxAmount null |
 
-**제형별 규칙**: 같은 성분인데 제형에 따라 값이 다른 단일제가 24개 있다 (플레카이니드 정제 400 / 주사 600). 서버가 이 약의 제형에 맞는 규칙만 내린다. `drug`에 제형 칸이 없어 품목명(정·캡슐·주 등)으로 맞추고, 맞출 수 없으면 그 성분의 maxAmount는 null이다.
+**제형별 규칙**: 같은 성분인데 제형에 따라 값이 다른 단일제가 24개 있다 (플레카이니드 정제 400 / 주사 600). 서버가 이 약의 제형에 맞는 규칙만 내린다. `drug`에 제형 칸이 없어 품목명(정·캡슐·주 등)으로 맞추고, 맞출 수 없으면 그 성분의 maxAmount는 null이다. 규칙의 제형이 '고형제/반고형제/액제'면 모든 제형에 적용한다. 정상 약 35,179개 중 993개는 품목명에서 제형을 읽지 못했고, 혈액제제·의료용 가스·한약이 많다 (12/29 로컬 DB).
 
 **추가 복용 판정** (DRG-01 성분 함량과 함께 쓸 때, 12/21·12/22 결정)
 
@@ -157,4 +157,3 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 - (12/9 결정) 용법 범위를 만들지 못한 일반의약품은 등록하지 않는다. 보호자 대신 등록·상담 등록도 같다.
 - 처방약도 이 API로 하루 최대 용량을 볼지. 지금은 추가 복용 계산에서 처방약 용량은 판단하지 않는다.
 - 조건이 붙은 규칙 중 "(고령자)"는 나이로 적용 여부를 정할 수 있다. 지금은 4건뿐이라 모두 '확인 필요'로 둔다.
-- 품목명으로 제형을 맞추는 규칙은 구현하면서 건수를 확인해 여기 적는다.
