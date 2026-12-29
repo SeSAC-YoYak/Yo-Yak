@@ -36,6 +36,7 @@ from app.schemas.chat import (
     Profile,
     Topic,
 )
+from app.schemas.safety_check import UncheckedItem
 
 
 @dataclass(frozen=True)
@@ -71,10 +72,13 @@ class SafetyCheckOutcome:
     ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
     # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
     checked_item_seqs: tuple[str, ...] = ()
-    # results[].notices 그대로. 경고는 아니지만 다 확인하지 못했다는 안내 등 (12/28 추가)
+    # results[].notices에 그 약의 itemSeq를 더한 것. 문구에 약 이름이 없어 함께 담는다
+    # 경고는 아니지만 다 확인하지 못했다는 안내 등 (12/28 추가)
     notices: tuple[dict[str, Any], ...] = ()
     # uncheckedChecks 그대로. 이 사용자에게 필요한데 확인하지 못한 항목
     unchecked_checks: tuple[str, ...] = ()
+    # uncheckedItems 그대로. 후보 약뿐 아니라 지금 먹는 약도 온다 (그 약과의 병용금기를 확인하지 못함)
+    unchecked_items: tuple[UncheckedItem, ...] = ()
 
 
 @dataclass(frozen=True)
