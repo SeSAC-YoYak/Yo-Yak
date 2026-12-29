@@ -6,6 +6,7 @@ import Button from "@/components/common/Button";
 import Card from "@/components/common/Card";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import Icon from "@/components/common/Icon";
+import Note from "@/components/common/Note";
 import ScreenBody from "@/components/common/ScreenBody";
 import ScreenFooter from "@/components/common/ScreenFooter";
 import ScreenHeader from "@/components/common/ScreenHeader";
@@ -207,6 +208,11 @@ function RxConfirmEditor({ draft, context }) {
         <p className="m-0 text-sub">
           틀린 곳은 칸을 눌러서 고칠 수 있어요. 확인한 뒤에만 일정에 넣어요.
         </p>
+
+        {/* 잘못 읽은 이름이 다른 약 이름과 같으면 '이름 고침' 없이 지나갈 수 있어서 항상 보여준다 (12/28 결정, policy.md 이름 보정) */}
+        <Note tone="orange" icon="warn">
+          사진에서 읽은 약 이름이 실제와 다를 수 있어요. 약봉투와 이름·용량을 비교해 주세요.
+        </Note>
 
         {envelope.medications.map((med) => (
           <EnvelopeMedCard
