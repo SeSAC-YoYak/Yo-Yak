@@ -12,7 +12,7 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 from psycopg_pool import ConnectionPool
@@ -96,16 +96,18 @@ def fuse(
 def keep_one_per_combination(
     hits: list[HybridHit],
     combinations: Mapping[str, frozenset[str]],
-    key_matched_ids: frozenset[int] = frozenset(),
+    is_match: Callable[[ChunkHit], bool],
 ) -> list[HybridHit]:
-    """성분 구성이 같은 약 중 순위가 가장 높은 조각만 남긴다.
+    """조건에 맞는 조각만 두고, 성분 구성이 같은 약 중 순위가 가장 높은 것 하나를 남긴다.
 
-    핵심어(효능 용어)가 적힌 조각을 앞에 둔다. 같은 성분이어도 약마다 효능 문장이 달라, 순위만 보면
-    물어본 증상이 적히지 않은 약이 대표가 된다 (시메티콘: '복부팽만'이 없는 약이 남음, 12/29 실측).
+    조건을 먼저 본다. 같은 성분이어도 약마다 효능 문장이 달라, 하나로 줄인 뒤에 보면 그 성분이 통째로 빠진다
+    (시메티콘: '복부팽만'이 없는 약이 남음)
     """
     best: dict[frozenset[str], HybridHit] = {}
-    for hit in sorted(hits, key=lambda h: h.chunk.chunk_id not in key_matched_ids):
-        best.setdefault(combinations[hit.chunk.item_seq], hit)
+    for hit in hits:
+        combination = combinations[hit.chunk.item_seq]
+        if combination not in best and is_match(hit.chunk):
+            best[combination] = hit
     return list(best.values())
 
 
@@ -147,7 +149,7 @@ class HybridSearcher:
     ) -> None:
         self._keyword = keyword
         self._vector = vector
-        # {품목기준코드: 성분 구성}. by_combination 검색의 대상
+        # {품목기준코드: 성분 구성}. combination_filter 검색의 대상
         self._checkable_items = checkable_items or {}
 
     async def search(
@@ -157,20 +159,20 @@ class HybridSearcher:
         top_k: int,
         search_type: SearchType | str = SearchType.AUTO,
         *,
-        by_combination: bool = False,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> HybridSearchResult:
-        """by_combination: 성분을 모두 확인할 수 있는 일반의약품만 성분 구성마다 하나씩 찾는다 (증상 문의)."""
+        """combination_filter: 성분을 모두 확인할 수 있는 일반의약품 중 이 조건에 맞는 약을
+        성분 구성마다 하나씩 찾는다 (증상 문의).
+        """
         # 문자열 "NAME"도 받는다. StrEnum은 == 비교는 되지만 is 비교는 문자열과 다르다.
         # 잘못된 값은 여기서 ValueError로 바로 드러나게 한다
         search_type = SearchType(search_type)
         limit = CANDIDATE_LIMIT
-        combinations = None
-        if by_combination:
+        if combination_filter is not None:
             if not self._checkable_items:
                 # 빈 item_seqs는 '거르지 않음'이라 그대로 검색하면 확인할 수 없는 약이 나온다
                 return HybridSearchResult(search_type, (), False, ())
-            combinations = self._checkable_items
-            filters = replace(filters, item_seqs=tuple(combinations))
+            filters = replace(filters, item_seqs=tuple(self._checkable_items))
             limit = COMBINATION_CANDIDATE_LIMIT
         keyword_task = self._keyword.search(text, filters, limit)
         if search_type is SearchType.NAME:
@@ -181,7 +183,7 @@ class HybridSearcher:
                 (),
                 top_k,
                 used_vector=False,
-                combinations=combinations,
+                combination_filter=combination_filter,
             )
 
         # 두 검색을 동시에 부른다. 하나가 실패해도 다른 하나를 기다린 뒤 실패 종류를 본다
@@ -204,7 +206,7 @@ class HybridSearcher:
                 (),
                 top_k,
                 used_vector=False,
-                combinations=combinations,
+                combination_filter=combination_filter,
             )
         if isinstance(vector_outcome, BaseException):
             raise vector_outcome
@@ -219,11 +221,11 @@ class HybridSearcher:
             top_k,
             used_vector=True,
             keyword_weight=keyword_weight,
-            combinations=combinations,
+            combination_filter=combination_filter,
         )
 
-    @staticmethod
     def _finish(
+        self,
         search_type_used: SearchType,
         keyword: KeywordSearchResult,
         vector_hits: tuple[ChunkHit, ...],
@@ -231,23 +233,18 @@ class HybridSearcher:
         *,
         used_vector: bool,
         keyword_weight: float = 1.0,
-        combinations: Mapping[str, frozenset[str]] | None = None,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> HybridSearchResult:
         fused = fuse(keyword.hits, vector_hits, keyword_weight=keyword_weight)
-        # 근거 기준은 후보 50개로 정했다. 대상을 모두 가져오면 무관한 조각도 양쪽에 걸려 늘 '근거 있음'이 된다
-        evidence = has_evidence(
-            fuse(
-                keyword.hits[:CANDIDATE_LIMIT],
-                vector_hits[:CANDIDATE_LIMIT],
-                keyword_weight=keyword_weight,
-            ),
-            used_vector,
-            keyword.query.brands,
-            keyword.key_matched_ids,
-        )
-        if combinations is not None:
+        if combination_filter is not None:
             fused = keep_one_per_combination(
-                fused, combinations, keyword.key_matched_ids
+                fused, self._checkable_items, combination_filter
+            )
+            # 조건(효능에 그 증상이 적혀 있는지)을 원문으로 확인했으니 유사도 점수는 보지 않는다
+            evidence = bool(fused)
+        else:
+            evidence = has_evidence(
+                fused, used_vector, keyword.query.brands, keyword.key_matched_ids
             )
         return HybridSearchResult(
             search_type_used=search_type_used,

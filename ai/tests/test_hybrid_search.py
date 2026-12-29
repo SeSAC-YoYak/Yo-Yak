@@ -312,26 +312,34 @@ class RecordingVector(FakeVector):
         return await super().search(text, filters, limit)
 
 
+def any_chunk(chunk: ChunkHit) -> bool:
+    return True
+
+
 def test_keep_one_per_combination_keeps_best_ranked_chunk() -> None:
     hits = fuse((), (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1")))
-    kept = keep_one_per_combination(hits, COMBINATIONS)
+    kept = keep_one_per_combination(hits, COMBINATIONS, any_chunk)
     assert [h.chunk.chunk_id for h in kept] == [1, 3]
 
 
-def test_keep_one_per_combination_prefers_chunk_with_key_term() -> None:
-    # 같은 성분이어도 물어본 증상이 효능에 적힌 약이 대표가 된다
+def test_keep_one_per_combination_filters_before_choosing() -> None:
+    # 순위가 높은 약이 조건에 맞지 않으면 같은 성분의 다음 약이 대신한다
     hits = fuse((), (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1")))
-    kept = keep_one_per_combination(hits, COMBINATIONS, frozenset({2}))
+    kept = keep_one_per_combination(hits, COMBINATIONS, lambda c: c.item_seq != "A1")
     assert [h.chunk.chunk_id for h in kept] == [2, 3]
 
 
 @pytest.mark.asyncio
-async def test_by_combination_searches_only_checkable_items() -> None:
+async def test_combination_filter_searches_only_checkable_items() -> None:
     hits = (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1"))
     vector = RecordingVector(hits)
     target = HybridSearcher(FakeKeyword(hits), vector, COMBINATIONS)  # type: ignore[arg-type]
     result = await target.search(
-        "두통", SearchFilters(etc_otc="OTC"), 20, "SYMPTOM", by_combination=True
+        "두통",
+        SearchFilters(etc_otc="OTC"),
+        20,
+        "SYMPTOM",
+        combination_filter=any_chunk,
     )
     filters, limit = vector.received[0]
     assert set(filters.item_seqs) == set(COMBINATIONS)
@@ -341,24 +349,29 @@ async def test_by_combination_searches_only_checkable_items() -> None:
 
 
 @pytest.mark.asyncio
-async def test_by_combination_without_checkable_items_finds_nothing() -> None:
+async def test_combination_filter_without_checkable_items_finds_nothing() -> None:
     # 빈 item_seqs로 검색하면 모든 약이 나온다
     vector = FakeVector((hit(1, 0.9),))
     result = await searcher(FakeKeyword((hit(1),)), vector).search(
-        "두통", SearchFilters(), 20, "SYMPTOM", by_combination=True
+        "두통", SearchFilters(), 20, "SYMPTOM", combination_filter=any_chunk
     )
     assert (result.hits, result.has_evidence, vector.calls) == ((), False, 0)
 
 
 @pytest.mark.asyncio
-async def test_by_combination_evidence_uses_only_top_candidates() -> None:
-    # 대상을 모두 가져오면 무관한 조각도 양쪽에 걸린다. 근거는 앞의 50개로만 본다
-    low = MIN_VECTOR_SCORE - 0.1
-    fillers = tuple(item_hit(i, "A1", low) for i in range(100, 100 + CANDIDATE_LIMIT))
-    keyword = FakeKeyword((item_hit(1, "B1"),))
-    vector = FakeVector((*fillers, item_hit(1, "B1", low)))
-    target = HybridSearcher(keyword, vector, COMBINATIONS)  # type: ignore[arg-type]
-    result = await target.search(
-        "피곤", SearchFilters(), 20, "SYMPTOM", by_combination=True
+@pytest.mark.parametrize(("matched", "evidence"), [(True, True), (False, False)])
+async def test_combination_evidence_follows_filter(
+    matched: bool, evidence: bool
+) -> None:
+    # 원문으로 확인한 조건이 근거다. 유사도가 낮아도 맞으면 쓰고, 높아도 맞지 않으면 쓰지 않는다
+    score = MIN_VECTOR_SCORE - 0.1 if matched else MIN_VECTOR_SCORE + 0.3
+    target = HybridSearcher(
+        FakeKeyword(),  # type: ignore[arg-type]
+        FakeVector((item_hit(1, "B1", score),)),  # type: ignore[arg-type]
+        COMBINATIONS,
     )
-    assert not result.has_evidence
+    result = await target.search(
+        "피곤", SearchFilters(), 20, "SYMPTOM", combination_filter=lambda c: matched
+    )
+    assert result.has_evidence is evidence
+    assert bool(result.hits) is evidence

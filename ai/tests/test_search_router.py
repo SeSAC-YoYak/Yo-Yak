@@ -49,9 +49,9 @@ class FakeHybridSearcher:
         top_k: int,
         search_type: SearchType,
         *,
-        by_combination: bool = False,
+        combination_filter: object = None,
     ) -> HybridSearchResult:
-        assert not by_combination  # API로는 켤 수 없다
+        assert combination_filter is None  # API로는 켤 수 없다
         self.calls.append(
             {
                 "text": text,

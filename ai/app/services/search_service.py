@@ -7,6 +7,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 from fastapi import FastAPI
 from psycopg_pool import ConnectionPool
@@ -16,7 +17,7 @@ from app.retrieval.hybrid_search import (
     HybridSearchResult,
     create_hybrid_searcher,
 )
-from app.retrieval.models import SearchFilters
+from app.retrieval.models import ChunkHit, SearchFilters
 from app.schemas.search import SearchRequest, SearchResponseData, SearchResultItem
 
 logger = logging.getLogger(__name__)
@@ -66,15 +67,18 @@ class SearchService:
         self._searcher = searcher
 
     async def search(
-        self, request: SearchRequest, *, by_combination: bool = False
+        self,
+        request: SearchRequest,
+        *,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> SearchResponseData:
-        """by_combination은 상담의 증상 문의만 쓴다. SRC-01 API 요청 형식에는 없다."""
+        """combination_filter는 상담의 증상 문의만 쓴다. SRC-01 API 요청 형식에는 없다."""
         result = await self._searcher.search(
             request.query,
             to_filters(request),
             request.top_k,
             request.search_type,
-            by_combination=by_combination,
+            combination_filter=combination_filter,
         )
         # 검색어·결과 본문은 남기지 않는다 (코드 컨벤션 8번)
         logger.info(

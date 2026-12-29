@@ -1,5 +1,6 @@
 """SRC-01 검색 어댑터(SearchDocumentSearcher) 테스트. DB 없이 가짜 검색 서비스로 본다."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -10,7 +11,7 @@ from app.graph.adapters.document_search import (
     SearchDocumentSearcher,
 )
 from app.graph.state import Evidence, RetrievalRoute, SubQuestion
-from app.retrieval.models import SearchType, SourceType
+from app.retrieval.models import ChunkHit, SearchType, SourceType
 from app.schemas.chat import Source
 from app.schemas.search import SearchRequest, SearchResponseData, SearchResultItem
 
@@ -22,13 +23,16 @@ class FakeSearchService:
         self.has_evidence = has_evidence
         self.no_evidence_queries = no_evidence_queries
         self.requests: list[SearchRequest] = []
-        self.by_combination: list[bool] = []
+        self.filters: list[Callable[[ChunkHit], bool] | None] = []
 
     async def search(
-        self, request: SearchRequest, *, by_combination: bool = False
+        self,
+        request: SearchRequest,
+        *,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> SearchResponseData:
         self.requests.append(request)
-        self.by_combination.append(by_combination)
+        self.filters.append(combination_filter)
         return SearchResponseData(
             search_type_used=request.search_type,
             expanded_terms=[],
@@ -56,7 +60,21 @@ SYMPTOM_SEARCH = SubQuestion(
     search_type="SYMPTOM",
     sections=("효능",),
     etc_otc="OTC",
+    efficacy_terms=("두통", "편두통"),
 )
+
+
+def chunk(content: str, item_seq: str = "200000004") -> ChunkHit:
+    return ChunkHit(
+        chunk_id=1,
+        item_seq=item_seq,
+        item_name="○○정",
+        etc_otc="OTC",
+        source_type=SourceType.EASY,
+        section="효능",
+        content=content,
+        score=0.5,
+    )
 
 
 @pytest.mark.asyncio
@@ -71,7 +89,7 @@ async def test_symptom_search_keeps_filters_and_asks_for_more_results() -> None:
     assert request.filters.etc_otc == "OTC"
     assert request.filters.sections == ["효능"]
     assert request.top_k == SYMPTOM_TOP_K
-    assert service.by_combination == [True]
+    assert service.filters[0] is not None
     assert found == [
         Evidence(
             "SRC:10231",
@@ -103,7 +121,7 @@ async def test_search_in_own_medicines_uses_default_size() -> None:
     assert request.filters.item_seqs == ["200000001"]
     assert request.filters.etc_otc is None
     assert request.top_k == DOCUMENT_TOP_K
-    assert service.by_combination == [False]
+    assert service.filters == [None]
 
 
 @pytest.mark.asyncio
@@ -142,3 +160,31 @@ async def test_terms_are_not_searched_again_when_joined_terms_find_evidence() ->
     await SearchDocumentSearcher(service).search(question)
 
     assert [r.query for r in service.requests] == ["두통 편두통"]
+
+
+@pytest.mark.asyncio
+async def test_symptom_filter_matches_written_efficacy_only() -> None:
+    service = FakeSearchService()
+    question = replace(SYMPTOM_SEARCH, exclude_item_seqs=("200000009",))
+
+    await SearchDocumentSearcher(service).search(question)
+
+    (is_match,) = service.filters
+    assert is_match is not None
+    assert is_match(chunk("두통, 치통에 사용합니다."))
+    assert not is_match(chunk("치통에 사용합니다."))
+    assert not is_match(chunk("멀미에 의한 두통에 사용합니다."))
+    # 처방약으로 등록한 약은 뒤에서 빠지므로 그 성분의 대표로 뽑지 않는다
+    assert not is_match(chunk("두통에 사용합니다.", item_seq="200000009"))
+
+
+@pytest.mark.asyncio
+async def test_planned_symptom_question_uses_normal_search() -> None:
+    # 질문 분해(LLM)도 SYMPTOM을 고를 수 있다. 일반 질문에서 처방약 문서를 빼지 않는다
+    service = FakeSearchService()
+    question = replace(SYMPTOM_SEARCH, etc_otc=None, efficacy_terms=())
+
+    await SearchDocumentSearcher(service).search(question)
+
+    assert service.filters == [None]
+    assert service.requests[0].filters.etc_otc is None
