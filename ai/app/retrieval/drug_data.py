@@ -33,8 +33,8 @@ WHERE d.item_seq = %s
 # 주성분 하나가 DUR 성분 여러 개와 이어질 수 있어 배열로 모은다
 INGREDIENTS_SQL = """
 SELECT i.mtral_code, i.ingredient_name, i.amount, i.unit, i.per_amount, i.per_unit,
-       coalesce(array_agg(r.ingredient_code) FILTER (WHERE r.ingredient_code IS NOT NULL), '{}') AS dur_codes,
-       coalesce(array_agg(r.name_kr) FILTER (WHERE r.ingredient_code IS NOT NULL), '{}') AS dur_names
+       coalesce(array_agg(r.ingredient_code ORDER BY r.ingredient_code) FILTER (WHERE r.ingredient_code IS NOT NULL), '{}') AS dur_codes,
+       coalesce(array_agg(r.name_kr ORDER BY r.ingredient_code) FILTER (WHERE r.ingredient_code IS NOT NULL), '{}') AS dur_names
 FROM drug_ingredient i
 LEFT JOIN dur_ingredient_map m ON m.mtral_code = i.mtral_code
 LEFT JOIN dur_ingredient r ON r.ingredient_code = m.ingredient_code

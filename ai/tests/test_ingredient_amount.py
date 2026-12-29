@@ -159,3 +159,22 @@ def test_repeated_ingredient_is_used_only_when_amount_is_total() -> None:
     layer = one("엔시드8시간이알서방정650mg", text, row(name, "325", dur=(name,)))
     assert total == (650, 650, None, "mg")
     assert layer == (None, None, 650, "mg")
+
+
+def test_granule_name_uses_active_text() -> None:
+    """타이레놀산500: 성분명이 달라도 '으로서' 문구로 유효성분 함량을 채운다."""
+    name = "아세트아미노펜 과립"
+    text = material(name, "555.556", detail="아세트아미노펜(으)로서 500 밀리그램")
+    found = one(
+        "타이레놀산500밀리그램(아세트아미노펜)",
+        text,
+        row(name, "555.556", dur=("아세트아미노펜",)),
+    )
+    assert found == (500, 555.556, 500, "mg")
+
+
+def test_dur_codes_are_kept_or_empty() -> None:
+    linked = replace(row("센나엑스", "10"), dur_codes=("D000001", "D000002"))
+    unlinked = replace(row("파마브롬", "25"), dur_codes=())
+    found = build_amounts("복합정", None, [linked, unlinked])
+    assert [i.dur_codes for i in found] == [["D000001", "D000002"], []]

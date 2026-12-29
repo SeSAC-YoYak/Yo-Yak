@@ -36,6 +36,9 @@ class MaxPeriod(StrEnum):
 
 class DrugIngredientAmount(CamelModel):
     mtral_code: str
+    dur_codes: list[str] = Field(
+        description="이어진 DUR 성분 코드(D코드) 전부. 없으면 빈 배열"
+    )
     ingredient_name: str
     active_amount: float | None = Field(description="유효성분 기준 함량")
     salt_amount: float | None = Field(description="염 기준 원료 함량")

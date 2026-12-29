@@ -163,6 +163,7 @@ def _build(
 
     return DrugIngredientAmount(
         mtral_code=row.mtral_code,
+        dur_codes=list(row.dur_codes),
         ingredient_name=row.ingredient_name,
         active_amount=in_unit(active),
         salt_amount=in_unit(salt),

@@ -144,6 +144,7 @@ def test_otc_uses_easy_info(client: TestClient) -> None:
     assert data["ingredients"] == [
         {
             "mtralCode": "M1",
+            "durCodes": ["D000147"],
             "ingredientName": "아세트아미노펜",
             "activeAmount": 500,
             "saltAmount": 500,

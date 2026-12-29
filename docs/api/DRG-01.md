@@ -63,6 +63,7 @@ URL: /ai/v1/drugs/{itemSeq}
     "ingredients": [
       {
         "mtralCode": "M000001",
+        "durCodes": ["D000147"],
         "ingredientName": "아세트아미노펜",
         "activeAmount": 500,
         "saltAmount": 500,
@@ -96,6 +97,8 @@ URL: /ai/v1/drugs/{itemSeq}
 | etcOtc | String | Y | `ETC` / `OTC` |
 | atcCode | String | N | ATC 코드 |
 | ingredients[] | Object[] | N | 주성분과 함량 (`drug_ingredient`). 추가 복용 계산에 씀. `fields`로 요청하지 않으면 null |
+| ingredients[].mtralCode | String | Y | 주성분 코드(M코드) |
+| ingredients[].durCodes | String[] | Y | 이어진 DUR 성분 코드(D코드) 전부. 여러 개일 수 있고, 연결이 없으면 빈 배열 (12/29 추가) |
 | ingredients[].activeAmount | Number | N | 유효성분 기준 함량. 성분정보의 "○○으로서 N mg"에서 채움. 그 문구가 없고 염이 아닌 성분(성분명이 DUR 성분명과 같음)이면 `saltAmount`와 같은 값. 그 밖은 null |
 | ingredients[].saltAmount | Number | N | 염 기준 원료 함량. `drug_ingredient.amount`, 없으면 성분정보의 "분량". 둘 다 없거나 두 값이 1% 넘게 다르면 null (아래 '성분 함량') |
 | ingredients[].itemNameAmount | Number | N | 품목명에 적힌 함량. 단일 성분 약만 채우고, 복합제는 null. 기준(유효성분·염)을 알 수 없어 합산에 쓰지 않음 |
@@ -150,5 +153,5 @@ URL: /ai/v1/drugs/{itemSeq}
 
 - 약 상세에서 메인 서버가 `drug`·`drug_easy_info` 테이블을 JPA로 직접 읽을지, 이 API를 부를지 (유지수). 직접 읽으면 이 API는 상담용으로만 쓴다.
 - `DRUG_NOT_FOUND` errorCode를 공통 ErrorCode에 추가 (정종일).
-- 여러 약의 같은 성분을 묶는 열쇠. 제품 ↔ DUR 성분(D코드) 연결(#51)에 맞춰 D코드가 있으면 D코드, 없으면 M코드(`mtralCode`)로 묶는다. 응답에 D코드 필드를 넣을지는 추가 복용 계산 구현 때 정한다.
+- (12/29 김규리 확인) 여러 약의 같은 성분은 `durCodes`가 하나라도 겹치거나 `mtralCode`가 같으면 묶는다. D코드가 연결되지 않은 성분은 M코드가 같을 때만 묶인다.
 - (12/29 정종일 확인) `drug_ingredient`에 `per_amount`·`per_unit` 칸을 추가한다. 기존 DB는 칸을 추가하고 `load_drug.py`를 다시 실행해야 한다.

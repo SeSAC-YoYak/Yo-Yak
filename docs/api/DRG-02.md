@@ -126,6 +126,7 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 **추가 복용 판정** (DRG-01 성분 함량과 함께 쓸 때, 12/21·12/22 결정)
 
 - 오늘 먹은 약, 오늘 남은 복용 일정의 양, 더 먹으려는 약의 같은 성분을 더해 비교한다. 판정은 확실히 말할 수 있는 만큼만 하고 추정하지 않는다.
+- 같은 성분은 DRG-01 `durCodes`가 하나라도 겹치거나 `mtralCode`가 같은 성분이다. `mtralCode`가 다른 성분이 섞이면 `saltAmount` 합계는 쓰지 않고 `activeAmount` 합계로만 판정한다. 그것으로 확실하지 않으면 '확인 필요' (12/29 결정).
 - 약마다 성분 양 = 함량 × (복용량 ÷ DRG-01 `perAmount`). 복용량 단위가 `perUnit`과 다르거나 `perAmount`가 null이면 그 약의 양은 null이다.
 - `basis`가 `SALT`면 `saltAmount` 합계, `ACTIVE`면 `activeAmount` 합계를 최대량과 비교한다. 그 합계를 쓸 수 없으면 아래 `UNKNOWN` 규칙으로 판정한다.
 - `UNKNOWN`이면: 염 합계 ≤ 최대량이면 '초과 아님', 유효성분 합계 > 최대량이면 '초과', 그 밖은 '확인 필요'. 이 규칙은 염 함량 ≥ 유효성분 함량을 전제로 한다.
