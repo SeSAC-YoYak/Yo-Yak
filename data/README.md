@@ -95,6 +95,20 @@ python -m pytest tests -q                    # 이름 정규화 규칙·허가�
 
 - `verify.sql` 통과: 전문 31,910 / 일반 10,760, ATC 없음 2,096건(4.9%), 성분 없는 약 641건, 시드 약 5개 이름·ATC 일치. `load_drug.py`를 두 번 실행해도 건수 같음.
 - 스키마 변경 (정종일 님 협의): `drug.item_name` 300 → 500자 (수출명이 붙은 품목 391자), `drug.edi_code` 100 → 300자 (보험코드 여러 개, 최대 139자), `drug_ingredient.ingredient_name` 200 → 300자 (최대 287자).
+- 함량의 기준 분량 (`per_amount`·`per_unit`, 12/29 정종일 님 확인, #87): `material_name`의 '총량'에서 읽는다 (`per_amount.py`). `1정(200mg) 중` → 1·정, `100mL 중` → 100·mL. 단위는 정 / 캡슐 / 포 / mL / g / 회 여섯 가지다. DRG-01이 `perAmount`·`perUnit`으로 내보내고 추가 복용 계산에 쓴다.
+  - 정상 약 35,179개 중 30,664개의 총량을 읽었고, 정상 약의 성분 70,115행 중 53,803행에 값이 있다. 나머지는 NULL이고 추가 복용에서 '확인 필요'가 된다.
+  - NULL인 경우: 바이알·매(파스)처럼 단위 목록에 없는 것, 총량이 여러 개인 약(내수용·수출용, 이층정), 같은 성분이 여러 행이라 첫 행만 쓴 것. 타이레놀8시간이알서방정도 속방층·서방층으로 나뉘어 NULL이다.
+  - 12/29 전에 만든 DB는 칸을 한 번 추가하고 `load_drug.py`를 다시 실행한다. 칸이 없으면 DRG-01·DRG-02가 503을 낸다.
+
+```bash
+psql -d yoyak <<'SQL'
+ALTER TABLE drug_ingredient
+    ADD COLUMN per_amount NUMERIC(14,4),
+    ADD COLUMN per_unit VARCHAR(20),
+    ADD CONSTRAINT drug_ingredient_per_amount_check
+        CHECK ((per_amount IS NULL) = (per_unit IS NULL) AND per_amount > 0);
+SQL
+```
 - 시드 베아제정(198700405)의 ATC가 NULL → 원본 값 A09A로 바뀜. A09는 `atc_drug_class.csv`에 없어 영양제-약 주의 결과는 그대로.
 - 쓰는 쪽에서 알아둘 것: 성분 함량(`amount`)이 비어 있는 행이 29,278건(33%, 원본 `QNT`가 비었거나 '적량'·'2 이상' 같은 글자). e약은요에 지금은 전문의약품인 약 9건이 있어, 일반의약품만 쓰려면 `drug.etc_otc`로 거른다.
 

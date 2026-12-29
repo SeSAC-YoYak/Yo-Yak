@@ -21,6 +21,7 @@ import psycopg
 from api_client import extract_items
 from config import DATABASE_URL, RAW_DIR
 from normalize import normalize_drug_name
+from per_amount import read_per_amount
 from permit_doc import doc_xml_to_text
 
 log = logging.getLogger(__name__)
@@ -191,17 +192,33 @@ def build_easy_rows(drug_seqs: set[str]) -> list[tuple]:
     return list(rows.values())
 
 INGREDIENT_SQL = """
-INSERT INTO drug_ingredient (item_seq, mtral_code, ingredient_name, amount, unit)
-VALUES (%s, %s, %s, %s, %s)
+INSERT INTO drug_ingredient (item_seq, mtral_code, ingredient_name, amount, unit, per_amount, per_unit)
+VALUES (%s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (item_seq, mtral_code) DO UPDATE SET
     ingredient_name = EXCLUDED.ingredient_name,
     amount = EXCLUDED.amount,
-    unit = EXCLUDED.unit
+    unit = EXCLUDED.unit,
+    per_amount = EXCLUDED.per_amount,
+    per_unit = EXCLUDED.per_unit
 """
 
 
-def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
+def read_per_amounts(drug_rows: list[tuple]) -> dict[str, tuple[Decimal, str]]:
+    """품목기준코드 → 함량의 기준 분량. 읽지 못한 약은 없다."""
+    found = {row[0]: read_per_amount(row[7]) for row in drug_rows}   # row[7]은 material_name (DRUG_SQL 순서)
+    return {item_seq: per for item_seq, per in found.items() if per is not None}
+
+
+def build_ingredient_rows(drug_seqs: set[str], per_amounts: dict[str, tuple[Decimal, str]] | None = None) -> list[tuple]:
+    """기준 분량은 함량 하나가 총량 하나에 짝지어질 때만 넣는다. 아니면 NULL.
+
+    총량 묶음(TAMT_SEQ)이 여러 개인 약, 같은 성분이 여러 행이라 첫 행 함량만 쓴 성분(이층정 등)은
+    함량이 전체 양이 아닐 수 있다.
+    """
+    per_amounts = per_amounts or {}
     rows: dict[tuple[str, str], tuple] = {}
+    total_groups: dict[str, set[str | None]] = {}
+    repeated: set[tuple[str, str]] = set()
     skipped: Counter = Counter()
     for item in iter_items("permit_ingredient"):
         item_seq = clean_text(item.get("ITEM_SEQ"))
@@ -213,10 +230,12 @@ def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
         if not mtral_code or not name:
             skipped["성분 코드·이름 없음"] += 1
             continue
+        total_groups.setdefault(item_seq, set()).add(clean_text(item.get("TAMT_SEQ")))
         key = (item_seq, mtral_code)
         amount = to_decimal(item.get("QNT"))
         if key in rows:   # 같은 약에 같은 성분이 또 나옴 (이층정·키트 등)
             skipped["같은 약·성분 중복"] += 1
+            repeated.add(key)
             # 첫 행을 쓰되, 첫 행에 함량이 없고 이 행에 있으면 이 행으로 바꾼다 (#67)
             if rows[key][3] is not None or amount is None:
                 continue
@@ -226,7 +245,12 @@ def build_ingredient_rows(drug_seqs: set[str]) -> list[tuple]:
         )
     if skipped:
         log.warning("drug_ingredient 건너뜀: %s", dict(skipped))
-    return list(rows.values())
+    result = []
+    for key, row in rows.items():
+        is_clear = len(total_groups[key[0]]) == 1 and key not in repeated
+        result.append((*row, *(per_amounts.get(key[0], (None, None)) if is_clear else (None, None))))
+    log.info("drug_ingredient 기준 분량 있음 %d / %d행", sum(row[5] is not None for row in result), len(result))
+    return result
 
 
 def dry_run() -> None:
@@ -241,7 +265,7 @@ def dry_run() -> None:
     drug_seqs = {r[0] for r in drug_rows}
     log.info("drug_easy_info %d건", len(build_easy_rows(drug_seqs)))
     if any((RAW_DIR / "permit_ingredient").glob("page_*.json")):
-        log.info("drug_ingredient %d건", len(build_ingredient_rows(drug_seqs)))
+        log.info("drug_ingredient %d건", len(build_ingredient_rows(drug_seqs, read_per_amounts(drug_rows))))
 
 
 def load() -> None:
@@ -257,7 +281,7 @@ def load() -> None:
         upsert(conn, EASY_SQL, easy_rows)
         log.info("drug_easy_info %d건 적재", len(easy_rows))
 
-        ingredient_rows = build_ingredient_rows(drug_seqs)
+        ingredient_rows = build_ingredient_rows(drug_seqs, read_per_amounts(drug_rows))
         upsert(conn, INGREDIENT_SQL, ingredient_rows)
         log.info("drug_ingredient %d건 적재", len(ingredient_rows))
 

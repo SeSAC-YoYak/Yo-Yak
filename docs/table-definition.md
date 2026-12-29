@@ -1,6 +1,6 @@
 # 테이블 정의서
 
-> 원본: 노션 '테이블 정의서' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 '테이블 정의서' 페이지 · 2026-12-29 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 테이블 정의서는 ERD를 기준으로 실제 데이터베이스에 생성할 테이블과 컬럼 정보를 정리한 문서이다.
 
@@ -9,7 +9,7 @@
 <aside>
 📌
 
-**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 297개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제, 12/15 dur_rule 연령 칸 2개·제형·임부 등급·상대 복합 조건 추가)
+**기준**: ERD v2.2 (2026-12-09 결정 반영, 12/11 매핑표 작업으로 nutrient.name 200자·억CFU 단위 반영). PostgreSQL 16 + pg_trgm + pgvector. 테이블 37개 · 컬럼 300개 · FK 53개 (12/11 user_disease.custom_name 삭제, 12/14 부작용 기록 테이블 2개 삭제, 12/15 dur_rule 연령 칸 2개·제형·임부 등급·상대 복합 조건 추가, 12/29 drug_ingredient 기준 분량 칸 2개 추가, 빠져 있던 drug.permit_status와 바뀐 칸 길이 반영)
 
 - 서비스 테이블 21개는 Spring Boot가 JPA로 생성 (배포는 ddl-auto=validate), 의약품·영양제 테이블 16개는 AI ②가 SQL 스크립트로 생성·적재
 - 네이밍은 Git 규칙/코드 컨벤션 7번: 테이블 snake_case 단수형, PK `id`, FK `참조대상_id`, 상태 컬럼 `_status`, 공공 데이터 키는 원본 이름(`item_seq`)
@@ -436,16 +436,17 @@ AI가 제안한 저장 작업. 사용자가 확인 카드에서 확인해야만 
 | 컬럼명 | 데이터 타입 | NULL 허용 | KEY | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
 | item_seq | VARCHAR(9) | N | PK |  | 품목기준코드. ITEM_SEQ |
-| item_name | VARCHAR(300) | N |  |  | 품목명. 예: 노바스크정5밀리그램(암로디핀베실산염) |
+| item_name | VARCHAR(500) | N |  |  | 품목명. 예: 노바스크정5밀리그램(암로디핀베실산염). 수출명이 붙은 품목이 최대 391자라 300 → 500자 (12/14) |
 | item_name_norm | VARCHAR(300) | N |  |  | 정규화 품목명. mg↔밀리그램, 괄호·띄어쓰기 제거 → pg_trgm |
 | entp_name | VARCHAR(200) | Y |  |  | 업체명 |
 | etc_otc | VARCHAR(5) | N |  |  | 전문/일반. ETC / OTC (증상 문의는 OTC만) |
 | atc_code | VARCHAR(10) | Y |  |  | ATC 코드. 알레르기 계열·영양제-약 주의 |
-| edi_code | VARCHAR(100) | Y |  |  | 보험 EDI 코드. 심평원 DUR 파일 연결(보조) |
+| edi_code | VARCHAR(300) | Y |  |  | 보험 EDI 코드. 심평원 DUR 파일 연결(보조). 코드가 여러 개인 품목이 최대 139자라 100 → 300자 (12/14) |
 | material_name | TEXT | Y |  |  | 성분·함량 원문. MATERIAL_NAME |
 | efficacy_doc | TEXT | Y |  |  | 효능 문서. EE_DOC_DATA 파싱 (처방약 약 상세) |
 | usage_doc | TEXT | Y |  |  | 용법 문서. UD_DOC_DATA 파싱 |
 | caution_doc | TEXT | Y |  |  | 주의사항 문서. NB_DOC_DATA 파싱 |
+| permit_status | VARCHAR(20) | Y |  |  | 허가 상태. CANCEL_NAME (정상 / 유효기간만료 / 취하 / 폐업 / 취소 등). 검색 문서는 정상만 (12/18) |
 | loaded_at | TIMESTAMPTZ | N |  | now() | 적재 일시 |
 
 ### 23. drug_easy_info (e약은요)
@@ -493,9 +494,11 @@ AI가 제안한 저장 작업. 사용자가 확인 카드에서 확인해야만 
 | id | BIGINT | N | PK | IDENTITY | ID. 대리키 |
 | item_seq | VARCHAR(9) | N | FK |  | 품목기준코드 (→ `drug.item_seq`, 삭제 시 CASCADE) |
 | mtral_code | VARCHAR(20) | N |  |  | 주성분 코드(M코드). MTRAL_CODE |
-| ingredient_name | VARCHAR(200) | N |  |  | 성분명 |
+| ingredient_name | VARCHAR(300) | N |  |  | 성분명. 최대 287자라 200 → 300자 (12/14) |
 | amount | NUMERIC(14,4) | Y |  |  | 함량 |
 | unit | VARCHAR(20) | Y |  |  | 함량 단위 |
+| per_amount | NUMERIC(14,4) | Y |  |  | 함량의 기준 분량. MATERIAL_NAME의 총량에서 읽음 (1정 → 1, 100mL 중 → 100). 하나로 정할 수 없으면 NULL (12/29 추가) |
+| per_unit | VARCHAR(20) | Y |  |  | 기준 단위. 정 / 캡슐 / 포 / mL / g / 회 (12/29 추가) |
 
 복합·부분 고유 제약: `UNIQUE (item_seq, mtral_code)`
 
@@ -518,7 +521,7 @@ AI가 제안한 저장 작업. 사용자가 확인 카드에서 확인해야만 
 | freq_max | SMALLINT | N |  |  | 하루 최대 횟수 |
 | daily_max | NUMERIC(10,2) | Y |  |  | 하루 최대 용량 |
 | daily_max_unit | VARCHAR(20) | Y |  |  | 하루 최대 단위 |
-| limit_source | VARCHAR(15) | N |  |  | 근거. DUR_CAPACITY / UD_DOC / CALCULATED |
+| limit_source | VARCHAR(15) | N |  |  | 근거. DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC(허가 용법을 읽지 못해 e약은요 사용법에서 읽음, 12/24 추가) |
 | source_text | TEXT | Y |  |  | 근거 원문 |
 
 ### 27. dur_ingredient (DUR 성분)
@@ -798,6 +801,7 @@ C003 제품, 영양소 기준, 영양제-약 주의, 원재료 알레르기
 | `chat_session.expires_at` NOT NULL | 상담 대화는 마지막 메시지 기준 1년 보관 후 삭제한다 (12/8 확정) |
 | chat_action CHECK 확인 상태 | PENDING이 아니면 확인·거절 일시가 있어야 한다. AI 제안은 사용자가 확인한 뒤에만 반영한다 |
 | user_allergy CHECK 식품 알레르기 | 식품 알레르기는 알레르기 분류 코드가 있어야 원재료 알레르기 확인에 쓸 수 있다 |
+| drug_ingredient CHECK 기준 분량 | per_amount·per_unit은 모두 있거나 모두 없다. per_amount는 0보다 크다 (12/29) |
 | dur_rule CHECK 병용금기 | 병용금기 규칙은 상대 성분이 반드시 있다. DUR의 '삭제' 표시 행은 적재하지 않는다 |
 | dur_rule CHECK 연령 기준 | age_value·age_unit·age_condition은 모두 있거나 모두 없다. 비교는 생년월일에 단위만큼 더한 날짜로 한다 (일 단위 변환 없음, 12/15) |
 | dur_rule CHECK 임부 등급 | pregnancy_grade는 1 또는 2이고, 임부금기(PREGNANCY) 규칙에만 들어간다 (12/15) |

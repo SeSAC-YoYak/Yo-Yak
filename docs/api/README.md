@@ -56,8 +56,8 @@
 
 | API ID | Method | URL | 기능 | 인증 | 담당 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [DRG-01](DRG-01.md) | GET | `/ai/v1/drugs/{itemSeq}` | 의약품 정보 조회 | 서버 간 | 한수민 | 시작전 |
-| [DRG-02](DRG-02.md) | GET | `/ai/v1/drugs/{itemSeq}/dosage-limits` | 허가 용법·하루 최대 용량 조회 | 서버 간 | 한수민 | 시작전 |
+| [DRG-01](DRG-01.md) | GET | `/ai/v1/drugs/{itemSeq}` | 의약품 정보 조회 | 서버 간 | 한수민 | 작성완료 |
+| [DRG-02](DRG-02.md) | GET | `/ai/v1/drugs/{itemSeq}/dosage-limits` | 허가 용법·하루 최대 용량 조회 | 서버 간 | 한수민 | 작성완료 |
 
 ## 약 서랍
 
