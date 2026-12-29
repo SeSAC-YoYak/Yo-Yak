@@ -6,6 +6,7 @@
 """
 
 from app.schemas.chat import Topic
+from app.schemas.safety_check import SafetyCheckType
 
 # 정책정의서 8번 '위험 증상 감지'. GRD-01 reply가 없을 때만 쓴다
 EMERGENCY_REPLY = "지금 바로 119에 전화하세요."
@@ -60,6 +61,30 @@ CLARIFY_REPLIES: dict[Topic, str] = {
 
 # [임시] 추가 복용 Agent: 더 먹을 양을 알 수 없으면 짐작해서 계산하지 않고 되묻는다
 EXTRA_AMOUNT_CLARIFY_REPLY = "더 드시려는 양을 알려 주세요. 예: 1정, 반 알"
+
+# [임시] SAF-01 uncheckedChecks를 사용자에게 보여줄 때 쓰는 이름
+UNCHECKED_CHECK_LABELS: dict[SafetyCheckType, str] = {
+    SafetyCheckType.CONTRAINDICATION: "함께 먹으면 안 되는 약",
+    SafetyCheckType.DUPLICATE_INGREDIENT: "같은 성분",
+    SafetyCheckType.ALLERGY: "약 알레르기",
+    SafetyCheckType.DISEASE: "질환 주의",
+    SafetyCheckType.AGE: "나이 주의",
+    SafetyCheckType.ELDERLY: "어르신 주의",
+    SafetyCheckType.PREGNANCY: "임신 중 주의",
+    SafetyCheckType.LACTATION: "수유 중 주의",
+}
+# [임시] 이름을 모르는 약. 품목기준코드는 화면에 보이지 않는다
+UNKNOWN_DRUG_NAME = "이름을 찾지 못한 약"
+
+
+def unchecked_drugs_notice(names: str) -> str:
+    """[임시] SAF-01 uncheckedItems '안전 확인을 하지 못했어요'에 약 이름을 붙였다."""
+    return f"안전 확인을 하지 못한 약이 있어요: {names}. 약사에게 확인하세요."
+
+
+def unchecked_checks_notice(labels: str) -> str:
+    """[임시] 12/28 결정: 검수하지 않은 약은 '주의 없음'이 아니라 '확인하지 못했다'고 알린다."""
+    return f"확인하지 못한 항목이 있어요: {labels}. 약사에게 확인하세요."
 
 
 def product_name_needed_reply(name: str) -> str:

@@ -36,6 +36,7 @@ from app.schemas.chat import (
     Profile,
     Topic,
 )
+from app.schemas.safety_check import UncheckedItem
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,8 @@ class SafetyCheckOutcome:
     notices: tuple[dict[str, Any], ...] = ()
     # uncheckedChecks 그대로. 이 사용자에게 필요한데 확인하지 못한 항목
     unchecked_checks: tuple[str, ...] = ()
+    # uncheckedItems 그대로. 후보 약뿐 아니라 지금 먹는 약도 온다 (그 약과의 병용금기를 확인하지 못함)
+    unchecked_items: tuple[UncheckedItem, ...] = ()
 
 
 @dataclass(frozen=True)
