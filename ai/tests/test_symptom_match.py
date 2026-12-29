@@ -79,3 +79,29 @@ def test_efficacy_terms_ignore_spacing_and_do_not_mix_similar_terms() -> None:
     assert find_efficacy_terms("편두통에 사용합니다.") == {"편두통"}
     # 관절에 쓰는 진통제를 위장 증상에 쓰는 약으로 보지 않는다
     assert find_efficacy_terms("견관절주위염, 요통에 사용합니다.") == {"요통"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 다른 병 때문에 생긴 증상에만 쓰는 약은 그 증상에 쓰는 약으로 보지 않는다
+        ("멀미에 의한 어지러움·구토·두통의 예방 및 완화", {"멀미"}),
+        ("변비, 변비에 따른 복부팽만, 장내이상발효, 치질의 완화", {"변비"}),
+        (
+            "코감기, 알레르기성 비염 또는 부비동염에 의한 코막힘, 인후통, 머리무거움의 완화",
+            {"코막힘", "알레르기성 비염"},
+        ),
+        ("피임, 이 약을 복용할 수 있는 여성의 중등도의 여드름 치료", set()),
+        # 물어본 증상에 써도 되는 표현은 그대로 둔다
+        ("여드름 치료에 사용합니다.", {"여드름"}),
+        ("치질에 사용합니다.", {"치질"}),
+    ],
+)
+def test_efficacy_terms_skip_symptoms_of_another_cause(
+    text: str, expected: set[str]
+) -> None:
+    excluded = {"두통", "구토", "복부팽만", "장내 이상발효", "치질", "인후통"}
+    excluded |= {"머리무거움", "여드름"}
+    found = find_efficacy_terms(text)
+    assert expected <= found
+    assert not found & (excluded - expected)

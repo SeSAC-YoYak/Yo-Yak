@@ -44,6 +44,29 @@ NOT_TAKING_MEDICINE = r"(?!\s*약\S*\s*(?:먹|복용|드시|드셨|드신|등록
 # 매핑표 용어로 잘못 읽히는 말. '견관절주위염'에 쓰는 진통제를 '위염'에 쓰는 약으로 보지 않는다
 NOT_EFFICACY_TERMS = frozenset({"주위염"})
 
+# 다른 병 때문에 생긴 증상에만 쓰는 약. 효능에 증상 이름이 있어도 그 증상을 물었을 때 안내하지 않는다.
+# (효능 문장에서 찾을 표현, 빼는 용어). 띄어쓰기는 지우고 비교한다. '감기로 인한 발열'처럼 물어본 증상에
+# 써도 되는 표현은 넣지 않는다 (12/29 일반의약품 효능 문장의 '에 의한·에 따른·로 인한' 표현을 모아 정함)
+OTHER_CAUSE_TERMS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    # 멀미약: '멀미에 의한 어지러움·구토·두통'
+    (
+        re.compile("멀미(?:에의한|로인한)"),
+        frozenset({"두통", "구역", "구토", "메스꺼"}),
+    ),
+    # 변비약: '변비에 따른 식욕부진, 복부팽만, 장내이상발효, 치질'
+    (
+        re.compile("변비에따른"),
+        frozenset({"복부팽만", "장내이상발효", "장내 이상발효", "치질"}),
+    ),
+    # 콧물약: '비염 또는 부비동염에 의한 코막힘, 콧물, 인후통, 머리무거움'
+    (
+        re.compile(r"(?:비염|코염|부비동염|부비강염)(?:\([^)]*\))?(?:에의한|로인한)"),
+        frozenset({"머리무거움", "인후통"}),
+    ),
+    # 피임약: '피임, 이 약을 복용할 수 있는 여성의 중등도의 여드름 치료'
+    (re.compile("피임(?!제|약)"), frozenset({"여드름"})),
+)
+
 
 def _split_syllable(char: str) -> tuple[int, int, int]:
     code = ord(char) - HANGUL_BASE
@@ -117,13 +140,16 @@ def find_efficacy_terms(text: str) -> set[str]:
 
     긴 용어부터 찾고 지운다. '눈의 가려움'에 쓰는 안약을 피부 '가려움'에 쓰는 약으로 보지 않는다
     """
-    rest = "".join(text.split())
+    rest = compact_text = "".join(text.split())
     found: set[str] = set()
     for term in _efficacy_terms():
         compact = "".join(term.split())
         if compact in rest:
             found.add(term)
             rest = rest.replace(compact, " ")
+    for cause, terms in OTHER_CAUSE_TERMS:
+        if cause.search(compact_text):
+            found -= terms
     return found - NOT_EFFICACY_TERMS
 
 
