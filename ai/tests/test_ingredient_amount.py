@@ -57,6 +57,25 @@ def test_non_salt_ingredient_uses_salt_amount_as_active() -> None:
     assert found == (500, 500, 500, "mg")
 
 
+def test_micronized_name_is_same_ingredient() -> None:
+    """어린이타이레놀현탁액: '(미분화)'만 다르면 염이 아닌 성분으로 본다."""
+    name = "아세트아미노펜(미분화)"
+    found = one(
+        "어린이타이레놀현탁액(아세트아미노펜)",
+        material(name, "3.2", "그램"),
+        row(name, "3.2", "그램", dur=("아세트아미노펜",)),
+    )
+    assert found == (3200, 3200, None, "mg")
+
+
+def test_granule_or_micronized_salt_without_active_text_is_null() -> None:
+    # 과립은 다른 원료 무게가 섞이고, 염은 미분화여도 유효성분 양과 다르다
+    granule = row("아세트아미노펜과립", "177.778", dur=("아세트아미노펜",))
+    assert one("산제", None, granule)[0] is None
+    salt = row("페북소스타트나트륨(미분화)", "40", dur=("페북소스타트",))
+    assert one("염정", None, salt)[0] is None
+
+
 def test_salt_without_active_text_has_no_active_amount() -> None:
     found = one(
         "슈다페드정", None, row("슈도에페드린염산염", "60", dur=("슈도에페드린",))

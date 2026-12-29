@@ -24,6 +24,10 @@ _AS_NAME = re.compile(r"(?P<name>[^\s,:|;]+?)\s*(?:\(으\)|으)?로\s*[서써]\s
 # 유효성분 이름 뒤에 붙어도 염이 아닌 말
 _NOT_SALT = re.compile(r"무수물|염기|역가|[()\s]")
 
+# 입자를 잘게 갈았다는 표시. 성분과 양은 그대로다. 과립·제피세립은 다른 원료 무게가 섞여 여기 넣지 않는다
+# (어린이타이레놀산: 아세트아미노펜과립 177.778mg = 아세트아미노펜 160mg)
+_MICRONIZED = "(미분화)"
+
 # amount는 소수 넷째 자리로 반올림해 저장하고 원문도 자릿수를 줄여 적는다 (0.01125 → 0.0113)
 ROUNDING_TOLERANCE = Decimal("0.01")
 
@@ -148,7 +152,9 @@ def _build(
     salt = _read_salt(row, own)
     if any(AS_ACTIVE_PATTERN.search(b.detail) for b in own):
         active = _read_active(block.detail, row.dur_names) if block else None
-    elif compact(row.ingredient_name) in {compact(n) for n in row.dur_names}:
+    elif compact(row.ingredient_name).removesuffix(_MICRONIZED) in {
+        compact(n) for n in row.dur_names
+    }:
         # 염이 아닌 성분에는 '○○으로서'가 없다 (DRG-01 12/22)
         active = salt
     else:
