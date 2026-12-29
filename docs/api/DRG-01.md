@@ -151,7 +151,7 @@ URL: /ai/v1/drugs/{itemSeq}
 
 ### 확인 필요
 
-- 약 상세에서 메인 서버가 `drug`·`drug_easy_info` 테이블을 JPA로 직접 읽을지, 이 API를 부를지 (유지수). 직접 읽으면 이 API는 상담용으로만 쓴다.
+- (12/29 유지수 확인) 약 상세(DRW-02)는 메인 서버가 테이블을 JPA로 직접 읽지 않고 이 API를 `fields=info`로 부른다.
 - `DRUG_NOT_FOUND` errorCode를 공통 ErrorCode에 추가 (정종일).
 - (12/29 김규리 확인) 여러 약의 같은 성분은 `durCodes`가 하나라도 겹치거나 `mtralCode`가 같으면 묶는다. D코드가 연결되지 않은 성분은 M코드가 같을 때만 묶인다.
 - (12/29 정종일 확인) `drug_ingredient`에 `per_amount`·`per_unit` 칸을 추가한다. 기존 DB는 칸을 추가하고 `load_drug.py`를 다시 실행해야 한다.
