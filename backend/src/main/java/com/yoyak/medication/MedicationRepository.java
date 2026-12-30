@@ -40,5 +40,20 @@ public interface MedicationRepository extends JpaRepository<Medication, Long> {
         """)
     List<Medication> findSlotTargets(@Param("deviceUserId") Long deviceUserId, @Param("date") LocalDate date);
 
+    // DRW-01 약 서랍: 복용 중인 약. 기간이 끝났는데 아직 COMPLETED로 바뀌지 않은 약(end_date < 오늘)도 뺀다
+    @Query("""
+        select m from Medication m
+        left join fetch m.prescription
+        where m.deviceUser.id = :deviceUserId
+          and m.medicationStatus = com.yoyak.medication.MedicationStatus.ACTIVE
+          and (m.endDate is null or m.endDate >= :today)
+        order by m.id
+        """)
+    List<Medication> findDrawerMedications(@Param("deviceUserId") Long deviceUserId, @Param("today") LocalDate today);
+
+    // DRW-02 약 상세: 처방 이름·조제일을 같이 읽는다
+    @Query("select m from Medication m left join fetch m.prescription where m.id = :id")
+    Optional<Medication> findWithPrescriptionById(@Param("id") Long id);
+
 
 }

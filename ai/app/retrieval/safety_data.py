@@ -1,7 +1,7 @@
 """등록 전 확인(SAF-01)에 쓰는 약·성분 정보를 PostgreSQL에서 읽는다.
 
 병용금기 규칙은 그래프(dur_graph.py)에서 찾고, 여기서는 약의 성분 구성·허가 상태·ATC 코드와
-그래프에 없는 규칙 비고(dur_rule.remark)를 읽는다.
+그래프에 없는 규칙(비고, 연령·노인·임부 주의)을 읽는다.
 """
 
 import csv
@@ -54,6 +54,16 @@ REMARKS_SQL = """
 SELECT ingredient_code, partner_ingredient_code, prohibit_content, remark
 FROM dur_rule
 WHERE id = ANY(%s) AND rule_type = 'CONTRAINDICATION' AND remark IS NOT NULL
+"""
+
+CAUTIONS_SQL = """
+SELECT rule_type, ingredient_code,
+       coalesce(string_to_array(mix_ingredients, ','), '{}') AS mix_codes,
+       form_name, age_value, age_unit, age_condition, age_base_text,
+       prohibit_content, remark
+FROM dur_rule
+WHERE rule_type IN ('AGE', 'ELDERLY', 'PREGNANCY') AND ingredient_code = ANY(%s)
+ORDER BY id
 """
 
 
@@ -120,6 +130,22 @@ class RuleRemark:
     remark: str
 
 
+@dataclass(frozen=True)
+class CautionRule:
+    """연령·노인·임부 규칙 하나. rule_type 값은 SAF-01 checks 값과 같다."""
+
+    rule_type: str
+    ingredient_code: str
+    mix_codes: Sequence[str] = ()
+    form_name: str | None = None
+    age_value: int | None = None
+    age_unit: str | None = None
+    age_condition: str | None = None
+    age_base_text: str | None = None
+    prohibit_content: str | None = None
+    remark: str | None = None
+
+
 @lru_cache
 def load_pending_codes() -> frozenset[str]:
     """DUR 성분과의 연결을 확정하지 못해 보류한 M코드. DB에는 적재되지 않아 매핑표에서 읽는다."""
@@ -146,6 +172,11 @@ class SafetyDataReader:
 
     def load_remarks(self, rule_ids: Sequence[int]) -> list[RuleRemark]:
         return [RuleRemark(*row) for row in self._fetch(REMARKS_SQL, rule_ids)]
+
+    def load_cautions(self, ingredient_codes: Sequence[str]) -> list[CautionRule]:
+        return [
+            CautionRule(*row) for row in self._fetch(CAUTIONS_SQL, ingredient_codes)
+        ]
 
     def _fetch(self, sql: str, values: Sequence[str] | Sequence[int]) -> list[tuple]:
         if not values:

@@ -219,7 +219,9 @@ class Card(CamelModel):
 
     card_type: CardType
     title: str | None = None
-    warnings: list[dict[str, Any]] | None = None  # CHECK_RESULT: SAF-01 warnings 그대로
+    warnings: list[dict[str, Any]] | None = (
+        None  # CHECK_RESULT: SAF-01 warnings + 약 이름
+    )
     rows: list[dict[str, Any]] | None = None  # 표 형태 (label, value, level)
     topic: Topic | None = None
     data: dict[str, Any] | None = None

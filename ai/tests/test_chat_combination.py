@@ -55,7 +55,9 @@ WARNING = {
     "title": "같은 성분이 있어요",
     "message": WARNING_MESSAGE,
 }
-SAF_EVIDENCE = Evidence(f"SAF:DUPLICATE_INGREDIENT:{NEW_SEQ}:0", WARNING_MESSAGE)
+SAF_EVIDENCE = Evidence(
+    f"SAF:DUPLICATE_INGREDIENT:{NEW_SEQ}:{CURRENT_SEQ}:0", WARNING_MESSAGE
+)
 
 
 async def run(request: ChatRequest, deps: ChatDeps) -> dict[str, Any]:

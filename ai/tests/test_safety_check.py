@@ -22,6 +22,7 @@ from app.retrieval.dur_graph import (
 )
 from app.retrieval.dur_graph import UncheckedItem as GraphUncheckedItem
 from app.retrieval.safety_data import (
+    CautionRule,
     DurIngredient,
     ItemIngredient,
     RuleRemark,
@@ -70,10 +71,14 @@ C = "900000003"
 
 class FakeReader:
     def __init__(
-        self, *items: SafetyItem, remarks: tuple[RuleRemark, ...] = ()
+        self,
+        *items: SafetyItem,
+        remarks: tuple[RuleRemark, ...] = (),
+        cautions: tuple[CautionRule, ...] = (),
     ) -> None:
         self.items = {i.item_seq: i for i in items}
         self.remarks = remarks
+        self.cautions = cautions
 
     def load_items(self, item_seqs: list[str]) -> dict[str, SafetyItem]:
         return {s: self.items[s] for s in item_seqs if s in self.items}
@@ -83,6 +88,9 @@ class FakeReader:
 
     def load_remarks(self, rule_ids: list[int]) -> list[RuleRemark]:
         return list(self.remarks) if rule_ids else []
+
+    def load_cautions(self, codes: list[str]) -> list[CautionRule]:
+        return [r for r in self.cautions if r.ingredient_code in codes]
 
 
 def rule(
@@ -225,6 +233,50 @@ def test_mix_condition_needs_every_ingredient(
         ItemContraindicationResult((rule(self_mix=self_mix, partner_mix=partner_mix),)),
     )
     assert len(data["results"][0]["warnings"]) == expected
+
+
+@pytest.mark.parametrize("is_reversed", [False, True])
+@pytest.mark.parametrize("has_caffeine", [True, False])
+def test_mix_condition_matches_anhydrous_caffeine(
+    check: Any, is_reversed: bool, has_caffeine: bool
+) -> None:
+    # 크래밍정(에르고타민·카페인무수물) ↔ 클래리트로마이신. 규칙 조건의 카페인무수물은 D001266,
+    # 약의 카페인무수물은 카페인(D000852)으로 이어진다. 규칙은 어느 방향으로든 적혀 있다
+    ergotamine = ingredient("M1", "가", DurIngredient("D000747", "에르고타민", None))
+    caffeine = ingredient("M2", "나", DurIngredient("D000852", "카페인", None))
+    cramming = item(A, ergotamine, *([caffeine] if has_caffeine else []))
+    clarithromycin = item(
+        B, ingredient("M3", "다", DurIngredient("D000373", "클래리트로마이신", None))
+    )
+    mix = ("D001266",)
+    found = rule(B, A, partner_mix=mix) if is_reversed else rule(A, B, self_mix=mix)
+    data = check(
+        FakeReader(cramming, clarithromycin),
+        [B],
+        [A],
+        ItemContraindicationResult((found,)),
+    )
+    assert data["hasWarning"] is has_caffeine
+
+
+def test_mix_condition_is_not_met_by_ingredient_of_other_drug(check: Any) -> None:
+    # 에르고타민 단일제 ↔ 카페인무수물이 든 약. 조건 성분은 규칙이 가리키는 약에 있어야 한다
+    caffeine = ingredient("M2", "나", DurIngredient("D000852", "카페인", None))
+    single = item(
+        A, ingredient("M1", "가", DurIngredient("D000747", "에르고타민", None))
+    )
+    partner = item(
+        B,
+        ingredient("M3", "다", DurIngredient("D000373", "클래리트로마이신", None)),
+        caffeine,
+    )
+    data = check(
+        FakeReader(single, partner),
+        [B],
+        [A],
+        ItemContraindicationResult((rule(A, B, self_mix=("D001266",)),)),
+    )
+    assert data["hasWarning"] is False
 
 
 def test_rules_of_same_pair_are_merged_and_remark_is_shown(check: Any) -> None:
@@ -484,10 +536,9 @@ def test_only_requested_checks_run(check: Any) -> None:
 @pytest.mark.parametrize(
     ("profile", "expected"),
     [
-        ({"birthDate": "1990-01-01"}, ["AGE"]),
+        ({"birthDate": "1990-01-01"}, []),
         ({}, ["AGE", "ELDERLY"]),
-        ({"birthDate": "1961-12-28"}, ["AGE", "ELDERLY"]),
-        ({"birthDate": "1961-12-29"}, ["AGE"]),
+        ({"birthDate": "1954-03-02", "isPregnant": True}, []),
         (
             {
                 "birthDate": "1990-01-01",
@@ -496,7 +547,7 @@ def test_only_requested_checks_run(check: Any) -> None:
                 "diseaseCodes": ["HYPERTENSION"],
                 "drugAllergies": [{"inputName": "모름"}],
             },
-            ["ALLERGY", "DISEASE", "AGE", "PREGNANCY", "LACTATION"],
+            ["ALLERGY", "DISEASE", "LACTATION"],
         ),
     ],
 )
@@ -507,6 +558,27 @@ def test_unchecked_checks_lists_only_what_applies(
         frozenset(SafetyCheckType),
         Profile.model_validate(profile),
         [],
+        today=date(2026, 12, 28),
+    )
+    assert found == expected
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected"),
+    [
+        ({"birthDate": "1990-01-01"}, ["AGE"]),
+        ({"birthDate": "1961-12-28"}, ["AGE", "ELDERLY"]),
+        ({"birthDate": "1961-12-29"}, ["AGE"]),
+        ({"birthDate": "1990-01-01", "isPregnant": True}, ["AGE", "PREGNANCY"]),
+    ],
+)
+def test_unlinked_ingredient_leaves_personal_checks_unchecked(
+    profile: dict[str, Any], expected: list[str]
+) -> None:
+    found = find_unchecked_checks(
+        frozenset(SafetyCheckType),
+        Profile.model_validate(profile),
+        [item(A, ingredient("M1", "가"))],
         today=date(2026, 12, 28),
     )
     assert found == expected
@@ -625,7 +697,7 @@ def test_router_response_shape(client: TestClient) -> None:
                 }
             ],
             "uncheckedItems": [],
-            "uncheckedChecks": ["AGE"],
+            "uncheckedChecks": [],
             "notice": "참고 정보예요. 최종 판단은 약사에게 확인하세요.",
         },
     }

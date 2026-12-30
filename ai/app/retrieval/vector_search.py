@@ -96,7 +96,9 @@ class VectorSearcher:
         }
         try:
             with self._pool.connection() as conn:
-                rows = conn.execute(SEARCH_SQL, params).fetchall()
+                # 같은 SQL을 반복하면 필터 값을 모르는 공통 계획으로 바뀌어 0.1초가 2초로 느려진다
+                # (item_seqs 1,875개, 11번째 실행부터. 12/29 실측). 매번 값에 맞는 계획을 세운다
+                rows = conn.execute(SEARCH_SQL, params, prepare=False).fetchall()
         except psycopg.Error as exc:
             # 검색어·벡터·접속 문자열은 남기지 않는다 (코드 컨벤션 8번)
             logger.warning("벡터 검색 실패: type=%s", type(exc).__name__)

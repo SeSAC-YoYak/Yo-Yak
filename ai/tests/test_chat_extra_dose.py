@@ -36,6 +36,7 @@ from app.graph.nodes.dose import (
 )
 from app.graph.state import Agent
 from app.schemas.chat import CardType, ChatRequest, Intent, ResponseType, Source, Topic
+from app.services.ingredient_daily_max import build_daily_max
 from tests.chat_fake import (
     OTC_MEDICATION,
     OTC_SEQ,
@@ -48,6 +49,7 @@ from tests.chat_fake import (
     make_deps,
     make_request,
 )
+from tests.test_ingredient_daily_max import EASYLONG, EASYLONG_RULES
 
 GRAPH = build_chat_graph()
 
@@ -374,6 +376,33 @@ async def test_rule_that_cannot_be_judged_needs_check(changes: dict[str, Any]) -
         == "아세트아미노펜 최대 용량 기준은 '아세트아미노펜 4,000밀리그램'이에요."
     )
     assert rows(state)[2:] == ["확인 필요", "확인 필요"]
+
+
+@pytest.mark.asyncio
+async def test_conflicting_rules_do_not_show_source_text_as_limit() -> None:
+    # DRG-02가 실제로 만든 값을 쓴다. 이지롱내복액은 시럽 규칙이 150mg과 120mg 두 개다
+    found = build_daily_max("이지롱내복액", EASYLONG, EASYLONG_RULES)[0]
+    rule = IngredientDailyMax(
+        ingredient_name=found.ingredient_name,
+        max_daily_qty=found.max_daily_qty,
+        max_amount=found.max_amount,
+        max_unit=found.max_unit,
+        basis=MaxBasis(found.basis.value),
+        period=MaxPeriod(found.period.value),
+        condition=found.condition,
+        source_name=found.source_name,
+    )
+    limit = replace(otc_limit(rule), daily_max=None, daily_max_unit=None)
+    name = found.ingredient_name
+    amount = IngredientAmount("M000003", name, 50, 50, "mg", 1, "정")
+    deps = comparison_deps(limit, {OTC_SEQ: [amount]})
+
+    state = await run(otc_request("◎◎정 두 알 더 먹어도 돼?", []), deps)
+
+    texts = [e.text for e in state["evidence"]]
+    assert texts[0] == f"{name} 하루 최대 용량은 숫자로 확인할 수 없어요."
+    assert not any("150" in text or "120" in text for text in texts)
+    assert verdict_row(state)["value"] == "확인 필요"
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.core.config import AI_ENV_FILE, Settings
+from app.core.config import AI_ENV_FILE, DEFAULT_JUDGE_MODEL, Settings
 from app.main import create_app
 from tests.conftest import make_settings
 
@@ -40,6 +40,39 @@ def test_blank_values_from_env_example_mean_not_set(monkeypatch):
 
     assert settings.internal_api_key is None
     assert settings.openai_api_key is None
+
+
+def test_judge_model_defaults_match_experiments():
+    # 위험 판정·근거 검증 비교 실험과 같은 값. 설정을 안 해도 동작이 바뀌지 않는다
+    settings = make_settings()
+
+    assert settings.openai_judge_model == DEFAULT_JUDGE_MODEL == "gpt-4o-mini"
+    assert settings.openai_judge_temperature == 0
+
+
+def test_judge_model_and_temperature_from_env(monkeypatch):
+    monkeypatch.setenv("OPENAI_JUDGE_MODEL", "judge-test-model")
+    monkeypatch.setenv("OPENAI_JUDGE_TEMPERATURE", "0.2")
+
+    settings = make_settings()
+
+    assert settings.openai_judge_model == "judge-test-model"
+    assert settings.openai_judge_temperature == 0.2
+
+
+def test_blank_judge_temperature_means_not_sent(monkeypatch):
+    # temperature를 받지 않는 모델로 바꿀 때 'OPENAI_JUDGE_TEMPERATURE='로 비운다
+    monkeypatch.setenv("OPENAI_JUDGE_TEMPERATURE", "")
+
+    assert make_settings().openai_judge_temperature is None
+
+
+def test_blank_judge_model_falls_back_to_default(monkeypatch):
+    # 비우면 상담용 OPENAI_MODEL로 넘어가지 않고 기본 판정 모델을 쓴다
+    monkeypatch.setenv("OPENAI_JUDGE_MODEL", " ")
+    monkeypatch.setenv("OPENAI_MODEL", "chat-test-model")
+
+    assert make_settings().openai_judge_model == DEFAULT_JUDGE_MODEL
 
 
 def test_reads_ai_env_file(tmp_path: Path):

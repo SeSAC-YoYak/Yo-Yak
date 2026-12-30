@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.config import DEFAULT_JUDGE_MODEL
 from app.core.exceptions import DependencyUnavailableError
 from app.graph.builder import build_chat_graph
 from app.graph.deps import ChatDeps
@@ -505,9 +506,44 @@ async def test_judge_uses_fixed_model(monkeypatch: pytest.MonkeyPatch) -> None:
         "타이레놀 먹어도 돼?", Topic.OTHER, [], DANGER
     )
 
-    assert captured["model"] == llm_judge.GUARD_JUDGE_MODEL == "gpt-4o-mini"
+    assert captured["model"] == DEFAULT_JUDGE_MODEL == "gpt-4o-mini"
     assert captured["temperature"] == 0
     assert captured["timeout"] == llm_judge.GUARD_JUDGE_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_judge_reads_model_and_temperature_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE를 바꾸면 코드 수정 없이 판정 모델이 바뀐다.
+
+    temperature를 비우면(None) 공통 모듈이 temperature를 보내지 않는다.
+    """
+    from app.guardrail import llm_judge
+    from tests.conftest import make_settings
+
+    captured: dict = {}
+
+    async def fake_parse_structured(**kwargs):
+        captured.update(kwargs)
+        return GuardJudgement(
+            reason="", danger_level="NONE", symptoms=[], refusal_reason="NONE"
+        )
+
+    monkeypatch.setattr(llm_judge, "parse_structured", fake_parse_structured)
+    monkeypatch.setattr(
+        llm_judge,
+        "get_settings",
+        lambda: make_settings(
+            openai_judge_model="judge-test-model", openai_judge_temperature=None
+        ),
+    )
+    await llm_judge.LlmGuardJudge().judge(
+        "타이레놀 먹어도 돼?", Topic.OTHER, [], DANGER
+    )
+
+    assert captured["model"] == "judge-test-model"
+    assert captured["temperature"] is None
 
 
 # '더 먹어도 돼요?' 주제는 용량 변경 거절만 넘긴다 (12/21 김규리 님 합의, #58 4차 리뷰)

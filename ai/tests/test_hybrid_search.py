@@ -1,17 +1,21 @@
 """하이브리드 검색(RRF 합치기·근거 기준·실패 처리) 테스트. DB·OpenAI 없이 돈다."""
 
+from dataclasses import replace
+
 import psycopg
 import pytest
 
 from app.core.exceptions import DependencyUnavailableError
 from app.retrieval.hybrid_search import (
     CANDIDATE_LIMIT,
+    COMBINATION_CANDIDATE_LIMIT,
     MIN_VECTOR_SCORE,
     NAME_KEYWORD_WEIGHT,
     RRF_K,
     HybridSearcher,
     fuse,
     has_evidence,
+    keep_one_per_combination,
 )
 from app.retrieval.keyword_search import KeywordQuery, KeywordSearchResult
 from app.retrieval.models import ChunkHit, SearchFilters, SearchType, SourceType
@@ -281,3 +285,93 @@ async def test_unknown_search_type_raises() -> None:
         await searcher(FakeKeyword(), FakeVector()).search(
             "노바스크", SearchFilters(), 5, "name"
         )
+
+
+# --- 성분 구성별 검색 (증상 문의) ---
+
+COMBINATIONS = {
+    "A1": frozenset({"D1"}),
+    "A2": frozenset({"D1"}),
+    "B1": frozenset({"D1", "D2"}),
+}
+
+
+def item_hit(chunk_id: int, item_seq: str, score: float = 0.5) -> ChunkHit:
+    return replace(hit(chunk_id, score), item_seq=item_seq)
+
+
+class RecordingVector(FakeVector):
+    def __init__(self, hits: tuple[ChunkHit, ...]):
+        super().__init__(hits)
+        self.received: list[tuple[SearchFilters, int]] = []
+
+    async def search(
+        self, text: str, filters: SearchFilters, limit: int
+    ) -> tuple[ChunkHit, ...]:
+        self.received.append((filters, limit))
+        return await super().search(text, filters, limit)
+
+
+def any_chunk(chunk: ChunkHit) -> bool:
+    return True
+
+
+def test_keep_one_per_combination_keeps_best_ranked_chunk() -> None:
+    hits = fuse((), (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1")))
+    kept = keep_one_per_combination(hits, COMBINATIONS, any_chunk)
+    assert [h.chunk.chunk_id for h in kept] == [1, 3]
+
+
+def test_keep_one_per_combination_filters_before_choosing() -> None:
+    # 순위가 높은 약이 조건에 맞지 않으면 같은 성분의 다음 약이 대신한다
+    hits = fuse((), (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1")))
+    kept = keep_one_per_combination(hits, COMBINATIONS, lambda c: c.item_seq != "A1")
+    assert [h.chunk.chunk_id for h in kept] == [2, 3]
+
+
+@pytest.mark.asyncio
+async def test_combination_filter_searches_only_checkable_items() -> None:
+    hits = (item_hit(1, "A1"), item_hit(2, "A2"), item_hit(3, "B1"))
+    vector = RecordingVector(hits)
+    target = HybridSearcher(FakeKeyword(hits), vector, COMBINATIONS)  # type: ignore[arg-type]
+    result = await target.search(
+        "두통",
+        SearchFilters(etc_otc="OTC"),
+        20,
+        "SYMPTOM",
+        combination_filter=any_chunk,
+    )
+    filters, limit = vector.received[0]
+    assert set(filters.item_seqs) == set(COMBINATIONS)
+    assert filters.etc_otc == "OTC"
+    assert limit == COMBINATION_CANDIDATE_LIMIT
+    assert [h.chunk.item_seq for h in result.hits] == ["A1", "B1"]
+
+
+@pytest.mark.asyncio
+async def test_combination_filter_without_checkable_items_finds_nothing() -> None:
+    # 빈 item_seqs로 검색하면 모든 약이 나온다
+    vector = FakeVector((hit(1, 0.9),))
+    result = await searcher(FakeKeyword((hit(1),)), vector).search(
+        "두통", SearchFilters(), 20, "SYMPTOM", combination_filter=any_chunk
+    )
+    assert (result.hits, result.has_evidence, vector.calls) == ((), False, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("matched", "evidence"), [(True, True), (False, False)])
+async def test_combination_evidence_follows_filter(
+    matched: bool, evidence: bool
+) -> None:
+    # 원문으로 확인한 조건이 근거다. 유사도가 낮아도 맞으면 쓰고, 높아도 맞지 않으면 쓰지 않는다
+    score = MIN_VECTOR_SCORE - 0.1 if matched else MIN_VECTOR_SCORE + 0.3
+    target = HybridSearcher(
+        FakeKeyword(),  # type: ignore[arg-type]
+        FakeVector((item_hit(1, "B1", score),)),  # type: ignore[arg-type]
+        COMBINATIONS,
+    )
+    result = await target.search(
+        "피곤", SearchFilters(), 20, "SYMPTOM", combination_filter=lambda c: matched
+    )
+    assert result.has_evidence is evidence
+    assert bool(result.hits) is evidence
