@@ -17,7 +17,7 @@ from app.graph.adapters.base import DrugMention, SafetyCheckOutcome
 from app.graph.adapters.safety_check import ServiceSafetyChecker
 from app.graph.adapters.stubs import SubstringVerifier
 from app.graph.builder import build_chat_graph
-from app.graph.messages import NO_EVIDENCE_REPLY
+from app.graph.messages import CLOSING_NOTICE, NO_EVIDENCE_REPLY
 from app.graph.nodes.answer import COMBINATION_CHECKS
 from app.graph.nodes.symptom import SYMPTOM_CHECKS
 from app.graph.state import Evidence
@@ -35,6 +35,7 @@ from tests.chat_fake import (
     FakeDrugNameExtractor,
     FakeIngredientFinder,
     FakeSearcher,
+    FakeWriter,
     make_deps,
     make_ingredient,
     make_request,
@@ -350,3 +351,34 @@ async def test_symptom_answer_shows_only_checked_ingredients(make_checker: Any) 
     any_allergy = {"inputName": "기타"}
     state = await ask({"birthDate": "1990-01-01", "drugAllergies": [any_allergy]})
     assert state["content"] == NO_EVIDENCE_REPLY
+
+
+@pytest.mark.asyncio
+async def test_warning_stays_when_no_sentence_passes_verification(
+    make_checker: Any,
+) -> None:
+    """근거 검증에서 문장이 모두 빠져도 병용금기 경고와 출처는 남는다 (#154)"""
+    deps = make_deps(
+        intent_classifier=FakeClassifier(Intent.COMBINATION_CHECK),
+        drug_name_extractor=FakeDrugNameExtractor(
+            [DrugMention("약1", True), DrugMention("약2", True)]
+        ),
+        safety_checker=make_checker(ITRA_ITEM, SIMVA_ITEM, graph=CONTRAINDICATED),
+        answer_writer=FakeWriter("함께 드셔도 괜찮아요."),
+        verifier=SubstringVerifier(),
+    )
+    request = make_request(
+        Topic.COMBINATION,
+        "약1이랑 약2 같이 먹어도 돼?",
+        medications=[medication(A, "약1"), medication(B, "약2")],
+    )
+
+    state = await GRAPH.ainvoke({"request": request, "has_image": False}, context=deps)
+
+    assert state["response_type"] == ResponseType.ANSWER
+    assert state["content"] == (
+        "약1, 약2: 함께 먹으면 안 되는 성분 조합이 있어요. 약사에게 꼭 확인하세요. "
+        f"{CLOSING_NOTICE}"
+    )
+    assert {s.item_seq for s in state["sources"]} == {A, B}
+    assert len(state["cards"][0].warnings) == 2

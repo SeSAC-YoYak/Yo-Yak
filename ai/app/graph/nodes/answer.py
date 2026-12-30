@@ -356,21 +356,46 @@ def _hide_product_names(sources: list[Source]) -> list[Source]:
     return [source.model_copy(update={"item_name": None}) for source in sources]
 
 
+def _to_warning_text(cards: list[Card]) -> str:
+    """SAF-01 경고 문구를 약 이름과 함께 그대로 잇는다. 경고가 없으면 빈 문자열"""
+    lines: dict[tuple[Any, ...], str] = {}
+    for card in cards:
+        for warning in card.warnings or []:
+            message = warning["message"]
+            names = [warning.get("itemName"), warning.get("relatedItemName")]
+            drugs = list(dict.fromkeys(name for name in names if name))
+            # 두 약을 함께 물으면 같은 경고가 약마다 하나씩 온다
+            key = (warning.get("warningType"), frozenset(drugs) or message)
+            lines.setdefault(
+                key, f"{', '.join(drugs)}: {message}" if drugs else message
+            )
+    return " ".join(lines.values())
+
+
 async def verify_evidence(
     state: ChatState, runtime: Runtime[ChatDeps]
 ) -> dict[str, Any]:
-    """⑥ GRD-02. 근거 없는 문장·금지 표현을 빼고, 남은 문장이 없으면 NO_EVIDENCE."""
+    """⑥ GRD-02. 근거 없는 문장·금지 표현을 뺀다.
+
+    남은 문장이 없으면 NO_EVIDENCE. 단, SAF-01 경고가 있으면 지우지 않고 그 문구로 답한다 (#154)
+    """
     evidence = state["evidence"]
     result = await runtime.context.verifier.verify(
         state["draft_answer"], evidence, None
     )
-    if not result.has_evidence or not result.verified_answer.strip():
+    if result.has_evidence and result.verified_answer.strip():
+        content, used_ids = result.verified_answer, result.evidence_ids
+    elif content := _to_warning_text(state.get("cards", [])):
+        used_ids = tuple(
+            e.evidence_id for e in evidence if e.evidence_id.startswith("SAF:")
+        )
+    else:
         return dict(NO_EVIDENCE_UPDATE)
-    sources = _pick_sources(evidence, result.evidence_ids)
+    sources = _pick_sources(evidence, used_ids)
     if state["intent"] == Intent.SYMPTOM_INQUIRY:
         sources = _hide_product_names(sources)
     return {
         "response_type": ResponseType.ANSWER,
-        "content": f"{result.verified_answer} {CLOSING_NOTICE}",
+        "content": f"{content} {CLOSING_NOTICE}",
         "sources": sources,
     }
