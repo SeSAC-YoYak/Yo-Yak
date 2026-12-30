@@ -36,7 +36,7 @@ scripts/   위 표를 다시 만드는 스크립트 (python3 build_*.py <seed_so
 | dur_ingredient_map_extra.csv | 458 | DUR 성분정보에 M코드가 없거나 일부만 있는 D코드의 보완 연결 (#102, 12/24). `data/load/build_dur_map.py`와 `find_dur_map_candidates.py`가 만들고 `review_status`는 사람이 검수. AUTO·APPROVED만 적재 | `load_dur.py` |
 | dosage_usage_reviewed.csv | 113 | 일반의약품 용법 글을 LLM으로 나눈 값 (#88, 12/28). `data/load/extract_dosage.py`가 만들고 `review_status`는 사람이 검수. APPROVED만 적재 | `load_dosage_limit.py` |
 | alcohol_caution_reviewed.csv | 1,272 | 허가 주의사항과 e약은요에서 규칙으로 뽑은 음주 주의 문장 (#164, 12/30). `data/load/extract_alcohol_caution.py`가 만들고 `review_status`는 검수 결과 (승인 1,096, 거절 176. 절반은 Claude 의견을 수민이 승인). 적재 스크립트는 없음 | 약 서랍 경고 (SAF-02), 음주 질문 (SAF-03) |
-| disease_caution_reviewed.csv | 487 | 약 44개(시연 약, 평가용 약봉투)의 허가 주의사항과 e약은요에서 규칙으로 뽑은 질환·수유 주의 문장 (#184, 12/30). `data/load/extract_disease_caution.py`가 만들고 한 줄이 (문장, 질환) 하나. 시연 약 69줄만 검수(승인 55, 거절 14)했고 나머지는 `PENDING`. 적재 스크립트는 없음 | 등록 전 안전 확인 (SAF-01) |
+| disease_caution_reviewed.csv | 487 | 약 44개(시연 약, 평가용 약봉투)의 허가 주의사항과 e약은요에서 규칙으로 뽑은 질환·수유 주의 문장 (#184, 12/30). `data/load/extract_disease_caution.py`가 만들고 한 줄이 (문장, 질환) 하나. `review_status`는 검수 결과 (승인 434, 거절 53. Claude 의견을 수민이 승인). 적재 스크립트는 없음 | 등록 전 안전 확인 (SAF-01) |
 | drug_name_normalization.yaml | 규칙 19개 | 약봉투 표기 → 허가 품목명 비교용 정규화 규칙과 매칭 순서 | 약봉투 인식 DB 대조 (REQ-011) |
 | drug_name_normalization_tests.csv | 48 | 약봉투식 표기 테스트와 결과 | 회귀 테스트 |
 
