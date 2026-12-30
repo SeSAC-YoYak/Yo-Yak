@@ -1,4 +1,4 @@
-"""SAF-01 등록 전 안전 확인 1차: 병용금기, 같은 성분 중복, 약 알레르기 (#86)
+"""SAF-01 등록 전 안전 확인: 병용금기, 같은 성분 중복, 약 알레르기 (#86), 연령·노인·임부 주의 (#149)
 
 등록하려는 약(후보)을 지금 먹는 약, 함께 보낸 다른 후보, 건강 정보와 대조한다.
 결과는 참고 정보이고 저장하지 않는다. 지금 먹는 약끼리의 경고는 SAF-02가 맡는다.
@@ -38,13 +38,18 @@ from app.schemas.safety_check import (
     WarningEvidence,
     WarningType,
 )
+from app.services.dur_mix import to_linked_codes
+from app.services.personal_caution import (
+    DUR_SOURCE,
+    find_cautions,
+    find_needed_checks,
+    is_elderly,
+)
 
 logger = logging.getLogger(__name__)
 
 KST = ZoneInfo("Asia/Seoul")
-ELDERLY_AGE = 65  # SAF-01 ELDERLY: 만 65세 이상
 
-DUR_SOURCE = "식약처 DUR 성분정보"
 PERMIT_SOURCE = "식약처 의약품 제품 허가정보"
 
 # allergy_chips.csv: 페니실린계(J01C)는 교차 반응이 있는 세팔로스포린계(J01D)도 주의한다 (12/11 결정)
@@ -95,6 +100,7 @@ class SafetyCheckService:
             add_duplicates(warnings, items, request)
         if SafetyCheckType.ALLERGY in checks:
             await self._add_allergies(warnings, items, request.profile.drug_allergies)
+        await self._add_cautions(warnings, items, request.profile, checks)
 
         data = SafetyCheckData(
             has_warning=any(warnings.values()),
@@ -188,6 +194,25 @@ class SafetyCheckService:
                     class_warnings.append(warning)
             found += ingredient_warnings + class_warnings
 
+    async def _add_cautions(
+        self,
+        warnings: Warnings,
+        items: dict[str, SafetyItem],
+        profile: Profile,
+        checks: frozenset[SafetyCheckType],
+    ) -> None:
+        today = datetime.now(KST).date()
+        needed = find_needed_checks(checks, profile, today)
+        if not needed:
+            return
+        found = [items[seq] for seq in warnings if seq in items]
+        codes = sorted({code for item in found for code in item.dur_ingredients})
+        rules = await asyncio.to_thread(self._reader.load_cautions, codes)
+        for item in found:
+            warnings[item.item_seq] += find_cautions(
+                item, rules, needed, profile.birth_date, today
+            )
+
 
 def find_unchecked(
     item_seqs: list[str],
@@ -225,7 +250,7 @@ def find_unchecked_checks(
     """요청했고 이 사용자에게 필요한데 확인하지 못한 항목. 해당 없는 항목(임신 아님 등)은 넣지 않는다."""
     # 항생제·조영제 알레르기는 제품 ATC로만 본다. ATC가 없는 약은 확인하지 못한 것이다
     is_atc_missing = any(not item.atc_code for item in candidates)
-    # 소염진통제 알레르기는 DUR 성분으로 본다. 이어지지 않은 성분은 확인하지 못한 것이다
+    # 소염진통제 알레르기와 연령·노인·임부 주의는 DUR 성분으로 본다. 이어지지 않은 성분은 확인하지 못한 것이다
     is_dur_missing = any(item.unlinked_names for item in candidates)
     age = profile.age_on(today or datetime.now(KST).date())
     needed = {
@@ -236,9 +261,9 @@ def find_unchecked_checks(
             for a in profile.drug_allergies
         ),
         SafetyCheckType.DISEASE: bool(profile.disease_codes),
-        SafetyCheckType.AGE: True,
-        SafetyCheckType.ELDERLY: age is None or age >= ELDERLY_AGE,
-        SafetyCheckType.PREGNANCY: bool(profile.is_pregnant),
+        SafetyCheckType.AGE: age is None or is_dur_missing,
+        SafetyCheckType.ELDERLY: age is None or (is_elderly(age) and is_dur_missing),
+        SafetyCheckType.PREGNANCY: bool(profile.is_pregnant) and is_dur_missing,
         SafetyCheckType.LACTATION: bool(profile.is_lactating),
     }
     return [c for c in SafetyCheckType if c in checks and needed.get(c, False)]
@@ -304,15 +329,18 @@ def is_mix_satisfied(found: ItemContraindication, items: dict[str, SafetyItem]) 
     if found.item_seq not in items or found.related_item_seq not in items:
         return False
     rule = found.rule
-    return set(rule.self_mix) <= items[found.item_seq].dur_ingredients.keys() and set(
-        rule.partner_mix
-    ) <= (items[found.related_item_seq].dur_ingredients.keys())
+    codes = items[found.item_seq].dur_ingredients.keys()
+    partner_codes = items[found.related_item_seq].dur_ingredients.keys()
+    return (
+        to_linked_codes(rule.self_mix) <= codes
+        and to_linked_codes(rule.partner_mix) <= partner_codes
+    )
 
 
-def to_contraindication(
-    related: SafetyItem, rules: list[Contraindication], remarks: list[RuleRemark]
-) -> SafetyWarning:
-    """같은 두 약의 같은 성분 쌍이면 규칙이 여러 개여도 경고는 하나로 묶고 사유를 모은다."""
+def to_reason_text(
+    rules: list[Contraindication], remarks: list[RuleRemark]
+) -> str | None:
+    """규칙들의 금기 사유와 비고를 겹치지 않게 모은다. 사유가 하나도 없으면 None."""
     reasons = []
     for rule in rules:
         # 비고("48시간 이내 병용금기" 등)는 판정에 쓰지 않고 사유 뒤에 그대로 보여준다.
@@ -324,6 +352,13 @@ def to_contraindication(
             == (rule.ingredient_code, rule.partner_code, rule.prohibit_content)
         ]
         reasons.append(" / ".join(filter(None, [rule.prohibit_content, *notes])))
+    return "\n".join(dict.fromkeys(filter(None, reasons))) or None
+
+
+def to_contraindication(
+    related: SafetyItem, rules: list[Contraindication], remarks: list[RuleRemark]
+) -> SafetyWarning:
+    """같은 두 약의 같은 성분 쌍이면 규칙이 여러 개여도 경고는 하나로 묶고 사유를 모은다."""
     first = rules[0]
     return SafetyWarning(
         warning_type=WarningType.CONTRAINDICATION,
@@ -338,7 +373,7 @@ def to_contraindication(
         evidence=WarningEvidence(
             source_type=EvidenceSourceType.DUR_INGREDIENT,
             source_name=DUR_SOURCE,
-            text="\n".join(dict.fromkeys(filter(None, reasons))) or None,
+            text=to_reason_text(rules, remarks),
         ),
     )
 
@@ -361,7 +396,7 @@ def add_duplicates(
                     item, item, {i.mtral_code for i in item.ingredients}, seq in current
                 )
             )
-    for pair in find_duplicates(_to_graph_item(item) for item in items.values()):
+    for pair in find_duplicates(to_graph_item(item) for item in items.values()):
         a, b = items[pair.item_seq], items[pair.related_item_seq]
         for item, related in ((a, b), (b, a)):
             if item.item_seq not in warnings:
@@ -406,7 +441,7 @@ def to_duplicate(
     )
 
 
-def _to_graph_item(item: SafetyItem) -> ItemIngredients:
+def to_graph_item(item: SafetyItem) -> ItemIngredients:
     """같은 성분 비교(find_duplicates)를 그래프 조회와 같은 규칙으로 하려고 형태를 맞춘다."""
     return ItemIngredients(
         item_seq=item.item_seq,

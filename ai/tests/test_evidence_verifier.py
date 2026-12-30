@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 from langgraph.runtime import Runtime
 
+from app.core.config import DEFAULT_JUDGE_MODEL
 from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters import evidence_verifier
 from app.graph.adapters.evidence_verifier import (
-    VERIFY_MODEL,
     VERIFY_TIMEOUT_SECONDS,
     LlmVerifier,
     SentenceVerdict,
@@ -115,7 +115,7 @@ async def test_asks_each_sentence_separately_with_drug_names_in_context(
     assert call["timeout"] == VERIFY_TIMEOUT_SECONDS
     assert call["temperature"] == 0
     # 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를 받지 않아, 실험한 모델을 직접 넘긴다
-    assert call["model"] == VERIFY_MODEL == "gpt-4o-mini"
+    assert call["model"] == DEFAULT_JUDGE_MODEL == "gpt-4o-mini"
     # 근거 원문에 약 이름이 없어도 다른 약 내용을 가려낼 수 있게 출처의 약 이름을 붙인다. 내 기록은 출처가 없다
     assert call["context"] == (
         "[근거]\n"
@@ -229,3 +229,27 @@ async def test_graph_answers_no_evidence_when_every_sentence_is_removed(
 
     assert result["response_type"] == ResponseType.NO_EVIDENCE
     assert sentence not in result["content"]
+
+
+@pytest.mark.asyncio
+async def test_reads_judge_model_and_temperature_from_settings(
+    use_llm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE를 바꾸면 위험 판정과 같은 값으로 바뀐다.
+    # temperature를 비우면(None) 공통 모듈이 temperature를 보내지 않는다
+    from tests.conftest import make_settings
+
+    sentence = "한 번에 1~2정씩 드시는 약이에요."
+    fake = use_llm({sentence: supported("SRC:102")})
+    monkeypatch.setattr(
+        evidence_verifier,
+        "get_settings",
+        lambda: make_settings(
+            openai_judge_model="judge-test-model", openai_judge_temperature=None
+        ),
+    )
+
+    await LlmVerifier().verify(sentence, [DOSAGE], None)
+
+    assert fake.calls[0]["model"] == "judge-test-model"
+    assert fake.calls[0]["temperature"] is None

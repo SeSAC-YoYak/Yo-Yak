@@ -106,6 +106,9 @@ def to_usage_limits(rows: list[dict[str, str]]) -> tuple[DosageLimit, ...]:
     limits = []
     for row in rows:
         unit, scale = _unit(row["dose_unit"])
+        # 원문이 '1½포'를 '11/2포'로 적은 경우가 있다. 분자가 두 자리면 어느 쪽인지 알 수 없다 (dosage_limit.py와 같음)
+        if any(re.match(r"\s*\d{2,}\s*/", row[name]) for name in ("dose_min", "dose_max", "daily_max")):
+            raise InvalidRow("분수를 읽지 못함")
         low, high = (to_number(row[name]) * (scale or 1) for name in ("dose_min", "dose_max"))
         freq_min, freq_max = int(row["freq_min"]), int(row["freq_max"])
         if not 0 < low <= high or not 1 <= freq_min <= freq_max <= MAX_FREQUENCY:

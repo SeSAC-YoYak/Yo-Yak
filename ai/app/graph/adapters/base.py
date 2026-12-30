@@ -7,7 +7,7 @@
 | --- | --- | --- | --- |
 | Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
 | Guardrail | GRD-01 guardrail.check_input() (app/guardrail/ LlmGuardrail, 연결됨) | 김성은 | 분류 모델이 판정, 실패하면 규칙(RuleGuardrail) |
-| SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
+| SafetyChecker | SAF-01 SafetyCheckService | 한수민 | 12/30 adapters/safety_check.py (연결됨) |
 | AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |
 | AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
 | Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
@@ -17,7 +17,7 @@
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
 | DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
 | DosageLimitFinder | DRG-02 /ai/v1/drugs/{itemSeq}/dosage-limits | 한수민 | DRG-02 구현 이후 |
-| IngredientFinder | DRG-01 /ai/v1/drugs/{itemSeq} ingredients | 한수민 | DRG-01 구현 이후 |
+| IngredientFinder | DRG-01 DrugInfoService | 한수민 | 12/30 adapters/ingredient_lookup.py (연결됨) |
 | DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/23 adapters/document_search.py |
 """
 
@@ -69,7 +69,7 @@ class SafetyCheckOutcome:
     evidence: tuple[Evidence, ...] = ()
     warnings: tuple[
         dict[str, Any], ...
-    ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
+    ] = ()  # SAF-01 warnings에 그 약의 itemSeq·itemName을 더한 것 (CHECK_RESULT 카드)
     # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
     checked_item_seqs: tuple[str, ...] = ()
     # results[].notices에 그 약의 itemSeq를 더한 것. 문구에 약 이름이 없어 함께 담는다
@@ -110,7 +110,7 @@ class IngredientAmount:
     itemNameAmount는 기준을 알 수 없어 합산에 쓰지 않으므로 받지 않는다.
     """
 
-    # mtralCode. 여러 약의 같은 성분은 이 코드로 묶는다 (DRG-01, D코드가 생기면 D코드)
+    # mtralCode(M코드). 같은 성분도 약마다 다를 수 있어 이 값만으로 묶지 않는다
     ingredient_code: str
     ingredient_name: str  # DUR 규칙(ingredientDailyMax)과는 이 이름으로 맞춘다
     # 유효성분 기준. 염이 아닌 성분(성분명 = DUR 성분명)은 saltAmount와 같은 값
@@ -119,6 +119,9 @@ class IngredientAmount:
     unit: str | None  # 두 값의 공통 단위. 환산할 수 있으면 mg
     per_amount: float | None  # 함량의 기준 분량 (1정 → 1, 100mL 중 → 100)
     per_unit: str | None  # 정 / 캡슐 / 포 / mL / g / 회. 복용량 단위와 같은 말
+    # durCodes(D코드) 전부. 연결이 없으면 빈 값.
+    # 하나라도 겹치거나 ingredient_code가 같으면 같은 성분이다 (DRG-01 12/29)
+    dur_codes: tuple[str, ...] = ()
 
 
 class MaxBasis(str, Enum):
@@ -210,10 +213,11 @@ class DocumentSearcher(Protocol):
 
 
 class SafetyChecker(Protocol):
-    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}:{순번}, evidence.text 또는 message)
+    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}:{relatedItemSeq}:{순번})
+    text에는 message와 약 이름, 성분, evidence.text를 함께 적는다. 상대 약이 없으면 relatedItemSeq 자리는 '-'
 
     같은 약/같은 종류 경고가 여러 개일 수 있다 (예: DUPLICATE_INGREDIENT 2건, 질환별 DISEASE)
-    순번은 같은 warningType/itemSeq 경고끼리 SAF-01 응답 순서대로 0부터 매긴다
+    순번은 같은 warningType/itemSeq/relatedItemSeq 경고끼리 SAF-01 응답 순서대로 0부터 매긴다
     """
 
     async def check(

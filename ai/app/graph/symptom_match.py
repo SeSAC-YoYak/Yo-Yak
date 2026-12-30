@@ -44,6 +44,45 @@ NOT_TAKING_MEDICINE = r"(?!\s*약\S*\s*(?:먹|복용|드시|드셨|드신|등록
 # 매핑표 용어로 잘못 읽히는 말. '견관절주위염'에 쓰는 진통제를 '위염'에 쓰는 약으로 보지 않는다
 NOT_EFFICACY_TERMS = frozenset({"주위염"})
 
+# 다른 병 때문에 생긴 증상을 적은 부분. 이 안에 적힌 용어는 물어본 증상에 쓰는 약으로 보지 않는다.
+# (효능 문장에서 찾을 부분, 빼는 용어). 띄어쓰기는 지우고 비교한다. '두통, 멀미에 의한 구토'의 두통처럼
+# 앞이나 다음 항목에 따로 적힌 용어는 남긴다. '감기로 인한 발열'처럼 물어본 증상에 써도 되는 표현은
+# 넣지 않는다 (12/29 일반의약품 효능 문장의 '에 의한·에 따른·로 인한' 표현을 모아 정함)
+# 문장 끝이나 다음 번호('2.', '2)') 앞까지. '구역.구토'의 점은 나열이라 끝으로 보지 않는다
+# '…어지러움, 수술후 구역·구토'처럼 다른 원인이 이어지면 거기서 끊는다
+_CLAUSE = r".*?(?=다\.|수술후|(?<!\d)\d{1,2}[.)](?!\d)|$)"
+OTHER_CAUSE_TERMS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    # 멀미약: '멀미에 의한 어지러움·구토·두통', '멀미·메니에르증후군·방사선숙취에 의한 구역·구토'.
+    # 나열된 원인은 마지막 하나만 보면 된다. '멀미, 두통, 감기로 인한 발열'은 감기가 원인이라 걸리지 않는다
+    (
+        re.compile(
+            r"(?:멀미|미로염|메니에르증후군|방사선숙취)"
+            r"(?:에의한|으?로인한|에따른|에따르는)" + _CLAUSE
+        ),
+        frozenset({"두통", "구역", "구토", "메스꺼"}),
+    ),
+    # 수술 때문에 생긴 증상: '수술후 구역·구토' (보나링에이정). 바로 이어 적힌 것만 뺀다.
+    # '수술후 통증, 두통'처럼 다른 증상이 이어진 문장은 그대로 둔다
+    (
+        re.compile(r"수술후(?:[·ㆍ,.]?(?:구역질?|구토|오심|메스꺼움))+"),
+        frozenset({"구역", "구토", "메스꺼"}),
+    ),
+    # 변비약: '변비에 따른 식욕부진, 복부팽만, 장내이상발효, 치질'
+    (
+        re.compile(rf"변비에따른{_CLAUSE}"),
+        frozenset({"복부팽만", "장내이상발효", "장내 이상발효", "치질"}),
+    ),
+    # 콧물약: '비염 또는 부비동염에 의한 코막힘, 콧물, 인후통, 머리무거움'
+    (
+        re.compile(
+            r"(?:비염|코염|부비동염|부비강염)(?:\([^)]*\))?(?:에의한|로인한)" + _CLAUSE
+        ),
+        frozenset({"머리무거움", "인후통"}),
+    ),
+    # 피임약: '피임, 이 약을 복용할 수 있는 여성의 중등도의 여드름 치료'. 글 전체에서 뺀다
+    (re.compile("^.*피임(?!제|약).*$"), frozenset({"여드름"})),
+)
+
 
 def _split_syllable(char: str) -> tuple[int, int, int]:
     code = ord(char) - HANGUL_BASE
@@ -112,19 +151,33 @@ def _efficacy_terms() -> tuple[str, ...]:
     return tuple(sorted(terms | NOT_EFFICACY_TERMS, key=len, reverse=True))
 
 
-def find_efficacy_terms(text: str) -> set[str]:
+# 증상 문의마다 같은 효능 문장 약 3,500개를 다시 읽지 않게 한다 (처음 약 0.2초, 12/29 로컬)
+@lru_cache(maxsize=4096)
+def find_efficacy_terms(text: str) -> frozenset[str]:
     """효능 문장에 적힌 용어. '코 막힘'처럼 띄어쓰기가 달라도 찾는다.
 
     긴 용어부터 찾고 지운다. '눈의 가려움'에 쓰는 안약을 피부 '가려움'에 쓰는 약으로 보지 않는다
     """
     rest = "".join(text.split())
+    other_causes = [
+        (match.span(), terms)
+        for pattern, terms in OTHER_CAUSE_TERMS
+        for match in pattern.finditer(rest)
+    ]
     found: set[str] = set()
     for term in _efficacy_terms():
         compact = "".join(term.split())
-        if compact in rest:
+        if compact not in rest:
+            continue
+        spans = [span for span, terms in other_causes if term in terms]
+        if any(
+            not any(start <= match.start() < end for start, end in spans)
+            for match in re.finditer(re.escape(compact), rest)
+        ):
             found.add(term)
-            rest = rest.replace(compact, " ")
-    return found - NOT_EFFICACY_TERMS
+        # 자리(위치)가 밀리지 않게 같은 길이의 공백으로 지운다
+        rest = rest.replace(compact, " " * len(compact))
+    return frozenset(found - NOT_EFFICACY_TERMS)
 
 
 def find_symptoms(text: str) -> list[Symptom]:

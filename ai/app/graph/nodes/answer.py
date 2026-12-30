@@ -138,6 +138,14 @@ def plan_sub_questions(
                     sections=("효능",),
                     etc_otc="OTC",
                     fallback_texts=symptom if len(symptom) > 1 else (),
+                    efficacy_terms=symptom,
+                    # 거르는 단계에서 빠질 약이 그 성분의 대표로 뽑히지 않게 한다
+                    exclude_item_seqs=tuple(
+                        m.item_seq
+                        for m in request.context.medications
+                        if m.item_seq
+                        and m.medication_type == MedicationType.PRESCRIPTION
+                    ),
                 )
                 for symptom in symptoms or []
             ]

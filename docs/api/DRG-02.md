@@ -1,6 +1,6 @@
 # DRG-02
 
-> 원본: 노션 'DRG-02' 페이지 · 2026-12-29 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRG-02' 페이지 · 2026-12-30 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /ai/v1/drugs/{itemSeq}/dosage-limits
@@ -100,7 +100,7 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 | applied.sourceText | String | N | 근거 원문 |
 | limits[] | Object[] | Y | `age`가 없을 때 나이별 범위 전체 (`applied`와 같은 구조) |
 | ingredientDailyMax[] | Object[] | Y | 성분 기준 하루 최대 용량 (DUR 용량주의). 같은 성분 합산 비교에 씀. 복합제 규칙은 성분별로 항목을 나눠 줌 |
-| ingredientDailyMax[].maxDailyQty | String | N | DUR 원문 (MAX_QTY) |
+| ingredientDailyMax[].maxDailyQty | String | N | DUR 원문 (MAX_QTY). 규칙끼리 값이 달라 `maxAmount`를 정하지 못하면 null (12/30 결정) |
 | ingredientDailyMax[].maxAmount | Number | N | 최대량 숫자. 숫자 하나로 만들 수 없으면 null (판정에 쓰지 않음) |
 | ingredientDailyMax[].maxUnit | String | N | 단위. 마이크로그램·그램은 `mg`로 환산. 아이유·메가베크렐 등은 원래 단위 |
 | ingredientDailyMax[].basis | String | Y | `SALT`(염 이름으로 적힘) / `ACTIVE`(유효성분 이름으로 적힘) / `UNKNOWN`(숫자만 있음) |
@@ -128,6 +128,7 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 - 오늘 먹은 약, 오늘 남은 복용 일정의 양, 더 먹으려는 약의 같은 성분을 더해 비교한다. 판정은 확실히 말할 수 있는 만큼만 하고 추정하지 않는다.
 - 같은 성분은 DRG-01 `durCodes`가 하나라도 겹치거나 `mtralCode`가 같은 성분이다. `mtralCode`가 다른 성분이 섞이면 `saltAmount` 합계는 쓰지 않고 `activeAmount` 합계로만 판정한다. 그것으로 확실하지 않으면 '확인 필요' (12/29 결정).
 - 비교하는 두 성분 중 하나라도 `durCodes`가 비어 있고 한쪽 성분명이 다른 쪽에 들어 있으면, '초과 아님' 대신 '확인 필요'로 둔다. DUR 연결이 빠진 같은 성분일 수 있다 (예: 아세트아미노펜 / 아세트아미노펜과립). 이름이 겹치지 않는 성분에는 적용하지 않는다 (12/29 김규리 결정).
+- 위 기준의 예외: '니코틴'과 '니코틴산'으로 시작하는 성분(니코틴산아미드, 니코틴산벤질 등)은 이름이 겹쳐도 다른 성분으로 본다. 니코틴산과 니코틴산아미드 사이는 위 기준대로 '확인 필요'로 둔다 (12/29 김규리 결정).
 - 약마다 성분 양 = 함량 × (복용량 ÷ DRG-01 `perAmount`). 복용량 단위가 `perUnit`과 다르거나 `perAmount`가 null이면 그 약의 양은 null이다.
 - `basis`가 `SALT`면 `saltAmount` 합계, `ACTIVE`면 `activeAmount` 합계를 최대량과 비교한다. 그 합계를 쓸 수 없으면 아래 `UNKNOWN` 규칙으로 판정한다.
 - `UNKNOWN`이면: 염 합계 ≤ 최대량이면 '초과 아님', 유효성분 합계 > 최대량이면 '초과', 그 밖은 '확인 필요'. 이 규칙은 염 함량 ≥ 유효성분 함량을 전제로 한다.

@@ -77,7 +77,7 @@ class EmptyDosageLimitFinder:
 
 
 class EmptyIngredientFinder:
-    """성분을 모른다고 돌려준다. DRG-01로 교체"""
+    """성분을 모른다고 돌려준다. 실제 구현은 ingredient_lookup.ServiceIngredientFinder (DB 연결 풀이 필요)"""
 
     async def find(self, item_seqs: list[str]) -> dict[str, list[IngredientAmount]]:
         return {}
