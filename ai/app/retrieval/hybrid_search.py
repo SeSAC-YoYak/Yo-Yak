@@ -12,12 +12,15 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 
 from psycopg_pool import ConnectionPool
 
 from app.core.exceptions import DependencyUnavailableError
+from app.retrieval.checkable_items import load_checkable_items
 from app.retrieval.keyword_search import (
+    STARTUP_STATEMENT_TIMEOUT_MS,
     KeywordSearcher,
     KeywordSearchResult,
     create_keyword_searcher,
@@ -30,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 RRF_K = 60  # RRF 순위 완화 상수 (널리 쓰는 기본값)
 CANDIDATE_LIMIT = 50  # 검색마다 가져오는 후보 수. topK(최대 20)보다 넉넉히
+# 성분 구성별 검색에서 가져오는 후보 수. 상위 50개가 성분 구성 4가지뿐인 증상(발열)이 있어 대상을 모두 비교한다.
+# 12/29 실측: 대상 효능 조각 3,451개, 벡터 검색 약 0.1초
+COMBINATION_CANDIDATE_LIMIT = 5000
 NAME_KEYWORD_WEIGHT = 2.0  # AUTO에서 약 이름이 보일 때 키워드 가중치 (나머지는 1.0)
 # hasEvidence: 벡터 유사도가 이 값 이상이거나, 키워드·벡터 양쪽에 모두 걸린 결과가 있거나,
 # 질문의 약 이름(브랜드)과 같은 약을 키워드로 찾았으면 근거 있음.
@@ -87,6 +93,24 @@ def fuse(
     ]
 
 
+def keep_one_per_combination(
+    hits: list[HybridHit],
+    combinations: Mapping[str, frozenset[str]],
+    is_match: Callable[[ChunkHit], bool],
+) -> list[HybridHit]:
+    """조건에 맞는 조각만 두고, 성분 구성이 같은 약 중 순위가 가장 높은 것 하나를 남긴다.
+
+    조건을 먼저 본다. 같은 성분이어도 약마다 효능 문장이 달라, 하나로 줄인 뒤에 보면 그 성분이 통째로 빠진다
+    (시메티콘: '복부팽만'이 없는 약이 남음)
+    """
+    best: dict[frozenset[str], HybridHit] = {}
+    for hit in hits:
+        combination = combinations[hit.chunk.item_seq]
+        if combination not in best and is_match(hit.chunk):
+            best[combination] = hit
+    return list(best.values())
+
+
 def has_evidence(
     hits: list[HybridHit],
     used_vector: bool,
@@ -117,9 +141,16 @@ def has_evidence(
 
 
 class HybridSearcher:
-    def __init__(self, keyword: KeywordSearcher, vector: VectorSearcher) -> None:
+    def __init__(
+        self,
+        keyword: KeywordSearcher,
+        vector: VectorSearcher,
+        checkable_items: Mapping[str, frozenset[str]] | None = None,
+    ) -> None:
         self._keyword = keyword
         self._vector = vector
+        # {품목기준코드: 성분 구성}. combination_filter 검색의 대상
+        self._checkable_items = checkable_items or {}
 
     async def search(
         self,
@@ -127,19 +158,38 @@ class HybridSearcher:
         filters: SearchFilters,
         top_k: int,
         search_type: SearchType | str = SearchType.AUTO,
+        *,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> HybridSearchResult:
+        """combination_filter: 성분을 모두 확인할 수 있는 일반의약품 중 이 조건에 맞는 약을
+        성분 구성마다 하나씩 찾는다 (증상 문의).
+        """
         # 문자열 "NAME"도 받는다. StrEnum은 == 비교는 되지만 is 비교는 문자열과 다르다.
         # 잘못된 값은 여기서 ValueError로 바로 드러나게 한다
         search_type = SearchType(search_type)
-        keyword_task = self._keyword.search(text, filters, CANDIDATE_LIMIT)
+        limit = CANDIDATE_LIMIT
+        if combination_filter is not None:
+            if not self._checkable_items:
+                # 빈 item_seqs는 '거르지 않음'이라 그대로 검색하면 확인할 수 없는 약이 나온다
+                return HybridSearchResult(search_type, (), False, ())
+            filters = replace(filters, item_seqs=tuple(self._checkable_items))
+            limit = COMBINATION_CANDIDATE_LIMIT
+        keyword_task = self._keyword.search(text, filters, limit)
         if search_type is SearchType.NAME:
             keyword = await keyword_task
-            return self._finish(SearchType.NAME, keyword, (), top_k, used_vector=False)
+            return self._finish(
+                SearchType.NAME,
+                keyword,
+                (),
+                top_k,
+                used_vector=False,
+                combination_filter=combination_filter,
+            )
 
         # 두 검색을 동시에 부른다. 하나가 실패해도 다른 하나를 기다린 뒤 실패 종류를 본다
         keyword_outcome, vector_outcome = await asyncio.gather(
             keyword_task,
-            self._vector.search(text, filters, CANDIDATE_LIMIT),
+            self._vector.search(text, filters, limit),
             return_exceptions=True,
         )
         if isinstance(keyword_outcome, BaseException):
@@ -151,7 +201,12 @@ class HybridSearcher:
             # 임베딩만 실패: 키워드 결과로 답한다 (실패 로그는 clients/ 공통 모듈이 남김)
             logger.info("벡터 검색 건너뜀(임베딩 실패): 키워드 결과만 사용")
             return self._finish(
-                SearchType.NAME, keyword_outcome, (), top_k, used_vector=False
+                SearchType.NAME,
+                keyword_outcome,
+                (),
+                top_k,
+                used_vector=False,
+                combination_filter=combination_filter,
             )
         if isinstance(vector_outcome, BaseException):
             raise vector_outcome
@@ -166,10 +221,11 @@ class HybridSearcher:
             top_k,
             used_vector=True,
             keyword_weight=keyword_weight,
+            combination_filter=combination_filter,
         )
 
-    @staticmethod
     def _finish(
+        self,
         search_type_used: SearchType,
         keyword: KeywordSearchResult,
         vector_hits: tuple[ChunkHit, ...],
@@ -177,11 +233,19 @@ class HybridSearcher:
         *,
         used_vector: bool,
         keyword_weight: float = 1.0,
+        combination_filter: Callable[[ChunkHit], bool] | None = None,
     ) -> HybridSearchResult:
         fused = fuse(keyword.hits, vector_hits, keyword_weight=keyword_weight)
-        evidence = has_evidence(
-            fused, used_vector, keyword.query.brands, keyword.key_matched_ids
-        )
+        if combination_filter is not None:
+            fused = keep_one_per_combination(
+                fused, self._checkable_items, combination_filter
+            )
+            # 조건(효능에 그 증상이 적혀 있는지)을 원문으로 확인했으니 유사도 점수는 보지 않는다
+            evidence = bool(fused)
+        else:
+            evidence = has_evidence(
+                fused, used_vector, keyword.query.brands, keyword.key_matched_ids
+            )
         return HybridSearchResult(
             search_type_used=search_type_used,
             expanded_terms=keyword.query.expanded_terms,
@@ -192,6 +256,13 @@ class HybridSearcher:
 
 def create_hybrid_searcher(pool: ConnectionPool) -> HybridSearcher:
     """서버 시작 때 한 번 만든다 (Kiwi 모델·사전 로딩, 12/18 로컬 측정 약 5초). 키워드·벡터 검색이 같은 연결 풀을 쓴다."""
+    with pool.connection() as conn:
+        # 요청용 제한(5초)은 시작 때 한 번 읽는 자료에는 짧다 (keyword_search.py와 같은 이유)
+        conn.execute(f"SET LOCAL statement_timeout = {STARTUP_STATEMENT_TIMEOUT_MS}")
+        checkable_items = load_checkable_items(conn)
+    logger.info("성분 구성별 검색 준비: items=%d", len(checkable_items))
     return HybridSearcher(
-        create_keyword_searcher(pool), VectorSearcher(pool, OpenAIQueryEmbedder())
+        create_keyword_searcher(pool),
+        VectorSearcher(pool, OpenAIQueryEmbedder()),
+        checkable_items,
     )

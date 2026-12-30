@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +25,14 @@ public class MedicationController {
     @GetMapping
     public ApiResponse<DrawerResponse> drawer(@AuthenticationPrincipal Long deviceUserId) {
         return ApiResponse.success(drawerService.getDrawer(deviceUserId), "조회했어요.");
+    }
+
+    // DRW-02 약 상세 조회
+    @GetMapping("/{medicationId}")
+    public ApiResponse<MedicationDetailResponse> detail(
+        @AuthenticationPrincipal Long deviceUserId,
+        @PathVariable Long medicationId) {
+        return ApiResponse.success(drawerService.getDetail(deviceUserId, medicationId), "조회했어요.");
     }
 
     @PostMapping("/preview")

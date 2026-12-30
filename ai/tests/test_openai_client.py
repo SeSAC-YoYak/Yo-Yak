@@ -1067,6 +1067,20 @@ async def test_call_with_tools_returns_results_after_original_output(mock_api) -
 
 
 @pytest.mark.asyncio
+async def test_call_with_tools_matches_results_by_call_id(mock_api) -> None:
+    requests = mock_api(lambda _: _reply(_text("답변이에요.")))
+    calls = (ToolCall("call_1", "search", "{}"), ToolCall("call_2", "search", "{}"))
+
+    await _call_tools(steps=[ToolStep(ToolTurn(calls=calls), ("결과 1", "결과 2"))])
+
+    _, *results = json.loads(requests[0].content)["input"]
+    assert [(item["call_id"], item["output"]) for item in results] == [
+        ("call_1", "결과 1"),
+        ("call_2", "결과 2"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_call_with_tools_rejects_empty_response(mock_api) -> None:
     mock_api(lambda _: _output(REASONING_ITEM))
 

@@ -11,7 +11,7 @@
 | check_combination | REG-10, SAF-01, SRC-01 | 12/31 |
 | find_symptom_ingredients | SRC-01, DRG-01, SAF-01 | 12/31 |
 | search_drug_info | REG-10, SRC-01 | 12/31 |
-| get_today_records | CHT-06 context | 12/31 |
+| get_today_records | CHT-06 context | 12/30 |
 | check_extra_dose | REG-10, DRG-01, DRG-02 | 1/4 |
 | check_alcohol | SAF-03 | 1/5 |
 | check_side_effect | SRC-01 | 1/5 |
@@ -27,6 +27,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.clients.tool_calling import to_tool_spec
 from app.graph.adapters.base import SafetyCheckOutcome
 from app.graph.messages import (
     UNCHECKED_CHECK_LABELS,
@@ -191,6 +192,10 @@ TOOL_INPUTS: dict[ToolName, type[ToolInput]] = {
     ToolName.PROPOSE_ACTION: ProposeAction,
     ToolName.REPLY_GUIDE: ReplyGuide,
 }
+# 모델에 보내는 도구 목록
+TOOL_SPECS = tuple(
+    to_tool_spec(name.value, schema) for name, schema in TOOL_INPUTS.items()
+)
 
 
 def parse_tool_input(name: str, arguments: str) -> ToolInput | None:
@@ -311,11 +316,12 @@ def to_notices(
 def to_model_output(result: ToolResult) -> str:
     """모델에게 돌려줄 글. 값의 뜻과 지킬 것은 agent 프롬프트에 적는다.
 
+    답을 쓰는 데 필요한 것만 보낸다. 품목기준코드·기록 번호가 든 근거 id는 빼고,
     안내 문장은 있다는 것만 알린다. 모델이 고쳐 쓰지 못하고, 건강 정보도 덜 보낸다.
     """
     lines = [
         f"[상태] {result.status.value}",
         f"[따로 붙는 안내] {'있음' if result.notices else '없음'}",
     ]
-    lines.extend(f'<근거 id="{e.evidence_id}">{e.text}</근거>' for e in result.evidence)
+    lines.extend(f"<근거>{e.text}</근거>" for e in result.evidence)
     return "\n".join(lines)

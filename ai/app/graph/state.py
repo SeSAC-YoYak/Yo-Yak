@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypedDict
 
+from app.clients.tool_calling import ToolStep, ToolTurn
 from app.schemas.chat import ActionCard, Card, ChatRequest, Intent, ResponseType, Source
 
 
@@ -64,16 +65,21 @@ class SubQuestion:
     checks: tuple[str, ...] = ()  # SAF-01 checks
     # text로 근거를 찾지 못하면 하나씩 다시 찾을 검색어 (증상 문의의 허가 효능 용어)
     fallback_texts: tuple[str, ...] = ()
+    # 증상 문의만 채운다. 효능에 이 용어가 적힌 약을 성분 구성마다 하나씩 찾는다.
+    # 질문 분해(LLM)가 만든 질문은 비어 있어 일반 검색으로 찾는다
+    efficacy_terms: tuple[str, ...] = ()
+    # efficacy_terms로 찾을 때 뺄 약 (처방약으로 등록한 약)
+    exclude_item_seqs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Evidence:
     """답변 근거 하나 = GRD-02 verify_evidence()의 evidence 입력
 
-    evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
+    evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{relatedItemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
     / LIM:{itemSeq}:{성분코드} (하루 최대 용량) / DOSE:{itemSeq}:{성분코드} (오늘 복용량 계산)
     / ING:{itemSeq} (증상 문의 성분 안내. 그 성분이 든 일반의약품 하나의 효능이 출처)
-    순번은 0부터, SAF는 같은 warningType/itemSeq 경고끼리, ALC는 약 하나의 sentences[] 안에서 매긴다
+    순번은 0부터, SAF는 같은 warningType/itemSeq/relatedItemSeq 경고끼리(상대 약이 없으면 '-'), ALC는 약 하나의 sentences[] 안에서 매긴다
     retrieve_evidence가 ID로 중복을 지우므로, 서로 다른 근거는 ID가 달라야 한다
     """
 
@@ -100,6 +106,11 @@ class ChatState(TypedDict, total=False):
     # 질문 분해 및 경로 선택, 근거
     sub_questions: list[SubQuestion]
     evidence: list[Evidence]
+    # agent: 이번에 모델이 고른 도구(또는 답변), 지금까지 고른 도구와 결과
+    agent_turn: ToolTurn
+    agent_steps: list[ToolStep]
+    # 답변 끝에 코드가 그대로 붙일 안내 (ToolResult.notices)
+    notices: list[str]
     # 답변 생성
     draft_answer: str
     # 응답 (CHT-06 data). 이 칸이 채워지면 build_response로 끝낸다

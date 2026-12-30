@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.clients.openai_client import ChatTurn, parse_structured
+from app.core.config import get_settings
 from app.graph.adapters.llm import CHAT_ROLES, load_prompt
 from app.graph.messages import TOPIC_LABELS
 from app.guardrail.rules import DangerRules
@@ -20,9 +21,8 @@ from app.schemas.chat import HistoryItem, Topic
 # [임시] 상담 전체 10초(NFR-007) 안에서 의도 분류·검색 시간을 남긴다.
 # 12/23 gpt-4o-mini 비교 실험: 평균 1.8초, p95 2.5초, 3초 초과 2.4%. 키워드로 빠지는 일을 줄이려고 4초로 둔다
 GUARD_JUDGE_TIMEOUT_SECONDS = 4.0
-# 비교 실험(docs/experiments/grd01-classifier-compare.md)을 이 모델로 했다.
-# OPENAI_MODEL(상담용)은 temperature를 받지 않는 모델일 수 있어서 따로 고정한다 (12/24 gpt-6-luna 400 확인)
-GUARD_JUDGE_MODEL = "gpt-4o-mini"
+# 판정 모델·temperature는 OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE에서 읽는다 (근거 검증과 같은 값).
+# 상담용 OPENAI_MODEL은 temperature를 받지 않는 모델일 수 있어서 쓰지 않는다 (12/24 gpt-6-luna 400 확인)
 GUARD_HISTORY_SIZE = 4
 
 DangerLevel = Literal["A", "B", "S", "NONE"]
@@ -61,6 +61,7 @@ class LlmGuardJudge:
         history: list[HistoryItem],
         rules: DangerRules,
     ) -> GuardJudgement:
+        settings = get_settings()
         return await parse_structured(
             instructions=load_prompt("guard_input"),
             schema=GuardJudgement,
@@ -70,7 +71,7 @@ class LlmGuardJudge:
                 ChatTurn(role=CHAT_ROLES[h.role], content=h.content)
                 for h in history[-GUARD_HISTORY_SIZE:]
             ],
-            model=GUARD_JUDGE_MODEL,
+            model=settings.openai_judge_model,
             timeout=GUARD_JUDGE_TIMEOUT_SECONDS,
-            temperature=0,
+            temperature=settings.openai_judge_temperature,
         )

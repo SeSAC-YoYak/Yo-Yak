@@ -104,8 +104,8 @@ GRD-02는 상담 답변을 문장으로 나눠, 문장마다 검색·확인 결�
 
 ```bash
 cd ai
-OPENAI_MODEL=gpt-4o-mini python -m eval.verify_compare.run_compare test     # 시험 문제
-OPENAI_MODEL=gpt-4o-mini python -m eval.verify_compare.run_compare holdout  # 새 문제
+OPENAI_JUDGE_MODEL=gpt-4o-mini python -m eval.verify_compare.run_compare test     # 시험 문제
+OPENAI_JUDGE_MODEL=gpt-4o-mini python -m eval.verify_compare.run_compare holdout  # 새 문제
 ```
 
 결과: `ai/eval/verify_compare/results/predictions_{세트}_{모델}.csv`(문제별), `metrics_{세트}_{모델}.json`(점수). `_v1`은 처음 프롬프트 결과다.

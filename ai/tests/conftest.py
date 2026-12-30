@@ -11,6 +11,8 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AppException, ErrorCode
 from app.core.security import InternalApiKey
 from app.core.tracing import get_langfuse
+from app.graph.adapters import evidence_verifier
+from app.guardrail import llm_judge
 from app.main import create_app
 from app.schemas.common import ApiResponse, CamelModel
 
@@ -63,6 +65,9 @@ def isolate_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolate_openai(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # 개발자 PC의 ai/.env에 실제 키가 있어도 테스트가 그 키로 OpenAI를 부르지 않게 한다
     monkeypatch.setattr(openai_client, "get_settings", make_settings)
+    # 판정 모델·temperature도 개발자 PC의 ai/.env가 아니라 기본값으로 시험한다
+    monkeypatch.setattr(llm_judge, "get_settings", make_settings)
+    monkeypatch.setattr(evidence_verifier, "get_settings", make_settings)
     # 테스트가 get_openai_client를 바꿔 끼워도 원래 함수의 캐시를 비운다
     clear_client = openai_client.get_openai_client.cache_clear
     clear_client()

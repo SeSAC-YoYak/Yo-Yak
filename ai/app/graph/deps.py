@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from app.clients.masking import RegexMasker
 from app.graph.adapters.base import (
     ActionPlanner,
+    AgentModel,
     AlcoholCautionFinder,
     AnswerWriter,
     DocumentSearcher,
@@ -25,6 +26,7 @@ from app.graph.adapters.base import (
     Verifier,
 )
 from app.graph.adapters.evidence_verifier import LlmVerifier
+from app.graph.adapters.llm import LlmAgentModel
 from app.graph.adapters.stubs import (
     EmptyAlcoholCautionFinder,
     EmptyDocumentSearcher,
@@ -45,6 +47,7 @@ from app.guardrail.input_guard import LlmGuardrail
 class ChatDeps:
     masker: Masker = field(default_factory=RegexMasker)
     guardrail: Guardrail = field(default_factory=LlmGuardrail)
+    agent_model: AgentModel = field(default_factory=LlmAgentModel)
     intent_classifier: IntentClassifier = field(
         default_factory=TopicDefaultIntentClassifier
     )

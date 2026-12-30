@@ -180,9 +180,7 @@ def test_model_sees_evidence_but_not_notice_text() -> None:
     result = ToolResult.from_evidence([EVIDENCE], notices=["수유 중 주의 안내"])
 
     assert to_model_output(result) == (
-        "[상태] FOUND\n"
-        "[따로 붙는 안내] 있음\n"
-        f'<근거 id="{EVIDENCE.evidence_id}">같은 성분이 있어요.</근거>'
+        "[상태] FOUND\n[따로 붙는 안내] 있음\n<근거>같은 성분이 있어요.</근거>"
     )
 
 

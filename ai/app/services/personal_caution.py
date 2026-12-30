@@ -14,6 +14,7 @@ from app.schemas.safety_check import (
     WarningType,
 )
 from app.services.dosage_form import may_cover
+from app.services.dur_mix import to_linked_codes
 
 ELDERLY_AGE = 65  # SAF-01 ELDERLY: 만 65세 이상
 DUR_SOURCE = "식약처 DUR 성분정보"
@@ -60,15 +61,12 @@ def find_cautions(
     return warnings
 
 
-# 복합제 조건에만 나오는 코드 → 약과 이어지는 같은 성분의 코드.
-# 카페인무수물(D001266)은 dur_ingredient에 없고, 약의 카페인무수물은 카페인(D000852)으로 이어진다
-_SAME_INGREDIENT = {"D001266": "D000852"}
-
-
 def _covers_item(rule: CautionRule, item: SafetyItem) -> bool:
     codes = item.dur_ingredients.keys()
-    mix_codes = {_SAME_INGREDIENT.get(code, code) for code in rule.mix_codes}
-    if rule.ingredient_code not in codes or not mix_codes <= codes:
+    if (
+        rule.ingredient_code not in codes
+        or not to_linked_codes(rule.mix_codes) <= codes
+    ):
         return False
     # 노인 주의는 제형을 보지 않는다. 성분 규칙에 '정제/주사제'만 적힌 소염진통제도
     # DUR 품목정보에는 겔·플라스타까지 올라 있다 (12/30 비교)

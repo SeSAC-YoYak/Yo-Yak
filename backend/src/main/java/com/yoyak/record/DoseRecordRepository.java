@@ -2,6 +2,8 @@ package com.yoyak.record;
 
 import com.yoyak.medication.MedicationStatus;
 import com.yoyak.medication.MedicationType;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -38,5 +40,33 @@ public interface DoseRecordRepository extends JpaRepository<DoseRecord, Long> {
         """)
     List<DoseRecord> findChecklistRecords(@Param("doseSlotId") Long doseSlotId,
                                           @Param("statuses") Collection<MedicationStatus> statuses);
-}
 
+    // TDY-01 오늘 화면. 기간 안 회차의 기록을 회차·약·처방 이름까지 한 번에 읽는다
+    @Query("""
+        select r from DoseRecord r
+        join fetch r.doseSlot s
+        join fetch r.medication m
+        left join fetch m.prescription
+        where s.deviceUser.id = :deviceUserId
+          and s.slotDate between :from and :to
+          and m.medicationStatus in :statuses
+        order by s.scheduledAt, m.id
+        """)
+    List<DoseRecord> findSlotRecords(@Param("deviceUserId") Long deviceUserId,
+                                     @Param("from") LocalDate from,
+                                     @Param("to") LocalDate to,
+                                     @Param("statuses") Collection<MedicationStatus> statuses);
+
+    // TDY-01 '필요할 때만' 약을 오늘 몇 번 먹었는지 세는 데 쓴다. 먹을 때마다 약 ID가 하나씩 나온다 (회차 없는 기록)
+    @Query("""
+        select r.medication.id from DoseRecord r
+        where r.deviceUser.id = :deviceUserId
+          and r.doseSlot is null
+          and r.doseStatus = com.yoyak.record.DoseStatus.TAKEN
+          and r.takenAt >= :from
+          and r.takenAt < :to
+        """)
+    List<Long> findTakenMedicationIdsWithoutSlot(@Param("deviceUserId") Long deviceUserId,
+                                                 @Param("from") OffsetDateTime from,
+                                                 @Param("to") OffsetDateTime to);
+}

@@ -11,6 +11,9 @@ public interface MedicationRepository extends JpaRepository<Medication, Long> {
 
     boolean existsByDeviceUserIdAndMedicationStatus(Long deviceUserId, MedicationStatus medicationStatus);
 
+    // TDY-01 복용 중인 약 (약이 있는지, 필요할 때만 약, 오늘 끝나는 약)
+    List<Medication> findAllByDeviceUserIdAndMedicationStatusOrderById(Long deviceUserId, MedicationStatus medicationStatus);
+
     @Query(value = "select etc_otc from drug where item_seq = :itemSeq", nativeQuery = true)
     Optional<String> findDrugEtcOtc(@Param("itemSeq") String itemSeq);
 
@@ -50,6 +53,10 @@ public interface MedicationRepository extends JpaRepository<Medication, Long> {
         order by m.id
         """)
     List<Medication> findDrawerMedications(@Param("deviceUserId") Long deviceUserId, @Param("today") LocalDate today);
+
+    // DRW-02 약 상세: 처방 이름·조제일을 같이 읽는다
+    @Query("select m from Medication m left join fetch m.prescription where m.id = :id")
+    Optional<Medication> findWithPrescriptionById(@Param("id") Long id);
 
 
 }

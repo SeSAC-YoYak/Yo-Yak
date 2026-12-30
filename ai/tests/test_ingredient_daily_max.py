@@ -168,6 +168,46 @@ def test_conflicting_values_have_no_amount() -> None:
     assert {v[1] for v in values("가주", [liraglutide], rules)} == {None}
 
 
+# 이지롱내복액에 맞는 시럽 규칙 두 개. 디멘히드리네이트 값만 서로 다르다
+EASYLONG = [
+    ingredient("디멘히드리네이트", "디멘히드리네이트", "D001262"),
+    ingredient("카페인무수물", "카페인", "D000852"),
+    ingredient("피리독신염산염", "피리독신", "D000413"),
+]
+EASYLONG_RULES = [
+    rule(
+        "D001262",
+        "디멘히드리네이트 150밀리그램/카페인무수물 60밀리그램/피리독신염산염 15밀리그램",
+        "시럽/경구용액제",
+        mix=("D001266", "D000413"),
+    ),
+    rule(
+        "D001262",
+        "디멘히드리네이트 120밀리그램",
+        "시럽",
+        mix=("D001266", "D000413"),
+    ),
+]
+
+
+def test_conflicting_values_have_no_source_text() -> None:
+    found = build_daily_max("이지롱내복액", EASYLONG, EASYLONG_RULES)
+    text = EASYLONG_RULES[0].max_daily_qty
+    assert [(i.ingredient_name, i.max_amount, i.max_daily_qty) for i in found] == [
+        ("디멘히드리네이트", None, None),
+        ("카페인무수물", 60, text),
+        ("피리독신염산염", 15, text),
+    ]
+
+
+def test_unreadable_value_keeps_source_text() -> None:
+    # 충돌이 아니라 숫자로 읽지 못한 것이면 원문은 그대로 준다
+    tolvaptan = ingredient("톨밥탄", "톨밥탄", "D1")
+    text = "톨밥탄 120 (비고참고)밀리그램"
+    (found,) = build_daily_max("가정", [tolvaptan], [rule("D1", text)])
+    assert (found.max_amount, found.max_daily_qty) == (None, text)
+
+
 def test_combination_rule_is_split_by_ingredient_and_goes_first() -> None:
     tramadol = ingredient("트라마돌염산염", "트라마돌", TRAMADOL)
     mix = rule(
@@ -195,6 +235,23 @@ def test_single_rule_applies_to_combination_only_when_remark_says_so() -> None:
     single = rule("D9", "카페인 100밀리그램")
     found = values("게보린정", [APAP_INGREDIENT, caffeine], [APAP_COMMON, single])
     assert found == [("아세트아미노펜", 4000, "ACTIVE")]
+
+
+def test_combination_rule_matches_anhydrous_caffeine() -> None:
+    # 디멘정. 규칙의 카페인무수물은 D001266, 약의 카페인무수물은 카페인(D000852)으로 이어진다
+    dimenhydrinate = ingredient("디멘히드리네이트", "디멘히드리네이트", "D001262")
+    caffeine = ingredient("카페인무수물", "카페인", "D000852")
+    mix = rule(
+        "D001262",
+        "디멘히드리네이트 75밀리그램/카페인무수물 90밀리그램",
+        "필름코팅정",
+        mix=("D001266",),
+    )
+    assert values("디멘정", [dimenhydrinate, caffeine], [mix]) == [
+        ("디멘히드리네이트", 75, "ACTIVE"),
+        ("카페인무수물", 90, "SALT"),
+    ]
+    assert values("디멘정", [dimenhydrinate], [mix]) == []
 
 
 def test_bare_number_in_combination_is_not_assigned() -> None:

@@ -38,6 +38,7 @@ from app.schemas.safety_check import (
     WarningEvidence,
     WarningType,
 )
+from app.services.dur_mix import to_linked_codes
 from app.services.personal_caution import (
     DUR_SOURCE,
     find_cautions,
@@ -328,15 +329,18 @@ def is_mix_satisfied(found: ItemContraindication, items: dict[str, SafetyItem]) 
     if found.item_seq not in items or found.related_item_seq not in items:
         return False
     rule = found.rule
-    return set(rule.self_mix) <= items[found.item_seq].dur_ingredients.keys() and set(
-        rule.partner_mix
-    ) <= (items[found.related_item_seq].dur_ingredients.keys())
+    codes = items[found.item_seq].dur_ingredients.keys()
+    partner_codes = items[found.related_item_seq].dur_ingredients.keys()
+    return (
+        to_linked_codes(rule.self_mix) <= codes
+        and to_linked_codes(rule.partner_mix) <= partner_codes
+    )
 
 
-def to_contraindication(
-    related: SafetyItem, rules: list[Contraindication], remarks: list[RuleRemark]
-) -> SafetyWarning:
-    """같은 두 약의 같은 성분 쌍이면 규칙이 여러 개여도 경고는 하나로 묶고 사유를 모은다."""
+def to_reason_text(
+    rules: list[Contraindication], remarks: list[RuleRemark]
+) -> str | None:
+    """규칙들의 금기 사유와 비고를 겹치지 않게 모은다. 사유가 하나도 없으면 None."""
     reasons = []
     for rule in rules:
         # 비고("48시간 이내 병용금기" 등)는 판정에 쓰지 않고 사유 뒤에 그대로 보여준다.
@@ -348,6 +352,13 @@ def to_contraindication(
             == (rule.ingredient_code, rule.partner_code, rule.prohibit_content)
         ]
         reasons.append(" / ".join(filter(None, [rule.prohibit_content, *notes])))
+    return "\n".join(dict.fromkeys(filter(None, reasons))) or None
+
+
+def to_contraindication(
+    related: SafetyItem, rules: list[Contraindication], remarks: list[RuleRemark]
+) -> SafetyWarning:
+    """같은 두 약의 같은 성분 쌍이면 규칙이 여러 개여도 경고는 하나로 묶고 사유를 모은다."""
     first = rules[0]
     return SafetyWarning(
         warning_type=WarningType.CONTRAINDICATION,
@@ -362,7 +373,7 @@ def to_contraindication(
         evidence=WarningEvidence(
             source_type=EvidenceSourceType.DUR_INGREDIENT,
             source_name=DUR_SOURCE,
-            text="\n".join(dict.fromkeys(filter(None, reasons))) or None,
+            text=to_reason_text(rules, remarks),
         ),
     )
 
@@ -385,7 +396,7 @@ def add_duplicates(
                     item, item, {i.mtral_code for i in item.ingredients}, seq in current
                 )
             )
-    for pair in find_duplicates(_to_graph_item(item) for item in items.values()):
+    for pair in find_duplicates(to_graph_item(item) for item in items.values()):
         a, b = items[pair.item_seq], items[pair.related_item_seq]
         for item, related in ((a, b), (b, a)):
             if item.item_seq not in warnings:
@@ -430,7 +441,7 @@ def to_duplicate(
     )
 
 
-def _to_graph_item(item: SafetyItem) -> ItemIngredients:
+def to_graph_item(item: SafetyItem) -> ItemIngredients:
     """같은 성분 비교(find_duplicates)를 그래프 조회와 같은 규칙으로 하려고 형태를 맞춘다."""
     return ItemIngredients(
         item_seq=item.item_seq,

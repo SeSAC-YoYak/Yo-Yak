@@ -3,9 +3,6 @@ package com.yoyak.alarm;
 import com.yoyak.common.exception.BusinessException;
 import com.yoyak.common.exception.ErrorCode;
 import com.yoyak.config.ClockConfig;
-import com.yoyak.medication.DoseTimeCalculator;
-import com.yoyak.medication.MedicationSchedule;
-import com.yoyak.medication.MedicationScheduleRepository;
 import com.yoyak.medication.MedicationType;
 import com.yoyak.medication.Prescription;
 import com.yoyak.medication.TimingType;
@@ -13,7 +10,6 @@ import com.yoyak.record.CheckedVia;
 import com.yoyak.record.DoseRecord;
 import com.yoyak.record.DoseRecordRepository;
 import java.time.Clock;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -34,8 +29,7 @@ public class SlotService {
 
     private final DoseSlotRepository doseSlotRepository;
     private final DoseRecordRepository doseRecordRepository;
-    private final MedicationScheduleRepository medicationScheduleRepository;
-    private final DoseTimeCalculator doseTimeCalculator;
+    private final TimingTypeResolver timingTypeResolver;
     private final AlarmRepository alarmRepository;
     private final Clock clock;
 
@@ -200,37 +194,10 @@ public class SlotService {
 
     // 약 ID → 이 회차에서의 복용 시점 (식후·식전·취침 전)
     private Map<Long, TimingType> findTimingTypes(DoseSlot doseSlot, List<DoseRecord> doseRecords) {
-        List<Long> medicationIds = doseRecords.stream()
-            .map(doseRecord -> doseRecord.getMedication().getId())
-            .toList();
-        Map<Long, List<MedicationSchedule>> schedules = medicationScheduleRepository
-            .findAllByMedicationIdIn(medicationIds)
-            .stream()
-            .collect(Collectors.groupingBy(schedule -> schedule.getMedication().getId()));
-
         Map<Long, TimingType> timingTypes = new LinkedHashMap<>();
-        schedules.forEach((medicationId, medicationSchedules) ->
-            timingTypes.put(medicationId, timingTypeAt(doseSlot, medicationSchedules)));
+        timingTypeResolver.findSchedules(doseRecords).forEach((medicationId, schedules) ->
+            timingTypes.put(medicationId, timingTypeResolver.resolve(doseSlot, schedules)));
         return timingTypes;
-    }
-
-    // 시각이 같으면 시간대가 달라도 한 회차로 합쳐진다 (예: 저녁 식후 30분 = 취침 전).
-    // 그래서 시각이 같은 일정을 먼저 찾고, 식사 시간을 바꿔 시각이 달라졌으면 시간대로 찾는다
-    private TimingType timingTypeAt(DoseSlot doseSlot, List<MedicationSchedule> schedules) {
-        LocalTime slotTime = toKst(doseSlot.getScheduledAt()).toLocalTime();
-        return schedules.stream()
-            .filter(schedule -> alarmTime(doseSlot, schedule).equals(slotTime))
-            .findFirst()
-            .or(() -> schedules.stream()
-                .filter(schedule -> schedule.getSlotType() == doseSlot.getSlotType())
-                .findFirst())
-            .orElseGet(schedules::getFirst)
-            .getTimingType();
-    }
-
-    private LocalTime alarmTime(DoseSlot doseSlot, MedicationSchedule schedule) {
-        return doseTimeCalculator.alarmTime(doseSlot.getDeviceUser(), schedule.getTimingType(),
-            schedule.getSlotType(), schedule.getOffsetMinutes());
     }
 
     private void checkOwner(DoseSlot doseSlot, Long deviceUserId) {

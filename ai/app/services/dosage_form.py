@@ -56,7 +56,8 @@ _NAME_RULES: tuple[tuple[str, DosageForm], ...] = (
     (r"붕해필름|구강용해필름|필름$", F.ORAL_FILM),
     (r"트로키", F.LOZENGE),
     (r"껌$", F.GUM),
-    (r"주사|프리필드|시린지|바이알|앰플|펜주|주$|주(?=[\d(])", F.INJECTION),
+    # 리피오돌울트라액은 조영 주사제다
+    (r"주사|프리필드|시린지|바이알|앰플|펜주|주$|주(?=[\d(])|리피오돌", F.INJECTION),
     (rf"(?:{_EXTENDED}).*(?:캡슐|캅셀)", F.ER_CAPSULE),
     (r"캡슐|캅셀|캎셀|캅슐", F.CAPSULE),
     (r"시럽|현탁액|엘릭서|내복액|경구액|내용액|드롭스|액$", F.ORAL_LIQUID),
@@ -75,10 +76,14 @@ _ALL_FORMS = "고형제/반고형제/액제"
 _GENERIC = {F.ER_TABLET: "정제", F.ER_CAPSULE: "캡슐"}
 
 
-def read_form(item_name: str) -> DosageForm | None:
-    """함량과 괄호를 뗀 품목명으로 정한다. '디카맥스정500밀리그램(수출용)' → TABLET."""
+def _base_name(item_name: str) -> str:
+    """함량과 괄호를 뗀 품목명. '디카맥스정500밀리그램(수출용)' → '디카맥스정'."""
     name = STRENGTH_PATTERN.sub("", _EXTRA.sub("", strip_brackets(item_name)))
-    name = _TRAILING.sub("", name)
+    return _TRAILING.sub("", name)
+
+
+def read_form(item_name: str) -> DosageForm | None:
+    name = _base_name(item_name)
     return next((form for pattern, form in _COMPILED if pattern.search(name)), None)
 
 
@@ -137,25 +142,56 @@ def includes_form(form_name: str | None, form: DosageForm) -> bool:
     return generic is not None and generic in (form_name or "").split("/")
 
 
-# 품목명만으로 가를 수 없는 제형. '도네페질정'은 질정이 아니고, '~액'은 바르는 약일 수도 있다.
-# 구강붕해필름은 DUR 품목정보에 구강붕해정으로 올라 있다
+# 품목명만으로 가를 수 없는 제형. DUR 품목정보의 제형과 비교해 정했다 (12/30)
 _AMBIGUOUS = {
+    # '도네페질정'은 질정이 아니다
     F.VAGINAL: {F.TABLET},
+    # '~액'은 바르는 약일 수도 있다
     F.ORAL_LIQUID: {F.TOPICAL},
+    # 구강붕해필름은 구강붕해정으로 올라 있다
     F.ORAL_FILM: {F.TABLET},
+    # 프로보콜린산은 녹여서 들이마시는 검사약이다
+    F.ORAL_POWDER: {F.INHALER},
 }
+# 이름이 '~액'이어도 먹는 약이나 현탁액인 것이 분명하다
+_CLEAR_LIQUID = re.compile(r"시럽|현탁액|엘릭서|내복액|경구액|내용액|드롭스")
+
+
+def _may_cover_plain_liquid(atoms: list[str]) -> bool:
+    """이름이 '~액'뿐인 약은 코 분무제, 흡입 마취제, 관장제일 수도 있다.
+
+    주사제·가글제는 보지 않는다. 귀약이나 바르는 약에 그 규칙의 경고가 붙는다
+    """
+    forms = [_atom_form(atom) for atom in atoms]
+    # 다른 제형과 함께 적힌 분무·흡입은 보지 않는다 (이소바이드액)
+    if all(form in (F.SPRAY, F.INHALER) for form in forms):
+        return True
+    return any(
+        form is None and ("관장" in atom or "좌제" in atom)
+        for form, atom in zip(forms, atoms, strict=True)
+    )
 
 
 def may_cover(form_name: str | None, item_name: str) -> bool:
     """규칙의 제형이 이 약일 수 있는지. 안전 확인용이라 확실히 다를 때만 False다."""
-    if covers_all_forms(form_name):
+    if form_name is None or covers_all_forms(form_name):
         return True
     form = read_form(item_name)
     if form is None:
         return True
+    atoms = [atom.strip() for atom in form_name.split("/") if atom.strip()]
     if form is F.OTHER:
         # 패취·좌제 등은 하나로 묶여 있어, 규칙에도 그런 제형이 있는지만 본다
-        atoms = [atom.strip() for atom in (form_name or "").split("/")]
-        return any(atom and _atom_form(atom) is None for atom in atoms)
+        return any(_atom_form(atom) is None for atom in atoms)
     forms = {form} | _AMBIGUOUS.get(form, set())
-    return any(names_form(form_name, f) or includes_form(form_name, f) for f in forms)
+    name = _base_name(item_name)
+    if form is F.INHALER and "네뷸" in name:
+        # 탄툼베르데네뷸라이저는 입안에 뿌리는 약이다
+        forms.add(F.SPRAY)
+    if any(names_form(form_name, f) or includes_form(form_name, f) for f in forms):
+        return True
+    return (
+        form is F.ORAL_LIQUID
+        and _CLEAR_LIQUID.search(name) is None
+        and _may_cover_plain_liquid(atoms)
+    )
