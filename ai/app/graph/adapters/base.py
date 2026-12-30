@@ -69,7 +69,7 @@ class SafetyCheckOutcome:
     evidence: tuple[Evidence, ...] = ()
     warnings: tuple[
         dict[str, Any], ...
-    ] = ()  # SAF-01 warnings 그대로 (CHECK_RESULT 카드)
+    ] = ()  # SAF-01 warnings에 그 약의 itemSeq·itemName을 더한 것 (CHECK_RESULT 카드)
     # results[].checked가 true인 후보 약. 여기 없으면 확인하지 못한 약이라 증상 문의에서 안내하지 않는다
     checked_item_seqs: tuple[str, ...] = ()
     # results[].notices에 그 약의 itemSeq를 더한 것. 문구에 약 이름이 없어 함께 담는다
@@ -209,10 +209,11 @@ class DocumentSearcher(Protocol):
 
 
 class SafetyChecker(Protocol):
-    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}:{순번}, evidence.text 또는 message)
+    """SAF-01. warnings[]마다 Evidence(SAF:{warningType}:{itemSeq}:{relatedItemSeq}:{순번})
+    text에는 message와 약 이름, 성분, evidence.text를 함께 적는다. 상대 약이 없으면 relatedItemSeq 자리는 '-'
 
     같은 약/같은 종류 경고가 여러 개일 수 있다 (예: DUPLICATE_INGREDIENT 2건, 질환별 DISEASE)
-    순번은 같은 warningType/itemSeq 경고끼리 SAF-01 응답 순서대로 0부터 매긴다
+    순번은 같은 warningType/itemSeq/relatedItemSeq 경고끼리 SAF-01 응답 순서대로 0부터 매긴다
     """
 
     async def check(

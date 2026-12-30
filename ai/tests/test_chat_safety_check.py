@@ -105,7 +105,7 @@ async def test_warning_becomes_evidence_and_card_warning(make_checker: Any) -> N
     )
 
     (evidence,) = outcome.evidence
-    assert evidence.evidence_id == f"SAF:CONTRAINDICATION:{A}:0"
+    assert evidence.evidence_id == f"SAF:CONTRAINDICATION:{A}:{B}:0"
     # 어떤 약과 성분에 대한 경고인지, 사유가 무엇인지 근거 하나로 알 수 있어야 한다
     for expected in (
         "함께 먹으면 안 되는 성분 조합이 있어요.",
@@ -118,8 +118,9 @@ async def test_warning_becomes_evidence_and_card_warning(make_checker: Any) -> N
     assert evidence.source.item_seq == A
     assert evidence.source.source_name == "식약처 DUR 성분정보"
 
-    # 카드에는 SAF-01 warnings를 그대로 넣는다
+    # 카드에는 SAF-01 warnings에 어떤 약의 경고인지 더해 넣는다
     (warning,) = outcome.warnings
+    assert (warning["itemSeq"], warning["itemName"]) == (A, "약1")
     assert warning["warningType"] == "CONTRAINDICATION"
     assert warning["relatedItemSeq"] == B
     assert warning["evidence"]["sourceType"] == "DUR_INGREDIENT"
@@ -141,9 +142,42 @@ async def test_same_kind_of_warnings_have_different_evidence_ids(
     )
 
     assert [e.evidence_id for e in outcome.evidence] == [
-        f"SAF:DUPLICATE_INGREDIENT:{A}:0",
-        f"SAF:DUPLICATE_INGREDIENT:{A}:1",
+        f"SAF:DUPLICATE_INGREDIENT:{A}:{B}:0",
+        f"SAF:DUPLICATE_INGREDIENT:{A}:{C}:0",
     ]
+
+
+@pytest.mark.asyncio
+async def test_pairs_checked_separately_have_different_evidence_ids(
+    make_checker: Any,
+) -> None:
+    items = [
+        item(seq, ingredient("M3", "아세트아미노펜", ACETAMINOPHEN))
+        for seq in (A, B, C)
+    ]
+    checker = make_checker(*items)
+
+    # 상담 agent는 '약1+약2', '약1+약3'을 따로 확인할 수 있다
+    outcomes = [
+        await checker.check(Profile(), [], [A, related], list(COMBINATION_CHECKS))
+        for related in (B, C)
+    ]
+
+    ids = [e.evidence_id for outcome in outcomes for e in outcome.evidence]
+    assert len(ids) == len(set(ids)) == 4
+
+
+@pytest.mark.asyncio
+async def test_warning_without_related_drug_has_evidence_id(make_checker: Any) -> None:
+    allergy = {"inputName": "이부프로펜", "ingredientCode": IBUPROFEN.code}
+    checker = make_checker(item(A, ingredient("M4", "이부프로펜", IBUPROFEN)))
+
+    outcome = await checker.check(
+        Profile.model_validate({"drugAllergies": [allergy]}), [], [A], ["ALLERGY"]
+    )
+
+    (evidence,) = outcome.evidence
+    assert evidence.evidence_id == f"SAF:ALLERGY_INGREDIENT:{A}:-:0"
 
 
 @pytest.mark.asyncio
@@ -273,6 +307,7 @@ async def test_contraindicated_pair_is_warned_in_combination_answer(
     assert {s.item_seq for s in state["sources"]} == {A, B}
     (card,) = state["cards"]
     assert card.card_type == CardType.CHECK_RESULT
+    assert {w["itemName"] for w in card.warnings} == {"약1", "약2"}
     assert {w["relatedItemSeq"] for w in card.warnings} == {A, B}
 
 

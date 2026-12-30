@@ -54,7 +54,11 @@ def to_outcome(data: SafetyCheckData) -> SafetyCheckOutcome:
     return SafetyCheckOutcome(
         evidence=tuple(e for result in data.results for e in to_evidence(result)),
         warnings=tuple(
-            warning.model_dump(by_alias=True, mode="json")
+            {
+                "itemSeq": result.item_seq,
+                "itemName": result.item_name,
+                **warning.model_dump(by_alias=True, mode="json"),
+            }
             for result in data.results
             for warning in result.warnings
         ),
@@ -76,10 +80,12 @@ def to_evidence(result: SafetyCheckResult) -> list[Evidence]:
     counts: Counter[str] = Counter()
     evidence = []
     for warning in result.warnings:
-        kind = warning.warning_type.value
+        # 상대 약이 없는 경고(알레르기, 나이 등)는 '-'
+        related = warning.related_item_seq or "-"
+        key = f"SAF:{warning.warning_type.value}:{result.item_seq}:{related}"
         evidence.append(
             Evidence(
-                evidence_id=f"SAF:{kind}:{result.item_seq}:{counts[kind]}",
+                evidence_id=f"{key}:{counts[key]}",
                 text=to_text(result.item_name, warning),
                 source=Source(
                     item_seq=result.item_seq,
@@ -89,7 +95,7 @@ def to_evidence(result: SafetyCheckResult) -> list[Evidence]:
                 ),
             )
         )
-        counts[kind] += 1
+        counts[key] += 1
     return evidence
 
 
