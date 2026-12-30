@@ -15,11 +15,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.clients.masking import mask_text
-from app.clients.openai_client import ChatTurn, parse_structured
+from app.clients.openai_client import ChatTurn, call_with_tools, parse_structured
+from app.clients.tool_calling import ToolChoice, ToolStep, ToolTurn
 from app.graph.adapters.base import DrugMention
 from app.graph.messages import TOPIC_LABELS
 from app.graph.routing import TOPIC_INTENTS
 from app.graph.state import Evidence, RetrievalRoute, SubQuestion
+from app.graph.tools import TOOL_SPECS
 from app.schemas.chat import ChatRequest, HistoryItem, Intent, Topic
 
 PROMPT_DIR = Path(__file__).resolve().parents[2] / "prompts"
@@ -31,6 +33,8 @@ INTENT_TIMEOUT_SECONDS = 2.0
 PLAN_TIMEOUT_SECONDS = 2.0
 EXTRACT_TIMEOUT_SECONDS = 2.0
 ANSWER_TIMEOUT_SECONDS = 5.0
+# 도구를 고를 때와 답을 쓸 때 한 번씩, 보통 두 번 부른다
+AGENT_TIMEOUT_SECONDS = 4.0
 
 # 의도 분류·질문 분해에 넘기는 최근 대화 수 (되묻기에 대한 답을 이어 이해하는 데만 쓴다)
 INTENT_HISTORY_SIZE = 4
@@ -227,3 +231,32 @@ class LlmAnswerWriter:
             timeout=ANSWER_TIMEOUT_SECONDS,
         )
         return draft.answer.strip() if draft.has_answer else ""
+
+
+# ---------------------------------------------------------------- agent (도구 고르기·답변 쓰기)
+
+
+class LlmAgentModel:
+    """부를 때마다 같은 프롬프트(chat_agent)와 도구 목록을 보낸다. 달라지는 것은 steps뿐이다.
+
+    먹는 약·건강 정보·기록(request.context)은 보내지 않는다. 필요하면 도구가 찾아 결과로 넘긴다.
+    OpenAI 실패는 DependencyUnavailableError로 올라가고, 상담이 503으로 끝난다.
+    """
+
+    async def decide(
+        self,
+        text: str,
+        request: ChatRequest,
+        steps: list[ToolStep],
+        tool_choice: ToolChoice,
+    ) -> ToolTurn:
+        return await call_with_tools(
+            instructions=load_prompt("chat_agent"),
+            history=_to_turns(request.history),
+            context=f"[고른 주제] {TOPIC_LABELS[request.topic]}",
+            user_input=text,
+            steps=steps,
+            tools=TOOL_SPECS,
+            tool_choice=tool_choice,
+            timeout=AGENT_TIMEOUT_SECONDS,
+        )

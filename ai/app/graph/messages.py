@@ -78,12 +78,12 @@ UNKNOWN_DRUG_NAME = "이름을 찾지 못한 약"
 
 
 def unchecked_drugs_notice(names: str) -> str:
-    """[임시] SAF-01 uncheckedItems '안전 확인을 하지 못했어요'에 약 이름을 붙였다."""
+    """SAF-01 uncheckedItems '안전 확인을 하지 못했어요'에 약 이름을 붙였다 (12/29 문구 확인)."""
     return f"안전 확인을 하지 못한 약이 있어요: {names}. 약사에게 확인하세요."
 
 
 def unchecked_checks_notice(labels: str) -> str:
-    """[임시] 12/28 결정: 검수하지 않은 약은 '주의 없음'이 아니라 '확인하지 못했다'고 알린다."""
+    """검수하지 않은 약은 '주의 없음'이 아니라 '확인하지 못했다'고 알린다 (12/29 문구 확인)."""
     return f"확인하지 못한 항목이 있어요: {labels}. 약사에게 확인하세요."
 
 
