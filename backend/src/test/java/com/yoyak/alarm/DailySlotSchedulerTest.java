@@ -55,6 +55,22 @@ class DailySlotSchedulerTest {
     }
 
     @Test
+    @DisplayName("빠진 날 회차는 기간 끝난 약을 정리하기 전에 만들고, 실패해도 오늘 회차는 만든다")
+    void createSkippedBeforeComplete() {
+        given(dailySlotService.findSkippedCheckUserIds(TODAY)).willReturn(List.of(1L, 2L));
+        given(dailySlotService.findTargetUserIds(TODAY)).willReturn(List.of(1L));
+        willThrow(new IllegalStateException("테스트 실패")).given(dailySlotService).createSkippedSlots(1L, TODAY);
+
+        dailySlotScheduler.createTodaySlots();
+
+        InOrder inOrder = inOrder(dailySlotService);
+        inOrder.verify(dailySlotService).createSkippedSlots(1L, TODAY);
+        inOrder.verify(dailySlotService).createSkippedSlots(2L, TODAY);
+        inOrder.verify(dailySlotService).completeExpired(TODAY);
+        inOrder.verify(dailySlotService).createSlots(1L, TODAY);
+    }
+
+    @Test
     @DisplayName("서버가 켜질 때도 같은 작업을 한 번 한다")
     void runOnStartup() {
         given(dailySlotService.findTargetUserIds(TODAY)).willReturn(List.of(1L));

@@ -16,6 +16,9 @@ public interface DoseSlotRepository extends JpaRepository<DoseSlot, Long> {
     Optional<DoseSlot> findByDeviceUserIdAndScheduledAt(Long deviceUserId, OffsetDateTime scheduledAt);
     List<DoseSlot> findAllByDeviceUserIdAndSlotDate(Long deviceUserId, LocalDate slotDate);
 
+    @Query("select max(s.slotDate) from DoseSlot s where s.deviceUser.id = :deviceUserId and s.slotDate < :date")
+    Optional<LocalDate> findLastSlotDateBefore(@Param("deviceUserId") Long deviceUserId, @Param("date") LocalDate date);
+
     @Query("""
         select s.id from DoseSlot s
         where s.nextAlarmAt <= :now

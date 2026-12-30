@@ -43,6 +43,23 @@ public interface MedicationRepository extends JpaRepository<Medication, Long> {
         """)
     List<Medication> findSlotTargets(@Param("deviceUserId") Long deviceUserId, @Param("date") LocalDate date);
 
+    // ALM-03: 서버가 꺼져 빠진 날이 있는지 볼 사용자. 그 사이 기간이 끝난 약도 아직 ACTIVE라서 포함된다
+    @Query("""
+        select distinct m.deviceUser.id from Medication m
+        where m.medicationStatus = com.yoyak.medication.MedicationStatus.ACTIVE
+          and m.durationType <> com.yoyak.medication.DurationType.AS_NEEDED
+          and m.startDate < :today
+        """)
+    List<Long> findSkippedCheckUserIds(@Param("today") LocalDate today);
+
+    @Query("""
+        select min(m.startDate) from Medication m
+        where m.deviceUser.id = :deviceUserId
+          and m.medicationStatus = com.yoyak.medication.MedicationStatus.ACTIVE
+          and m.durationType <> com.yoyak.medication.DurationType.AS_NEEDED
+        """)
+    Optional<LocalDate> findFirstStartDate(@Param("deviceUserId") Long deviceUserId);
+
     // DRW-01 약 서랍: 복용 중인 약. 기간이 끝났는데 아직 COMPLETED로 바뀌지 않은 약(end_date < 오늘)도 뺀다
     @Query("""
         select m from Medication m

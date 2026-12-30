@@ -147,6 +147,48 @@ class DailySlotServiceTest {
         assertThat(dailySlotService.findTargetUserIds(TODAY)).contains(deviceUser.getId());
     }
 
+    @Test
+    @DisplayName("12/19까지 회차가 있고 12/22에 켜지면 12/20·12/21만 채우고, 다시 돌려도 늘지 않는다")
+    void createSkippedSlots() {
+        addMedication(DurationType.CONTINUOUS, TODAY.minusDays(5), null);
+        dailySlotService.createSlots(deviceUser.getId(), TODAY.minusDays(3));
+
+        assertThat(dailySlotService.findSkippedCheckUserIds(TODAY)).contains(deviceUser.getId());
+        assertThat(dailySlotService.createSkippedSlots(deviceUser.getId(), TODAY)).isEqualTo(4);
+
+        assertThat(slotsOn(TODAY.minusDays(4))).isEmpty();
+        assertThat(slotsOn(TODAY.minusDays(2))).extracting(DoseSlot::getScheduledAt)
+            .containsExactlyInAnyOrder(at(13, 0).minusDays(2), at(19, 0).minusDays(2));
+        assertThat(slotsOn(TODAY.minusDays(1))).hasSize(2);
+        assertThat(todaySlots()).isEmpty();
+        assertThat(dailySlotService.createSkippedSlots(deviceUser.getId(), TODAY)).isZero();
+    }
+
+    @Test
+    @DisplayName("꺼져 있는 동안 기간이 끝난 약은 끝난 날까지만 채운다")
+    void createSkippedSlotsUntilEndDate() {
+        addMedication(DurationType.CUSTOM, TODAY.minusDays(4), TODAY.minusDays(2));
+        dailySlotService.createSlots(deviceUser.getId(), TODAY.minusDays(3));
+
+        assertThat(dailySlotService.createSkippedSlots(deviceUser.getId(), TODAY)).isEqualTo(2);
+
+        assertThat(slotsOn(TODAY.minusDays(2))).hasSize(2);
+        assertThat(slotsOn(TODAY.minusDays(1))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("회차가 하나도 없으면 등록한 다음 날부터 채우고, 필요할 때 먹는 약은 만들지 않는다")
+    void createSkippedSlotsWithoutAnySlot() {
+        addMedication(DurationType.AS_NEEDED, TODAY.minusDays(5), null);
+        assertThat(dailySlotService.createSkippedSlots(deviceUser.getId(), TODAY)).isZero();
+
+        addMedication(DurationType.CONTINUOUS, TODAY.minusDays(2), null);
+        assertThat(dailySlotService.createSkippedSlots(deviceUser.getId(), TODAY)).isEqualTo(2);
+
+        assertThat(slotsOn(TODAY.minusDays(2))).isEmpty();
+        assertThat(slotsOn(TODAY.minusDays(1))).hasSize(2);
+    }
+
     // 점심·저녁 식후 30분 두 번 먹는 약
     private Medication addMedication(DurationType durationType, LocalDate startDate, LocalDate endDate) {
         Medication medication = medicationRepository.save(Medication.builder()
@@ -169,7 +211,11 @@ class DailySlotServiceTest {
     }
 
     private List<DoseSlot> todaySlots() {
-        return doseSlotRepository.findAllByDeviceUserIdAndSlotDate(deviceUser.getId(), TODAY);
+        return slotsOn(TODAY);
+    }
+
+    private List<DoseSlot> slotsOn(LocalDate date) {
+        return doseSlotRepository.findAllByDeviceUserIdAndSlotDate(deviceUser.getId(), date);
     }
 
     private static OffsetDateTime at(int hour, int minute) {
