@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +18,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class MedicationController {
 
     private final MedicationService medicationService;
+    private final DrawerService drawerService;
+
+    // DRW-01 약 서랍 조회
+    @GetMapping
+    public ApiResponse<DrawerResponse> drawer(@AuthenticationPrincipal Long deviceUserId) {
+        return ApiResponse.success(drawerService.getDrawer(deviceUserId), "조회했어요.");
+    }
 
     @PostMapping("/preview")
     public ApiResponse<MedicationPreviewResponse> preview(
