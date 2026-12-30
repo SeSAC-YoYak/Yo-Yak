@@ -7,7 +7,7 @@
 | --- | --- | --- | --- |
 | Masker | 상담 질문 마스킹 (정책정의서 4번) | 유지수 | 12/18 |
 | Guardrail | GRD-01 guardrail.check_input() (app/guardrail/ LlmGuardrail, 연결됨) | 김성은 | 분류 모델이 판정, 실패하면 규칙(RuleGuardrail) |
-| SafetyChecker | SAF-01 /ai/v1/safety-check | 한수민 | 4주차 확인 API |
+| SafetyChecker | SAF-01 SafetyCheckService | 한수민 | 12/30 adapters/safety_check.py (연결됨) |
 | AlcoholCautionFinder | SAF-03 /ai/v1/alcohol-cautions | 한수민 | 4주차 |
 | AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
 | Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
