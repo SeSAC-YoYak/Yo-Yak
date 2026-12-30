@@ -213,9 +213,19 @@ def test_unchecked_drugs_do_not_stop_the_rest(
     ]
     assert data["duplicateIngredient"]["count"] == 1
     assert list(types_of(data)) == [1, 2, 3, 4, 5, 6, 7]
-    # 확인하지 못한 약은 uncheckedItems로 이미 알린다
-    assert data["uncheckedChecks"] == ["ALCOHOL"]
-    assert unchecked_of(data) == {i: ["ALCOHOL"] for i in range(1, 8)}
+    # 확인하지 못한 약은 약 이름(uncheckedItems)과 항목(uncheckedChecks)을 모두 알린다
+    every = ["DUPLICATE_INGREDIENT", "ALCOHOL", "CONTRAINDICATION"]
+    assert data["uncheckedChecks"] == every
+    assert unchecked_of(data) == {
+        i: ["ALCOHOL"] if i in (1, 2) else every for i in range(1, 8)
+    }
+
+
+def test_single_unchecked_drug_has_no_duplicate_to_check(summarize: Any) -> None:
+    data = summarize(FakeReader(), [(1, A)])
+    assert [i["reason"] for i in data["uncheckedItems"]] == ["DRUG_NOT_FOUND"]
+    assert data["uncheckedChecks"] == ["ALCOHOL", "CONTRAINDICATION"]
+    assert unchecked_of(data) == {1: ["ALCOHOL", "CONTRAINDICATION"]}
 
 
 def test_partially_linked_drug_marks_checks_unchecked(summarize: Any) -> None:

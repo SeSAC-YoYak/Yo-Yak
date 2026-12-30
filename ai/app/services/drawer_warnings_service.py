@@ -236,12 +236,9 @@ def to_warning_types(
 def find_unchecked_checks(
     item: SafetyItem | None, medication_count: int
 ) -> list[DrawerWarningType]:
-    """약 하나에서 모두 확인하지는 못한 항목.
-
-    None은 uncheckedItems에 든 약이다. 성분을 확인하지 못한 것은 거기서 알리므로 넣지 않는다.
-    """
+    """약 하나에서 모두 확인하지는 못한 항목. None은 uncheckedItems에 든 약이다."""
     unchecked = {DrawerWarningType.ALCOHOL}
-    if item is not None and item.unlinked_names:
+    if item is None or item.unlinked_names:
         unchecked.add(DrawerWarningType.CONTRAINDICATION)
         # 같은 성분이라도 한쪽 M코드가 DUR과 이어지지 않으면 겹침을 찾지 못한다 (리나글립틴 등)
         if medication_count > 1:

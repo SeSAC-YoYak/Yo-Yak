@@ -121,14 +121,14 @@ URL: /ai/v1/drawer-warnings
 | byMedication[] | Object[] | Y | 약마다 해당 경고 종류. 약 카드 표시·약 상세 확인 결과용 |
 | byMedication[].warningTypes | String[] | Y | `DUPLICATE_INGREDIENT` / `ALCOHOL` / `CONTRAINDICATION` |
 | byMedication[].uncheckedChecks | String[] | Y | 이 약에서 모두 확인하지는 못한 항목 (`warningTypes` 값). 없으면 빈 배열. 약 상세(DRW-02)의 음주 주의에 씀 |
-| uncheckedItems | Object[] | Y | 확인하지 못한 약 (`{ medicationId, itemSeq, reason }`) |
+| uncheckedItems | Object[] | Y | 확인하지 못한 약 (`{ medicationId, itemSeq, reason }`). 약 이름을 안내할 때 쓰고, 미확인 여부는 `uncheckedChecks`로 판단 |
 | uncheckedChecks | String[] | Y | 모두 확인하지는 못한 항목 (약별 `uncheckedChecks`를 모은 값). 없으면 빈 배열. 들어 있는 항목은 count가 0이어도 "없음"으로 표시하지 않음 |
 | notice | String | Y | 공통 안내 문구 |
 - 경고 요약은 약 사이의 관계만 본다. 알레르기·질환·연령·임부 확인은 등록할 때 SAF-01에서 한다.
-- `uncheckedChecks`의 `DUPLICATE_INGREDIENT`: 약이 2개 이상이고 성분 일부만 DUR 성분과 연결된 약이 있을 때. 같은 성분이라도 한쪽이 DUR 성분과 연결되지 않으면 겹침을 찾지 못할 수 있다.
+- `uncheckedChecks`의 `DUPLICATE_INGREDIENT`: 약이 2개 이상이고, 성분 일부만 DUR 성분과 연결된 약이나 `uncheckedItems`에 든 약이 있을 때. 같은 성분이라도 한쪽이 DUR 성분과 연결되지 않으면 겹침을 찾지 못할 수 있다.
 - `uncheckedChecks`의 `ALCOHOL`: 음주 주의 문장을 검수하지 않은 약이 있을 때. 지금은 `drug_caution`이 비어 있어 약이 1개 이상이면 항상 넣는다.
-- `uncheckedChecks`의 `CONTRAINDICATION`: 성분 일부만 DUR 성분과 연결된 약이 있을 때. 약 전체를 확인하지 못했으면 `uncheckedItems`로만 알린다.
-- 약별 `uncheckedChecks`의 `DUPLICATE_INGREDIENT`, `CONTRAINDICATION`은 연결되지 않은 성분이 든 약에만 넣는다. 함께 먹는 다른 약도 영향을 받으므로 약 상세(DRW-02)의 '함께 먹는 약'은 전체 `uncheckedChecks`로 판단한다.
+- `uncheckedChecks`의 `CONTRAINDICATION`: 성분 일부만 DUR 성분과 연결된 약이나 `uncheckedItems`에 든 약이 있을 때.
+- 약별 `uncheckedChecks`의 `DUPLICATE_INGREDIENT`, `CONTRAINDICATION`은 그 조건에 해당하는 약에만 넣는다. 함께 먹는 다른 약도 영향을 받으므로 약 상세(DRW-02)의 '함께 먹는 약'은 전체 `uncheckedChecks`로 판단한다.
 - `uncheckedItems[].reason`은 `DRUG_NOT_FOUND` / `NO_INGREDIENT_DATA`. DUR 성분과 하나도 연결되지 않은 약은 `NO_INGREDIENT_DATA`로 넣는다.
 - `contraindication.pairs[].reason`은 원본에 사유가 없으면 null이다.
 
@@ -146,7 +146,7 @@ URL: /ai/v1/drawer-warnings
 | 상황 | 응답 코드 | errorCode | 처리 |
 | --- | --- | --- | --- |
 | itemSeq 형식 오류, medicationId 누락 | 400 | INVALID_INPUT | 요청 확인 |
-| DB에 없는 약, 성분 정보가 없는 약, DUR 성분과 하나도 연결되지 않은 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`에 넣고 나머지는 정상 계산 |
+| DB에 없는 약, 성분 정보가 없는 약, DUR 성분과 하나도 연결되지 않은 약, 연결을 확정하지 못해 보류한 성분이 든 약 | 200 | - | `uncheckedItems`와 `uncheckedChecks`에 넣고 나머지는 정상 계산 |
 | Neo4j·DB 연결 실패 | 503 | AI_UNAVAILABLE | 약 서랍은 목록만 보여주고 경고 요약 자리에 "잠시 후 다시 시도해 주세요." |
 
 ### 확인 필요
