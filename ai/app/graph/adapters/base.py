@@ -17,7 +17,7 @@
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
 | DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
 | DosageLimitFinder | DRG-02 /ai/v1/drugs/{itemSeq}/dosage-limits | 한수민 | DRG-02 구현 이후 |
-| IngredientFinder | DRG-01 /ai/v1/drugs/{itemSeq} ingredients | 한수민 | DRG-01 구현 이후 |
+| IngredientFinder | DRG-01 DrugInfoService | 한수민 | 12/30 adapters/ingredient_lookup.py (연결됨) |
 | DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/23 adapters/document_search.py |
 """
 
@@ -110,7 +110,8 @@ class IngredientAmount:
     itemNameAmount는 기준을 알 수 없어 합산에 쓰지 않으므로 받지 않는다.
     """
 
-    # mtralCode. 여러 약의 같은 성분은 이 코드로 묶는다 (DRG-01, D코드가 생기면 D코드)
+    # 여러 약의 같은 성분을 묶는 코드. D코드가 하나라도 겹치면 같은 값이고, D코드가 없으면 M코드다.
+    # 대표 D코드는 함께 조회한 약에 따라 달라질 수 있어 find() 결과끼리만 비교한다 (DRG-01 12/29)
     ingredient_code: str
     ingredient_name: str  # DUR 규칙(ingredientDailyMax)과는 이 이름으로 맞춘다
     # 유효성분 기준. 염이 아닌 성분(성분명 = DUR 성분명)은 saltAmount와 같은 값

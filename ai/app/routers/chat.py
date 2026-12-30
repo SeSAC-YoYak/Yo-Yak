@@ -7,8 +7,10 @@ from app.core.db import get_db_pool
 from app.core.exceptions import AppException, ErrorCode
 from app.core.graph_db import get_neo4j_driver
 from app.core.security import InternalApiKey
+from app.graph.adapters.ingredient_lookup import ServiceIngredientFinder
 from app.graph.adapters.safety_check import ServiceSafetyChecker
 from app.graph.deps import ChatDeps
+from app.routers.drugs import get_drug_info_service
 from app.routers.safety_check import get_safety_check_service
 from app.schemas.chat import ChatRequest, ChatResponseData
 from app.schemas.common import ApiResponse
@@ -20,13 +22,18 @@ REPLIED_MESSAGE = "답변했어요."
 
 
 def get_chat_service(request: Request) -> ChatService:
-    # DB·Neo4j는 Depends로 받지 않고 안전 확인을 할 때 꺼낸다. 없을 때도 119 안내는 답해야 한다
+    # DB·Neo4j는 Depends로 받지 않고 안전 확인·성분 조회를 할 때 꺼낸다. 없을 때도 119 안내는 답해야 한다
     safety_checker = ServiceSafetyChecker(
         lambda: get_safety_check_service(
             get_db_pool(request), get_neo4j_driver(request)
         )
     )
-    return ChatService(ChatDeps(safety_checker=safety_checker))
+    ingredient_finder = ServiceIngredientFinder(
+        lambda: get_drug_info_service(get_db_pool(request))
+    )
+    return ChatService(
+        ChatDeps(safety_checker=safety_checker, ingredient_finder=ingredient_finder)
+    )
 
 
 @router.post(
