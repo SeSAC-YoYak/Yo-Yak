@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # schema.sql doc_chunk.embedding VECTOR(1536)과 같아야 한다 (12/14 결정)
     openai_embedding_dimensions: int = 1536
 
+    # Claude 호출 모듈 (GPT·Claude 비교 실험용, #156). 키·예산은 팀 확인 전
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str | None = None
+
     database_url: SecretStr | None = None
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -48,6 +52,8 @@ class Settings(BaseSettings):
         "internal_api_key",
         "openai_api_key",
         "openai_model",
+        "anthropic_api_key",
+        "anthropic_model",
         "database_url",
         "neo4j_password",
         "data_go_kr_service_key",
