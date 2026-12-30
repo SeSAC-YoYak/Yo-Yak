@@ -43,6 +43,14 @@ from tests.test_chat_extra_dose import DUR_RULE, OTHER_OTC_MEDICATION, OTHER_OTC
 
 GRAPH = build_chat_graph()
 
+# 상담 노드(dose.py, symptom.py)가 아직 ingredient_code만 비교한다. dur_codes까지 비교하도록
+# 고치면 strict xfail이 실패하므로 그때 표시를 지운다 (12/30 김규리 협의, #157)
+NEEDS_DUR_CODE_MATCH = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="상담 노드가 dur_codes를 비교하지 않음",
+)
+
 A, B, C = "900000001", "900000002", "900000003"
 NO_INGREDIENT_SEQ = "900000004"
 UNKNOWN_SEQ = "900000009"
@@ -117,13 +125,14 @@ async def test_amounts_are_passed_without_item_name_amount() -> None:
     assert await finder.find([A]) == {
         A: [
             IngredientAmount(
-                ingredient_code="D000200",
+                ingredient_code="M1",
                 ingredient_name="아토르바스타틴칼슘삼수화물",
                 active_amount=None,
                 salt_amount=21.7,
                 unit="mg",
                 per_amount=1,
                 per_unit="정",
+                dur_codes=("D000200",),
             )
         ]
     }
@@ -146,42 +155,28 @@ async def test_nothing_to_find_does_not_need_db() -> None:
     assert await ServiceIngredientFinder(fail).find([]) == {}
 
 
-# ---------- 같은 성분 묶기 ----------
+# ---------- 성분 코드 ----------
 
 
 @pytest.mark.asyncio
-async def test_different_mtral_codes_with_same_dur_code_are_grouped() -> None:
-    found = await make_finder({A: [TYLENOL], B: [APAP_GRANULE], C: [IBUPROFEN]}).find(
-        [A, B, C]
-    )
-
-    assert found[A][0].ingredient_code == found[B][0].ingredient_code == "D000147"
-    assert found[C][0].ingredient_code == "D000363"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("order", [[A, B, C], [C, B, A], [B, A, C]])
-async def test_partly_shared_dur_codes_are_grouped(order: list[str]) -> None:
-    medoxomil, olmesartan = {"D000358": "올메사르탄메독소밀"}, {"D000972": "올메사르탄"}
-    drugs = {
-        A: [row("M257074", "올메사르탄메독소밀", medoxomil | olmesartan)],
-        B: [row("M2", "올메사르탄", olmesartan)],
-        C: [row("M3", "올메사르탄메독소밀", medoxomil)],
-    }
-
-    found = await make_finder(drugs).find(order)
-
-    assert {i.ingredient_code for rows in found.values() for i in rows} == {"D000358"}
-
-
-@pytest.mark.asyncio
-async def test_ingredient_without_dur_code_uses_mtral_code() -> None:
+async def test_mtral_code_and_all_dur_codes_are_passed() -> None:
+    olmesartan = {"D000358": "올메사르탄메독소밀", "D000972": "올메사르탄"}
     found = await make_finder(
-        {A: [row("M9", "감초", {})], B: [row("M8", "감초가루", {})]}
+        {
+            A: [TYLENOL, row("M257074", "올메사르탄메독소밀", olmesartan)],
+            B: [APAP_GRANULE, row("M9", "감초", {})],
+        }
     ).find([A, B])
 
-    assert found[A][0].ingredient_code == "M9"
-    assert found[B][0].ingredient_code == "M8"
+    codes = {
+        seq: [(i.ingredient_code, i.dur_codes) for i in rows]
+        for seq, rows in found.items()
+    }
+    # 같은 성분이라도 M코드는 다르고, D코드가 이어지지 않은 성분은 빈 값이다
+    assert codes == {
+        A: [("M040353", ("D000147",)), ("M257074", ("D000358", "D000972"))],
+        B: [("M279100", ("D000147",)), ("M9", ())],
+    }
 
 
 # ---------- DB 실패 ----------
@@ -228,7 +223,25 @@ def test_reader_failure_is_dependency_error() -> None:
 
 @pytest.mark.asyncio
 async def test_symptom_answer_uses_found_ingredients() -> None:
-    seqs = [A, B, C, NO_INGREDIENT_SEQ, UNKNOWN_SEQ]
+    # 성분을 모르는 약은 안내하지 않는다
+    assert await symptom_evidence_ids(
+        {A: [TYLENOL], C: [IBUPROFEN], NO_INGREDIENT_SEQ: []},
+        [A, C, NO_INGREDIENT_SEQ, UNKNOWN_SEQ],
+    ) == [f"ING:{A}", f"ING:{C}"]
+
+
+@NEEDS_DUR_CODE_MATCH
+@pytest.mark.asyncio
+async def test_symptom_answer_shows_same_ingredient_once() -> None:
+    # M코드와 이름은 다르지만 D코드가 같은 성분
+    assert await symptom_evidence_ids({A: [TYLENOL], B: [APAP_GRANULE]}, [A, B]) == [
+        f"ING:{A}"
+    ]
+
+
+async def symptom_evidence_ids(
+    drugs: dict[str, list[IngredientRow]], seqs: list[str]
+) -> list[str]:
     deps = make_deps(
         intent_classifier=FakeClassifier(Intent.SYMPTOM_INQUIRY),
         document_searcher=FakeSearcher(
@@ -237,9 +250,7 @@ async def test_symptom_answer_uses_found_ingredients() -> None:
                 for s in seqs
             ]
         ),
-        ingredient_finder=make_finder(
-            {A: [TYLENOL], B: [APAP_GRANULE], C: [IBUPROFEN], NO_INGREDIENT_SEQ: []}
-        ),
+        ingredient_finder=make_finder(drugs),
         safety_checker=FakeSafetyChecker(
             SafetyCheckOutcome(checked_item_seqs=tuple(seqs))
         ),
@@ -249,10 +260,10 @@ async def test_symptom_answer_uses_found_ingredients() -> None:
 
     state = await GRAPH.ainvoke({"request": request, "has_image": False}, context=deps)
 
-    # B는 A와 같은 성분이라 한 번만, 성분을 모르는 약은 안내하지 않는다
-    assert [e.evidence_id for e in state["evidence"]] == [f"ING:{A}", f"ING:{C}"]
+    return [e.evidence_id for e in state["evidence"]]
 
 
+@NEEDS_DUR_CODE_MATCH
 @pytest.mark.asyncio
 async def test_extra_dose_adds_same_ingredient_from_other_product() -> None:
     # 다른 M코드로 적힌 같은 성분까지 더해야 하루 최대 용량을 넘는 것을 안다
