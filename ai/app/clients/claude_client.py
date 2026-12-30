@@ -12,8 +12,8 @@ OpenAI와 다른 점
 - 최신 모델(Opus 5.5·Sonnet 5.5 등)은 도구를 강제로 고르게 하는 tool_choice(any)를 받지 않는다
   (400). 그래서 "required"는 auto로 보내고, 도구를 고르지 않은 응답을 실패로 본다.
   도구를 꼭 써야 하는 호출은 프롬프트에도 그렇게 적는다.
-- Opus 5.5는 생각(thinking)을 끌 수 없다. 응답의 생각 블록은 provider_items에 그대로 담아
-  이어 부를 때 바꾸지 않고 돌려준다.
+- Opus 5.5는 생각(thinking)을 끌 수 없다. 생각하는 양은 effort(ANTHROPIC_EFFORT)로 줄인다.
+  응답의 생각 블록은 provider_items에 그대로 담아 이어 부를 때 바꾸지 않고 돌려준다.
 """
 
 import asyncio
@@ -36,7 +36,7 @@ from app.clients.tool_calling import (
     ToolStep,
     ToolTurn,
 )
-from app.core.config import get_settings
+from app.core.config import ClaudeEffort, get_settings
 from app.core.exceptions import DependencyUnavailableError
 from app.core.tracing import get_langfuse
 
@@ -249,14 +249,17 @@ async def call_with_tools(
     context: str | None = None,
     history: Sequence[ChatTurn] = (),
     model: str | None = None,
+    effort: ClaudeEffort | None = None,
 ) -> ToolTurn:
     """모델이 도구를 고르거나 답을 쓴다. openai_client.call_with_tools와 입력·출력이 같다.
 
     tool_choice="required"인데 도구를 고르지 않으면 DependencyUnavailableError를 낸다.
     steps의 turn은 이 모듈이 돌려준 ToolTurn이어야 한다 (다른 회사 것은 ValueError).
+    effort: 생각하는 양. 비우면 ANTHROPIC_EFFORT (Claude에만 있는 인자, 비교 실험용).
     """
     operation = "call_with_tools"
     resolved_model = _resolve_model(model)
+    resolved_effort = effort or get_settings().anthropic_effort
     messages = _build_messages(operation, user_input, context, history)
     for step in steps:
         messages.extend(_to_step_messages(operation, step))
@@ -269,6 +272,7 @@ async def call_with_tools(
             messages=messages,
             tools=[_to_tool_param(spec) for spec in tools],
             tool_choice=_to_tool_choice(tool_choice),
+            output_config={"effort": resolved_effort},
         )
 
     response = await _request(operation, timeout, send, model=resolved_model)

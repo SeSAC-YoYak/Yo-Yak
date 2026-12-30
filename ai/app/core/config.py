@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -9,6 +10,10 @@ AI_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 # 위험 판정(GRD-01)·근거 검증(GRD-02) 비교 실험을 이 모델로 했다 (docs/experiments/grd01·grd02)
 DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
+
+# Claude effort 값 (Anthropic API output_config.effort)
+ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
+DEFAULT_CLAUDE_EFFORT: ClaudeEffort = "low"
 
 
 class Settings(BaseSettings):
@@ -43,6 +48,9 @@ class Settings(BaseSettings):
     # Claude 호출 모듈 (GPT·Claude 비교 실험용, #156). 키·예산은 팀 확인 전
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str | None = None
+    # 생각하는 양. Opus 5.5는 생각을 끌 수 없고 effort로만 줄인다 (모델 기본값 medium).
+    # 상담 에이전트 호출 제한이 4초(AGENT_TIMEOUT_SECONDS)라 low로 둔다. 비교 실험에서 다시 정한다 (#161)
+    anthropic_effort: ClaudeEffort = DEFAULT_CLAUDE_EFFORT
 
     database_url: SecretStr | None = None
     neo4j_uri: str = "bolt://localhost:7687"
@@ -85,6 +93,14 @@ class Settings(BaseSettings):
         # 비워 두면 OPENAI_MODEL로 넘어가지 않고 기본 판정 모델을 쓴다
         if isinstance(value, str) and not value.strip():
             return DEFAULT_JUDGE_MODEL
+        return value
+
+    @field_validator("anthropic_effort", mode="before")
+    @classmethod
+    def blank_effort_to_default(cls, value: object) -> object:
+        # .env.example을 복사해 비워 두면 기본값(low). 오타는 Literal 검사에서 서버 시작 때 막힌다
+        if isinstance(value, str) and not value.strip():
+            return DEFAULT_CLAUDE_EFFORT
         return value
 
 

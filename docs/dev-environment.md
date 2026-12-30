@@ -372,6 +372,7 @@ OPENAI_JUDGE_MODEL=gpt-4o-mini                   # 위험 판정·근거 검증 
 OPENAI_JUDGE_TEMPERATURE=0                       # 판정 모델 temperature. 비우면 보내지 않음 (모델 기본값)
 ANTHROPIC_API_KEY=             # Claude 호출 모듈 (GPT·Claude 비교 실험, #156). 키·예산은 팀 확인 전
 ANTHROPIC_MODEL=claude-opus-5-5
+ANTHROPIC_EFFORT=low           # 생각하는 양 low~max (비우면 low). Opus 5.5는 생각을 끌 수 없어 4초 제한에 맞춤 (#161)
 DATABASE_URL=postgresql://yoyak:yoyak@localhost:5432/yoyak
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=

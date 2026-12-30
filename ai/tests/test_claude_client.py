@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.clients import claude_client
 from app.clients.claude_client import call_with_tools, close_claude_client
@@ -202,6 +202,17 @@ async def test_sends_tool_choice(mock_api, tool_choice: str, expected: dict) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("effort", "expected"), [(None, "low"), ("high", "high")])
+async def test_sends_effort(mock_api, effort: str | None, expected: str) -> None:
+    # 인자를 비우면 ANTHROPIC_EFFORT(기본 low), 넘기면 그 값
+    requests = mock_api(lambda _: _message(CALL_BLOCK))
+
+    await _call_tools(effort=effort)
+
+    assert _body(requests[0])["output_config"] == {"effort": expected}
+
+
+@pytest.mark.asyncio
 async def test_masks_input_history_and_context(mock_api) -> None:
     """질문·이전 대화는 마스킹하고, 참고 자료는 주민번호·연락처만 가린다 (OpenAI 모듈과 같은 순서)"""
     requests = mock_api(lambda _: _message(CALL_BLOCK))
@@ -383,6 +394,16 @@ async def test_missing_model_is_unavailable(use_settings) -> None:
 def test_blank_settings_are_none() -> None:
     settings = make_settings(anthropic_api_key=" ", anthropic_model="")
     assert (settings.anthropic_api_key, settings.anthropic_model) == (None, None)
+
+
+def test_blank_effort_is_low() -> None:
+    assert make_settings(anthropic_effort=" ").anthropic_effort == "low"
+
+
+def test_unknown_effort_is_rejected() -> None:
+    # 오타는 서버를 켤 때 막는다 (호출할 때 400으로 알게 되지 않게)
+    with pytest.raises(ValidationError):
+        make_settings(anthropic_effort="lowest")
 
 
 @pytest.mark.asyncio
