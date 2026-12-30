@@ -1,6 +1,7 @@
-"""품목명의 제형과 DUR 용량주의 규칙의 제형을 맞춘다 (DRG-02 '제형별 규칙').
+"""품목명의 제형과 DUR 규칙의 제형을 맞춘다 (DRG-02 '제형별 규칙', SAF-01 연령·임부).
 
-drug에 제형 칸이 없어 품목명으로 읽는다. 읽을 수 없으면 None이고, 이때는 최대량을 쓰지 않는다.
+drug에 제형 칸이 없어 품목명으로 읽는다. 읽을 수 없으면 None이고, 이때 DRG-02는 최대량을 쓰지 않고
+SAF-01은 경고한다.
 """
 
 import re
@@ -31,7 +32,7 @@ class DosageForm(StrEnum):
 
 F = DosageForm
 _EXTENDED = (
-    r"서방|지속|오로스|엑스알|엑스엘|에스알|씨알(?=서방|정|캡슐|$)|(?<!아)이알(?=서방|정|캡슐|$)"
+    r"서방|지속|오로스|엑스알|엑스엘|에스알(?=서방|정|캡슐|$)|씨알(?=서방|정|캡슐|$)|(?<!아)이알(?=서방|정|캡슐|$)"
     r"|(?<![A-Za-z])(?:XR|XL|SR|CR|ER|OROS)(?![A-Za-z])"
 )
 # 위에서부터 본다. '질정'·'구강붕해필름'이 '정'보다 먼저여야 한다
@@ -46,7 +47,11 @@ _NAME_RULES: tuple[tuple[str, DosageForm], ...] = (
         r"흡입|인헬러|터부헬러|디스커스|엘립타|레스피맷|브리즈헬러|에보할러|핸디헬러|네뷸",
         F.INHALER,
     ),
-    (r"스프레이|분무|나잘|비액|에어로솔|에어로졸", F.SPRAY),
+    # '유나잘탄정'·'나잘렌시럽'·'모아비액티브정'은 이름에만 들어 있다
+    (
+        r"스프레이|분무|나잘(?![가-힣]*(?:정|시럽|캡슐)$)|비액(?!티브)|에어로솔|에어로졸",
+        F.SPRAY,
+    ),
     (r"크림|연고|로션|겔$|젤$|젤리$|샴푸|외용|네일라카|도포", F.TOPICAL),
     (r"붕해필름|구강용해필름|필름$", F.ORAL_FILM),
     (r"트로키", F.LOZENGE),
@@ -92,6 +97,7 @@ def _atom_form(atom: str) -> DosageForm | None:
         ("에어로솔", F.SPRAY),
         ("구강붕해필름", F.ORAL_FILM),
         ("트로키", F.LOZENGE),
+        ("로젠지", F.LOZENGE),
         ("껌", F.GUM),
         ("캡슐", F.ER_CAPSULE if extended else F.CAPSULE),
         ("피부", F.TOPICAL),
@@ -103,8 +109,10 @@ def _atom_form(atom: str) -> DosageForm | None:
         ("경구용", F.ORAL_LIQUID),
         ("엘릭서", F.ORAL_LIQUID),
         ("액제", F.ORAL_LIQUID),
+        ("현탁액", F.ORAL_LIQUID),
         ("과립", F.ORAL_POWDER),
         ("산제", F.ORAL_POWDER),
+        ("세립", F.ORAL_POWDER),
         ("정", F.ER_TABLET if extended else F.TABLET),
     ):
         if word in atom:
@@ -127,3 +135,27 @@ def includes_form(form_name: str | None, form: DosageForm) -> bool:
     """이 제형이 적혀 있지는 않지만 포괄 이름에 드는지. 서방 제형 전용 규칙이 없을 때 쓴다."""
     generic = _GENERIC.get(form)
     return generic is not None and generic in (form_name or "").split("/")
+
+
+# 품목명만으로 가를 수 없는 제형. '도네페질정'은 질정이 아니고, '~액'은 바르는 약일 수도 있다.
+# 구강붕해필름은 DUR 품목정보에 구강붕해정으로 올라 있다
+_AMBIGUOUS = {
+    F.VAGINAL: {F.TABLET},
+    F.ORAL_LIQUID: {F.TOPICAL},
+    F.ORAL_FILM: {F.TABLET},
+}
+
+
+def may_cover(form_name: str | None, item_name: str) -> bool:
+    """규칙의 제형이 이 약일 수 있는지. 안전 확인용이라 확실히 다를 때만 False다."""
+    if covers_all_forms(form_name):
+        return True
+    form = read_form(item_name)
+    if form is None:
+        return True
+    if form is F.OTHER:
+        # 패취·좌제 등은 하나로 묶여 있어, 규칙에도 그런 제형이 있는지만 본다
+        atoms = [atom.strip() for atom in (form_name or "").split("/")]
+        return any(atom and _atom_form(atom) is None for atom in atoms)
+    forms = {form} | _AMBIGUOUS.get(form, set())
+    return any(names_form(form_name, f) or includes_form(form_name, f) for f in forms)

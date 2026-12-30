@@ -22,6 +22,7 @@ from app.retrieval.dur_graph import (
 )
 from app.retrieval.dur_graph import UncheckedItem as GraphUncheckedItem
 from app.retrieval.safety_data import (
+    CautionRule,
     DurIngredient,
     ItemIngredient,
     RuleRemark,
@@ -70,10 +71,14 @@ C = "900000003"
 
 class FakeReader:
     def __init__(
-        self, *items: SafetyItem, remarks: tuple[RuleRemark, ...] = ()
+        self,
+        *items: SafetyItem,
+        remarks: tuple[RuleRemark, ...] = (),
+        cautions: tuple[CautionRule, ...] = (),
     ) -> None:
         self.items = {i.item_seq: i for i in items}
         self.remarks = remarks
+        self.cautions = cautions
 
     def load_items(self, item_seqs: list[str]) -> dict[str, SafetyItem]:
         return {s: self.items[s] for s in item_seqs if s in self.items}
@@ -83,6 +88,9 @@ class FakeReader:
 
     def load_remarks(self, rule_ids: list[int]) -> list[RuleRemark]:
         return list(self.remarks) if rule_ids else []
+
+    def load_cautions(self, codes: list[str]) -> list[CautionRule]:
+        return [r for r in self.cautions if r.ingredient_code in codes]
 
 
 def rule(
@@ -484,10 +492,9 @@ def test_only_requested_checks_run(check: Any) -> None:
 @pytest.mark.parametrize(
     ("profile", "expected"),
     [
-        ({"birthDate": "1990-01-01"}, ["AGE"]),
+        ({"birthDate": "1990-01-01"}, []),
         ({}, ["AGE", "ELDERLY"]),
-        ({"birthDate": "1961-12-28"}, ["AGE", "ELDERLY"]),
-        ({"birthDate": "1961-12-29"}, ["AGE"]),
+        ({"birthDate": "1954-03-02", "isPregnant": True}, []),
         (
             {
                 "birthDate": "1990-01-01",
@@ -496,7 +503,7 @@ def test_only_requested_checks_run(check: Any) -> None:
                 "diseaseCodes": ["HYPERTENSION"],
                 "drugAllergies": [{"inputName": "모름"}],
             },
-            ["ALLERGY", "DISEASE", "AGE", "PREGNANCY", "LACTATION"],
+            ["ALLERGY", "DISEASE", "LACTATION"],
         ),
     ],
 )
@@ -507,6 +514,27 @@ def test_unchecked_checks_lists_only_what_applies(
         frozenset(SafetyCheckType),
         Profile.model_validate(profile),
         [],
+        today=date(2026, 12, 28),
+    )
+    assert found == expected
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected"),
+    [
+        ({"birthDate": "1990-01-01"}, ["AGE"]),
+        ({"birthDate": "1961-12-28"}, ["AGE", "ELDERLY"]),
+        ({"birthDate": "1961-12-29"}, ["AGE"]),
+        ({"birthDate": "1990-01-01", "isPregnant": True}, ["AGE", "PREGNANCY"]),
+    ],
+)
+def test_unlinked_ingredient_leaves_personal_checks_unchecked(
+    profile: dict[str, Any], expected: list[str]
+) -> None:
+    found = find_unchecked_checks(
+        frozenset(SafetyCheckType),
+        Profile.model_validate(profile),
+        [item(A, ingredient("M1", "가"))],
         today=date(2026, 12, 28),
     )
     assert found == expected
@@ -625,7 +653,7 @@ def test_router_response_shape(client: TestClient) -> None:
                 }
             ],
             "uncheckedItems": [],
-            "uncheckedChecks": ["AGE"],
+            "uncheckedChecks": [],
             "notice": "참고 정보예요. 최종 판단은 약사에게 확인하세요.",
         },
     }
