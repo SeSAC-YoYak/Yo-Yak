@@ -2,7 +2,7 @@
 
 뽑는 문장: 술을 피하라는 지시, 지나친 음주를 피하라는 지시, 매일 세 잔 이상 마시면 상의, 술을 마신 사람, 술과 함께일 때의 영향.
 뽑지 않는 문장: 알코올 중독·간 질환 병명, 영향이 없거나 알 수 없다는 내용, 첨가제·소독·추출 용매.
-문장은 원문을 그대로 자르기만 하고 고치지 않는다.
+문장은 원문을 그대로 자르기만 하고 고치지 않는다. 문장 중간에서 바뀐 줄만 띄어쓰기로 잇는다.
 """
 import hashlib
 import re
@@ -67,7 +67,7 @@ _DRINKER = re.compile(
     rf"|{_WORD}\s*(?:복용|섭취|상용|상습)?\s*(?:자(?![가-힣])|환자|습관)|술\s*취한|{_WORD}[을를]?\s*(?:상당량|다량)|{_WORD}[을를]?\s*(?:과다|과량)\s*(?:섭취|복용)하(?:거나|는)"
 )
 _AVOID = re.compile(
-    rf"{_WORD}.{{0,70}}(?:피하|피해|피한|피할|삼가|금하|금한|금지|금기|지\s*(?:마|말|않는다|않도록|않아야)|해서는\s*안|하여서는\s*안|안\s*된다|아니\s*된다|않도록|마십시오"
+    rf"{_WORD}.{{0,70}}(?:피하|피해|피한|피할|삼가|금하|금한|금해|금지|금기|지\s*(?:마|말|않는다|않도록|않아야)|해서는\s*안|하여서는\s*안|안\s*된다|아니\s*된다|않도록|마십시오"
     r"|말아야|중단한다|중단하|중지|자제|제한|(?:권장|권고|추천)(?:되|하)지|바람직하지|재고|경고해야|위험에\s*대해\s*조언)|금주"
 )
 _EFFECT = re.compile(
@@ -83,6 +83,13 @@ _MARKERS = tuple(re.compile(p) for p in (
 _MARKER = re.compile(r"^\s*(?:" + "|".join(p.pattern for p in _MARKERS) + r")\s*")
 _SENTENCE_END = re.compile(r"(?<=[다요오음함것])\.(?:\s+(?=\S)|(?=[가-힣A-Z(①-⑳]))")
 
+# 문장 중간에서 바뀐 줄을 찾는 기준 (12/30 정상 허가 약에서 술이 나오는 줄 확인). 잘린 첫 줄은 37자 이상이었고, 그보다 긴 목록 항목과 제목은 아래 낱말로 거른다
+_WRAPPED_LENGTH = 37
+_CONTINUED_LENGTH = 30   # 앞줄과 이미 이어진 줄은 글머리가 빠져 조금 짧다
+_LINE_CLOSED = re.compile(r"(?:[.:：;)\]】>|]|환자|사람|(?<![가-힣])자|질환|장애|증상|병|제|약물|투여|경우|상호작용|저하|저혈압|출혈|예방|사망)$")
+_NEW_ITEM = re.compile(r"[^가-힣A-Za-z(]|[^\s:：]{1,8}(?:\s[^\s:：]{1,8}){0,2}\s*(?:[:：]|-\s)")   # 번호·기호로 시작하거나 '드물게:'처럼 이름표로 시작
+_TABLE = re.compile(r"\s[|/]\s")
+
 _NO_CONTENT = re.compile(r"^(?:\s|[.\-])*$|^\s*(?:없음|해당\s*없음)\s*\.?\s*$|^\s*<삭제>|^\s*★[^\n]*신설\s*또는\s*추가할\s*것\.?\s*$")
 
 
@@ -92,6 +99,7 @@ class Found:
     heading: str    # 문장이 놓인 위 제목들. '알코올을 복용한 사람'처럼 문장만으로 뜻을 알 수 없을 때 본다
     kind: str | None
     reason: str     # 뽑지 않은 이유. 뽑았으면 빈 글자
+    is_joined: bool = False   # 줄이 바뀐 곳을 이은 문장이 든 줄에서 나왔으면 True
 
 
 def has_content(text: str | None) -> bool:
@@ -176,22 +184,48 @@ def classify(sentence: str, heading: str = "") -> tuple[str | None, str]:
     return None, UNCLEAR
 
 
+def _is_wrapped(line: str, next_line: str, is_continued: bool = False) -> bool:
+    """문장 중간에서 줄이 바뀌어 다음 줄로 이어지면 True. 목록 항목, 제목, 표는 잇지 않는다."""
+    if len(line) < (_CONTINUED_LENGTH if is_continued else _WRAPPED_LENGTH) or not is_fragment(line):
+        return False
+    if _LINE_CLOSED.search(line) and not next_line.startswith("반드시"):   # '복용해야 할 경우 ⏎ 반드시 의사와 상의'
+        return False
+    if _TABLE.search(line) or _TABLE.search(next_line):
+        return False
+    return _level(next_line) == len(_MARKERS) and not _NEW_ITEM.match(next_line)
+
+
+def join_wrapped_lines(text: str) -> list[tuple[int, str, bool]]:
+    """(빈 줄을 뺀 첫 줄 번호, 이은 글, 이었는지). 빈 줄을 사이에 둔 줄은 잇지 않는다."""
+    joined, index, previous = [], 0, ""
+    for line in (line.strip() for line in text.split("\n")):
+        if line:
+            if previous and _is_wrapped(previous, line, joined[-1][2]):
+                start, body, _ = joined[-1]
+                joined[-1] = (start, f"{body} {line}", True)
+            else:
+                joined.append((index, line, False))
+            index += 1
+        previous = line
+    return joined
+
+
 def find_sentences(text: str | None) -> list[Found]:
     """글에서 술 관련 낱말이 든 문장을 모두 찾아 나눈다. 뽑지 않은 문장도 이유와 함께 돌려준다."""
     if not text or not any(word in text for word in SEARCH_WORDS):
         return []
     lines = [line.strip() for line in text.split("\n") if line.strip()]
     found: dict[str, Found] = {}
-    for i, line in enumerate(lines):
+    for i, line, is_joined in join_wrapped_lines(text):
         if not any(word in line for word in LINE_WORDS) or not _TERM.search(line):
             continue
         heading = find_heading(lines, i)
         for sentence in split_sentences(line):
             if _TERM.search(sentence):
                 kind, reason = classify(sentence, heading)
-                if _is_title(lines, i):
+                if not is_joined and _is_title(lines, i):
                     kind, reason = None, TITLE
-                found.setdefault(sentence_id(sentence, heading), Found(sentence, heading, kind, reason))
+                found.setdefault(sentence_id(sentence, heading), Found(sentence, heading, kind, reason, is_joined))
     return list(found.values())
 
 

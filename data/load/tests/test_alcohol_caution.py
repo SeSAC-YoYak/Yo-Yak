@@ -18,6 +18,7 @@ from alcohol_caution import (
     classify,
     find_sentences,
     has_content,
+    join_wrapped_lines,
     sentence_id,
     split_sentences,
 )
@@ -42,6 +43,7 @@ DO_NOT_TAKE = "2. 다음과 같은 사람은 이 약을 복용하지 말 것"
     ("바르비탈계 약물, 삼환계 항우울제 및 알코올, 당뇨약, 스테로이드제 등 다른 약물을 투여 받고 있는 사람은 의사 또는 약사와 상의하십시오.", "", EFFECT),
     ("2) 항정신성 약물 복용시에는 이 약과 알코올성 음료 또는 알코올을 포함하는 약물과는 같이 복용하지 않는다.", "", AVOID),
     ("이 약을 투여받는 동안 알코올을 섭취하지 않아야 한다.", "", AVOID),
+    ("알코올의 섭취를 금해야 합니다.", "", AVOID),
     ("라세미체(광학이성질체)가 알코올의 영향을 증가시키지 않을 것으로 보여지나(0.5 g/L 혈액 수준), 알코올 또는 기타 CNS 억제제를 병용 투여하면 경계심이 추가로 감소될 수 있다.", "", EFFECT),
 ])
 def test_extracts_drinking_cautions(sentence, heading, kind):
@@ -91,6 +93,47 @@ def test_does_not_split_inside_parentheses():
     assert split_sentences("음주하지 말 것. 이러한 사람은 상의한다.") == ["음주하지 말 것.", "이러한 사람은 상의한다."]
 
 
+DAILY_SENTENCE = "1) 매일 세잔 이상 정기적으로 술을 마시는 사람이 이 약이나 다른 해열진통제를 복용해야 할 경우 반드시 의사 또는 약사와 상의해야 한다."
+
+
+@pytest.mark.parametrize(("text", "sentence"), [
+    ("1) 매일 세잔 이상 정기적으로 술을 마시는 사람이 이 약이나 다른\n해열진통제를 복용해야 할 경우 반드시 의사 또는 약사와 상의해야 한다.", DAILY_SENTENCE),
+    ("1) 매일 세잔 이상 정기적으로 술을 마시는 사람이 이 약이나 다른 해열진통제를 복\n용해야 할 경우 반드시 의사 또는 약사와 상의해야 한다.", DAILY_SENTENCE),
+    ("1) 매일 세잔 이상 정기적으로 술을 마시는 사람이 이 약이나 다른 해열진통제를 복용해야 할 경우\n반드시 의사 또는 약사와 상의해야 한다. 이러한 사람이 이 약을 복용하면 간손상이\n유발될 수 있다.", DAILY_SENTENCE),
+    ("혈관확장제, 칼슘길항제, 혈압강하제 및 알코올과 병용 투여하는 경우에는 혈압강하작용이\n증강될 수 있다.",
+     "혈관확장제, 칼슘길항제, 혈압강하제 및 알코올과 병용 투여하는 경우에는 혈압강하작용이 증강될 수 있다."),
+    # 술이 둘째 줄에만 나오고 세 줄로 나뉜 문장
+    ("5) 바르비탈계 약물, 삼환계 항우울제 및 알코올을 투여한 환자는 다량의\n아세트아미노펜을 대사시키는 능력이 감소되어 아세트아미노펜의 혈장\n반감기를 증가시킬 수 있다.",
+     "5) 바르비탈계 약물, 삼환계 항우울제 및 알코올을 투여한 환자는 다량의 아세트아미노펜을 대사시키는 능력이 감소되어 아세트아미노펜의 혈장 반감기를 증가시킬 수 있다."),
+])
+def test_joins_sentence_broken_across_lines(text, sentence):
+    [found] = find_sentences(text)
+    assert found.is_joined and found.kind
+    assert sentence_id(found.sentence) == sentence_id(sentence)   # 낱말 중간에서 바뀐 줄의 띄어쓰기는 같은 문장으로 본다
+
+
+@pytest.mark.parametrize("text", [
+    "3. 다음 환자에는 신중히 투여할 것\n6) 음주 환자\n7) 고령자",
+    "3. 다음 환자에는 신중히 투여할 것\n음주 환자\n고령자",
+    "10) 알코올 섭취\n알코올은 젖산 대사에 대해 메트포르민이 미치는 영향을 증대시킨다고 알려져 있다.",
+    "10) 알코올을 포함한 중추신경 억제제로 인한 중추신경기능저하\n펜터민 또는 토피라메이트와 알코올을 함께 투여하지 않는다.",
+    "이 약을 복용하는 동안 다른 의약품과 함께 상당량의 알코올을 정기적으로 섭취하는 경우\n이 약에 과민증이 있는 경우",
+    "퀴놀론계, 진정성 항히스타민제와 같은 발작에 대한 역치를 낮추는 약물과의 병용투여\n이 약을 복용하는 동안에는 음주를 최소화하거나, 금주하여야 한다.",
+    "수면장애, 구강건조, 발한, 갈증, 저칼륨혈증, 간기능 검사 이상, 저나트륨혈증\n드물게: 알코올불내성, 빌리루빈혈증",
+    "혈관확장제, 칼슘길항제, 혈압강하제 및 알코올과 병용 투여하는 경우에는 혈압강하작용이\n\n6. 임부에 대한 투여",
+    "간담도 장애 | 담관염, 급성담낭염, 담석증, 알코올성간질환, 담관결석, 간경화 | -\n혈관 장애 | 고혈압 악화",
+])
+def test_does_not_join_list_items_titles_and_tables(text):
+    lines = [line for line in text.split("\n") if line]
+    assert [(line, is_joined) for _, line, is_joined in join_wrapped_lines(text)] == [(line, False) for line in lines]
+
+
+def test_joined_list_item_keeps_heading():
+    text = f"{DO_NOT_TAKE}\n1) 이 약에 과민증 환자\n4) 바르비탈계 약물, 삼환계 항우울제 및 알코올을 투여한 환자는 다량의 아세트아미노펜을\n대사시키는 능력이 감소되어 있다."
+    [found] = find_sentences(text)
+    assert found.heading == DO_NOT_TAKE
+
+
 def test_same_sentence_ignores_numbering_but_list_items_keep_heading():
     assert sentence_id("3) 복용시에는 음주하지 말 것.") == sentence_id("4) 복용 시에는 음주하지 말 것")
     assert sentence_id("9) 알코올을 복용한 사람", DO_NOT_TAKE) != sentence_id("9) 알코올을 복용한 사람", "3. 의사와 상의할 것")
@@ -119,6 +162,14 @@ def test_rows_group_drugs_and_put_demo_first():
     assert rows[0]["demo_items"] == "약3(3)"
     assert (rows[1]["otc_count"], rows[1]["sentence"], rows[1]["source_fields"]) == (1, "3) 복용시에는 음주하지 말 것.", "NB_DOC 2")
     assert {r["review_status"] for r in rows} == {extract.PENDING}
+
+
+def test_shows_unbroken_sentence_when_any_drug_has_it():
+    broken = "매일 세잔 이상 정기적으로 술을 마시는 사람이 이 약이나 다른 해열진통제를 복\n용해야 할 경우 반드시 의사 또는 약사와 상의해야 한다."
+    whole = broken.replace("\n", "")
+    [group] = extract.group_sentences([drug("1", broken), drug("2", whole)]).values()
+    assert group.first.sentence == whole
+    assert len(group.drugs) == 2
 
 
 def test_review_result_survives_rerun(tmp_path):

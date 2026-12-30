@@ -83,6 +83,8 @@ def group_sentences(drugs: list[DrugResult], extracted: bool = True) -> dict[str
             if (found.kind is not None) != extracted:
                 continue
             group = groups.setdefault(sentence_id(found.sentence, found.heading), Group(found))
+            if group.first.is_joined and not found.is_joined:
+                group.first = found   # 낱말 중간에서 줄이 바뀐 문장보다 온전한 원문을 보여 준다
             group.drugs[drug.item_seq] = drug
             group.sources[source] += 1
     return groups
