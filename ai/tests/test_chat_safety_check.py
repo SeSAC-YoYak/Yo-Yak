@@ -65,6 +65,9 @@ NO_INGREDIENT_ITEM = item("900000004")
 UNKNOWN_SEQ = "900000009"
 
 CONTRAINDICATED = ItemContraindicationResult((rule(),))
+PAIR_WARNING = (
+    "약1, 약2: 함께 먹으면 안 되는 성분 조합이 있어요. 약사에게 꼭 확인하세요."
+)
 
 
 @pytest.fixture
@@ -382,3 +385,49 @@ async def test_warning_stays_when_no_sentence_passes_verification(
     )
     assert {s.item_seq for s in state["sources"]} == {A, B}
     assert len(state["cards"][0].warnings) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("draft", "adds_same_ingredient"),
+    [
+        # 경고와 관계없는 문장만 남으면 경고를 모두 붙인다
+        ("이 약은 식후에 복용합니다. 함께 드셔도 괜찮아요.", True),
+        # 약1·약3 경고를 이미 말했으면 빠진 병용금기만 붙인다
+        ("약: 약1, 약3", False),
+    ],
+)
+async def test_warning_missing_from_answer_is_added_first(
+    make_checker: Any, draft: str, adds_same_ingredient: bool
+) -> None:
+    """다른 문장이 남아도 답변 글과 출처에서 경고가 빠지지 않는다 (#177 리뷰)"""
+    acetaminophen = ingredient("M3", "아세트아미노펜", ACETAMINOPHEN)
+    drugs = {A: "약1", B: "약2", C: "약3"}
+    deps = make_deps(
+        intent_classifier=FakeClassifier(Intent.COMBINATION_CHECK),
+        drug_name_extractor=FakeDrugNameExtractor(
+            [DrugMention(name, True) for name in drugs.values()]
+        ),
+        safety_checker=make_checker(
+            item(A, ingredient("M1", "이트라코나졸", ITRACONAZOLE), acetaminophen),
+            SIMVA_ITEM,
+            item(C, acetaminophen),
+            graph=CONTRAINDICATED,
+        ),
+        document_searcher=FakeSearcher(
+            [Evidence("SRC:1", "이 약은 식후에 복용합니다.", make_source(A, "용법"))]
+        ),
+        answer_writer=FakeWriter(draft),
+        verifier=SubstringVerifier(),
+    )
+    request = make_request(
+        Topic.COMBINATION,
+        "약1이랑 약2, 약3 같이 먹어도 돼?",
+        medications=[medication(seq, name) for seq, name in drugs.items()],
+    )
+
+    state = await GRAPH.ainvoke({"request": request, "has_image": False}, context=deps)
+
+    assert state["content"].startswith(PAIR_WARNING)
+    assert ("약1, 약3: " in state["content"]) is adds_same_ingredient
+    assert {s.item_seq for s in state["sources"]} == {A, B, C}

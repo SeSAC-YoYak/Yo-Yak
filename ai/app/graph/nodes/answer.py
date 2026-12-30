@@ -356,19 +356,34 @@ def _hide_product_names(sources: list[Source]) -> list[Source]:
     return [source.model_copy(update={"item_name": None}) for source in sources]
 
 
-def _to_warning_text(cards: list[Card]) -> str:
+def _find_missing_warnings(
+    cards: list[Card], used_ids: tuple[str, ...]
+) -> list[dict[str, Any]]:
+    """SAF-01 경고 중 답변에 남은 문장이 근거로 쓰지 않은 것"""
+    # 근거 ID는 'SAF:경고 종류:약:상대 약:번호'. 두 약을 함께 물으면 약과 상대 약만 바뀐
+    # 경고가 하나 더 오므로 순서는 보지 않는다
+    used = {frozenset(i.split(":")[1:4]) for i in used_ids if i.startswith("SAF:")}
+    return [
+        w
+        for card in cards
+        for w in card.warnings or []
+        if frozenset(
+            (w.get("warningType"), w.get("itemSeq"), w.get("relatedItemSeq") or "-")
+        )
+        not in used
+    ]
+
+
+def _to_warning_text(warnings: list[dict[str, Any]]) -> str:
     """SAF-01 경고 문구를 약 이름과 함께 그대로 잇는다. 경고가 없으면 빈 문자열"""
     lines: dict[tuple[Any, ...], str] = {}
-    for card in cards:
-        for warning in card.warnings or []:
-            message = warning["message"]
-            names = [warning.get("itemName"), warning.get("relatedItemName")]
-            drugs = list(dict.fromkeys(name for name in names if name))
-            # 두 약을 함께 물으면 같은 경고가 약마다 하나씩 온다
-            key = (warning.get("warningType"), frozenset(drugs) or message)
-            lines.setdefault(
-                key, f"{', '.join(drugs)}: {message}" if drugs else message
-            )
+    for warning in warnings:
+        message = warning["message"]
+        names = [warning.get("itemName"), warning.get("relatedItemName")]
+        drugs = list(dict.fromkeys(name for name in names if name))
+        # 두 약을 함께 물으면 같은 경고가 약마다 하나씩 온다
+        key = (warning.get("warningType"), frozenset(drugs) or message)
+        lines.setdefault(key, f"{', '.join(drugs)}: {message}" if drugs else message)
     return " ".join(lines.values())
 
 
@@ -377,19 +392,25 @@ async def verify_evidence(
 ) -> dict[str, Any]:
     """⑥ GRD-02. 근거 없는 문장·금지 표현을 뺀다.
 
-    남은 문장이 없으면 NO_EVIDENCE. 단, SAF-01 경고가 있으면 지우지 않고 그 문구로 답한다 (#154)
+    남은 문장에 없는 SAF-01 경고는 답변 맨 앞에 붙인다 (#154, #177).
+    남은 문장도 경고도 없으면 NO_EVIDENCE
     """
     evidence = state["evidence"]
     result = await runtime.context.verifier.verify(
         state["draft_answer"], evidence, None
     )
-    if result.has_evidence and result.verified_answer.strip():
-        content, used_ids = result.verified_answer, result.evidence_ids
-    elif content := _to_warning_text(state.get("cards", [])):
-        used_ids = tuple(
+    content: str = ""
+    used_ids: tuple[str, ...] = ()
+    if result.has_evidence:
+        content, used_ids = result.verified_answer.strip(), result.evidence_ids
+    missing = _find_missing_warnings(state.get("cards", []), used_ids)
+    if missing:
+        content = f"{_to_warning_text(missing)} {content}".strip()
+        safety_ids = (
             e.evidence_id for e in evidence if e.evidence_id.startswith("SAF:")
         )
-    else:
+        used_ids = (*used_ids, *safety_ids)
+    if not content:
         return dict(NO_EVIDENCE_UPDATE)
     sources = _pick_sources(evidence, used_ids)
     if state["intent"] == Intent.SYMPTOM_INQUIRY:
