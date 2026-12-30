@@ -100,7 +100,7 @@ URL: /ai/v1/diseases/{diseaseCode}/cautions
 
 | 상황 | 응답 코드 | errorCode | 처리 |
 | --- | --- | --- | --- |
-| limit 범위 밖 | 400 | INVALID_REQUEST | 요청 확인 |
+| limit 범위 밖 | 400 | INVALID_INPUT | 요청 확인 |
 | 없는 질환 코드 | 404 | DISEASE_NOT_FOUND | 상담에서 일반 검색(SRC-01)으로 넘김 |
 | 결과 없음 | 200 | - | `hasEvidence: false` |
 
