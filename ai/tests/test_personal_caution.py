@@ -28,6 +28,8 @@ ER_FORMS = "서방정/서방성필름코팅정/서방성당의정/서방성다�
 APAP = DurIngredient("D000147", "아세트아미노펜", None)
 IBUPROFEN = DurIngredient("D000363", "이부프로펜", None)
 CODEINE = DurIngredient("D000177", "코데인", None)
+CAFFEINE = DurIngredient("D000852", "카페인", None)
+PROPYPHENAZONE = DurIngredient("D000573", "이소프로필안티피린", None)
 DICLOFENAC = DurIngredient("D000100", "디클로페낙", None)
 
 
@@ -139,6 +141,27 @@ def test_mix_rule_needs_every_ingredient() -> None:
     rule = age_rule(12, "LTE", code=CODEINE.code, form="정제", mix=(APAP.code,))
     assert find(item("가정", CODEINE), rule) == []
     assert find(item("가정", CODEINE, APAP), rule)
+
+
+@pytest.mark.parametrize(
+    ("durs", "expected"), [((CAFFEINE,), True), ((), False)], ids=["카페인", "없음"]
+)
+def test_mix_rule_matches_anhydrous_caffeine(
+    durs: tuple[DurIngredient, ...], expected: bool
+) -> None:
+    # 규칙의 조건은 카페인무수물(D001266), 약의 카페인무수물은 카페인(D000852)으로 이어진다
+    rule = CautionRule(
+        "PREGNANCY",
+        PROPYPHENAZONE.code,
+        mix_codes=(APAP.code, "D001266"),
+        form_name="정제",
+    )
+    target = item("게보린정(수출명:돌로린정)", APAP, PROPYPHENAZONE, *durs)
+    warnings = find(target, rule)
+    assert bool(warnings) is expected
+    if expected:
+        assert warnings[0].warning_type == "PREGNANCY"
+        assert warnings[0].ingredient_names == ["이소프로필안티피린"]
 
 
 def test_elderly_ignores_dosage_form() -> None:
