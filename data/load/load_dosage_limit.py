@@ -1,7 +1,8 @@
 """일반의약품 용법 글을 읽어 drug_dosage_limit에 적재 (이슈 #88).
 
 허가 용법(drug.usage_doc)을 먼저 읽고, 읽지 못한 약만 e약은요(drug_easy_info.use_method)로 채운다.
-e약은요 값은 허가 용법과 하루 횟수·나이가 같을 때만 쓰고 limit_source를 EASY_DOC으로 남긴다.
+e약은요 값은 허가 용법과 하루 횟수·나이가 같을 때만 쓴다. limit_source는 하루 최대가 글에 있으면 EASY_DOC,
+없어서 1회 최대량 × 하루 최대 횟수로 계산했으면 EASY_CALCULATED로 남긴다.
 둘 다 읽지 못하면 LLM으로 뽑아 사람이 승인한 용법(dosage_usage_reviewed.csv)을 쓴다.
 확실히 읽지 못한 약과 바르는 약은 저장하지 않는다 → DRG-02에 용법 범위가 없어 등록할 수 없다.
 
@@ -19,12 +20,15 @@ from dataclasses import astuple, replace
 import psycopg
 
 from config import DATABASE_URL
-from dosage_limit import DosageLimit, ParseResult, normalize_usage, parse_usage
+from dosage_limit import CALCULATED, UD_DOC, DosageLimit, ParseResult, normalize_usage, parse_usage
 from reviewed_dosage import ReviewedUsages, read_rows
 
 log = logging.getLogger(__name__)
 
 EASY_DOC = "EASY_DOC"
+EASY_CALCULATED = "EASY_CALCULATED"
+# parse_usage가 붙인 근거 → e약은요에서 읽었을 때의 근거
+EASY_SOURCES = {UD_DOC: EASY_DOC, CALCULATED: EASY_CALCULATED}
 
 # 허가 상태가 '정상'인 일반의약품만 (이슈 #88)
 SOURCE_SQL = """
@@ -84,7 +88,7 @@ def choose_limits(item_name: str, usage_doc: str | None, use_method: str | None)
             return result
         if not easy_matches_permit(usage_doc, use_method):
             return ParseResult(reason="e약은요가 허가 용법과 맞지 않음")
-        result = ParseResult(limits=tuple(replace(limit, limit_source=EASY_DOC) for limit in easy.limits))
+        result = ParseResult(limits=tuple(replace(limit, limit_source=EASY_SOURCES[limit.limit_source]) for limit in easy.limits))
     if not all(unit_matches_name(item_name, limit.dose_unit) for limit in result.limits):
         return ParseResult(reason="제품명의 제형과 단위가 다름")
     return result
@@ -118,7 +122,7 @@ def to_row(item_seq: str, limit: DosageLimit) -> tuple:
 
 def log_summary(drugs: list[tuple], rows: list[tuple], skipped: Counter) -> None:
     saved = {row[0]: row[10] for row in rows}
-    easy = sum(source == EASY_DOC for source in saved.values())
+    easy = sum(source in EASY_SOURCES.values() for source in saved.values())
     log.info("정상 일반의약품 %d개 중 %d개 읽음 (허가 용법 %d, e약은요 %d)", len(drugs), len(saved), len(saved) - easy, easy)
     log.info("저장할 행 %d개, 근거별 %s", len(rows), dict(Counter(row[10] for row in rows)))
     for reason, count in skipped.most_common():
