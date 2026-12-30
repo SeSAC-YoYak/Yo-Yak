@@ -273,6 +273,25 @@ class TodayApiTest {
     }
 
     @Test
+    @DisplayName("TDY-01 알림 전에 미리 먹은 회차도 시각이 지나면 이전 미복용 대신 다음 알림을 보여준다")
+    void takenBeforeAlarm() {
+        DoseSlot breakfast = saveSlot(TODAY, SlotType.BREAKFAST, 8, 30);
+        miss(breakfast, addRecord(breakfast, otc("아침약")), at(TODAY, 9, 45));
+        DoseSlot lunch = saveSlot(TODAY, SlotType.LUNCH, 13, 0);
+        // 다 먹으면 SLT-02가 알림을 멈춰서 단계가 0에 머문다
+        take(addRecord(lunch, otc("점심약")), at(TODAY, 12, 50));
+        lunch.stopAlarm();
+        DoseSlot dinner = saveSlot(TODAY, SlotType.DINNER, 19, 0);
+        addRecord(dinner, otc("저녁약"));
+
+        assertThat(getToday(at(TODAY, 12, 55)).activeAlarm().slotId()).isEqualTo(breakfast.getId());
+
+        TodayResponse.ActiveAlarm activeAlarm = getToday(at(TODAY, 13, 5)).activeAlarm();
+        assertThat(activeAlarm.slotState()).isEqualTo(TodayResponse.SlotState.UPCOMING);
+        assertThat(activeAlarm.slotId()).isEqualTo(dinner.getId());
+    }
+
+    @Test
     @DisplayName("TDY-01 알림을 껐거나 영양제만 있으면 알림 카드가 없다")
     void noActiveAlarm() {
         addRecord(saveSlot(TODAY, SlotType.DINNER, 19, 0), supplement("비타민D"));
