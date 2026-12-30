@@ -429,7 +429,7 @@ const BASE_ROUTES = [
       );
       if (index === undefined || index < 0)
         return fail(404, "DOSE_NOT_FOUND", "약 정보를 찾을 수 없습니다.");
-      fixture.pastMissed.splice(index, 1);
+      fixture.pastMissed[index] = { ...fixture.pastMissed[index], doseStatus: body.result };
       saveAccount(state, token, { ...account, today: fixture });
       return ok(
         {
