@@ -140,4 +140,47 @@ class DoseRecordTest {
         assertThat(doseRecord.getTakenAt()).isEqualTo(SCHEDULED_AT);
         assertThat(doseRecord.getMealTaken()).isTrue();
     }
+
+    @Test
+    @DisplayName("미복용을 먹었어요로 정정하면 먹은 시각과 정정한 시각이 따로 남고, 식사 여부는 비어 있다")
+    void correctMissedToTaken() {
+        doseRecord.startReminding();
+        doseRecord.markMissed();
+
+        doseRecord.correctToTaken(SCHEDULED_AT, CheckedVia.PAST_CARD, SCHEDULED_AT.plusDays(1));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.TAKEN);
+        assertThat(doseRecord.getTakenAt()).isEqualTo(SCHEDULED_AT);
+        assertThat(doseRecord.getCheckedAt()).isEqualTo(SCHEDULED_AT.plusDays(1));
+        assertThat(doseRecord.getCheckedVia()).isEqualTo(CheckedVia.PAST_CARD);
+        assertThat(doseRecord.getMealTaken()).isNull();
+    }
+
+    @Test
+    @DisplayName("먹었어요를 못 먹었어요로 정정하면 먹은 시각과 식사 여부가 지워진다")
+    void correctTakenToNotTaken() {
+        doseRecord.take(true, CheckedVia.CHECKLIST, SCHEDULED_AT);
+
+        doseRecord.correctToNotTaken(CheckedVia.PAST_CARD, SCHEDULED_AT.plusMinutes(10));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.NOT_TAKEN);
+        assertThat(doseRecord.getTakenAt()).isNull();
+        assertThat(doseRecord.getMealTaken()).isNull();
+    }
+
+    @Test
+    @DisplayName("예정·알림 중인 기록과 같은 값으로는 정정할 수 없다")
+    void rejectCorrect() {
+        assertThatThrownBy(() -> doseRecord.correctToNotTaken(CheckedVia.PAST_CARD, SCHEDULED_AT))
+            .isInstanceOf(IllegalStateException.class);
+
+        doseRecord.startReminding();
+        assertThatThrownBy(() -> doseRecord.correctToTaken(SCHEDULED_AT, CheckedVia.PAST_CARD, SCHEDULED_AT))
+            .isInstanceOf(IllegalStateException.class);
+
+        doseRecord.markMissed();
+        doseRecord.correctToNotTaken(CheckedVia.PAST_CARD, SCHEDULED_AT);
+        assertThatThrownBy(() -> doseRecord.correctToNotTaken(CheckedVia.PAST_CARD, SCHEDULED_AT))
+            .isInstanceOf(IllegalStateException.class);
+    }
 }
