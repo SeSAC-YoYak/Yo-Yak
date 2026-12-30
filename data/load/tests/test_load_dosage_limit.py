@@ -76,4 +76,4 @@ def test_build_rows() -> None:
 def test_schema_allows_every_source() -> None:
     schema = (ROOT_DIR / "data" / "schema" / "schema.sql").read_text(encoding="utf-8")
     allowed = set(re.findall(r"'(\w+)'", re.search(r"CHECK \(limit_source IN \(([^)]*)\)\)", schema)[1]))
-    assert {"UD_DOC", "CALCULATED", "EASY_DOC"} <= allowed
+    assert {"UD_DOC", "CALCULATED", "EASY_DOC", "EASY_CALCULATED"} <= allowed
