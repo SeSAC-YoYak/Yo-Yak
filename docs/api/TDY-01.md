@@ -101,7 +101,8 @@ URL: /api/v1/today
 | hasMedication | Boolean | Y | false면 빈 화면("약봉투 사진을 올려 첫 약을 등록하세요") |
 | remainingCount | Integer | Y | 오늘 아직 TAKEN이 아닌 처방약·일반의약품 개수 |
 | progress.medication / supplement | Object | Y | 약·영양제 진행률 (TAKEN / 오늘 첫 알림 시각이 지난 회차의 예정 개수, 12/9 결정: 시간이 지난 회차만) |
-| activeAlarm | Object | N | 지금 알림 중이거나 다음 알림 예정인 회차. 없으면 null |
+| activeAlarm | Object | N | 지금 알림 중이거나 다음 알림 예정이거나 미복용으로 기록된 회차 1개. 고르는 순서: ① 알림 중인 회차 → ② 예정 시각이 지난 가장 최근 회차가 미복용이면 그 회차 → ③ 다음 알림 예정 회차. 없거나 설정에서 알림을 껐으면 null |
+| activeAlarm.alarmId | Long | N | [먹었어요]·[미룰게요]에 쓰는 지금 단계의 복용 알림 ID. 다음 알림 예정(UPCOMING)이거나, 이미 응답한(미룬) 알림이거나, 만들어진 알림이 없으면 null |
 | activeAlarm.slotState | String | Y | `UPCOMING` (다음 알림) / `REMINDING` (알림 중·미룸) / `MISSED` (미복용 기록됨, [지금 먹었어요]) |
 | activeAlarm.canSnooze | Boolean | Y | 마지막 알림(4단계)이면 false |
 | pastMissed[] | Object[] | Y | 어제 시간대 중 체크 없이 지나간 약 (MISSED). 먹었어요 ↔ 못 먹었어요로 정정하고, 정정한 뒤에도 전날까지 다시 바꿀 수 있음 (DOS-01, 12/9 결정) |
