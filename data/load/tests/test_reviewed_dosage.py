@@ -131,3 +131,11 @@ def test_unknown_status_is_an_error(tmp_path) -> None:
     path.write_text("usage_id,review_status\n1,approved\n", encoding="utf-8")
     with pytest.raises(ValueError, match="approved"):
         read_rows(path)
+
+
+def test_mixed_fraction_without_space_is_rejected() -> None:
+    # 이지고시럽: '1회 11/2포(15 ㎖)'는 1½포인데 5.5포로 읽힌다
+    with pytest.raises(InvalidRow, match="분수"):
+        to_usage_limits([csv_row(dose_min="11/2", dose_max="11/2", dose_unit="포", ingredient="")])
+    limit, = to_usage_limits([csv_row(dose_min="3/2", dose_max="3/2", dose_unit="포", ingredient="")])
+    assert (str(limit.dose_max), str(limit.daily_max)) == ("1.50", "4.50")
