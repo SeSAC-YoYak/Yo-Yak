@@ -80,7 +80,7 @@ class MedicationWarningTypes(CamelModel):
     medication_id: int
     warning_types: list[DrawerWarningType]
     unchecked_checks: list[DrawerWarningType] = Field(
-        description="이 약에서 모두 확인하지는 못한 항목. 약 상세(DRW-02)에서 쓴다"
+        description="이 약에서 모두 확인하지는 못한 항목. 약 상세의 음주 주의에 쓴다"
     )
 
 

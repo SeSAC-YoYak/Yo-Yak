@@ -120,7 +120,7 @@ URL: /ai/v1/drawer-warnings
 | contraindication.pairs[] | Object[] | Y | `{ medicationIdA, itemNameA, medicationIdB, itemNameB, reason, sourceName }` |
 | byMedication[] | Object[] | Y | 약마다 해당 경고 종류. 약 카드 표시·약 상세 확인 결과용 |
 | byMedication[].warningTypes | String[] | Y | `DUPLICATE_INGREDIENT` / `ALCOHOL` / `CONTRAINDICATION` |
-| byMedication[].uncheckedChecks | String[] | Y | 이 약에서 모두 확인하지는 못한 항목 (`warningTypes` 값). 없으면 빈 배열. 약 상세(DRW-02)용 |
+| byMedication[].uncheckedChecks | String[] | Y | 이 약에서 모두 확인하지는 못한 항목 (`warningTypes` 값). 없으면 빈 배열. 약 상세(DRW-02)의 음주 주의에 씀 |
 | uncheckedItems | Object[] | Y | 확인하지 못한 약 (`{ medicationId, itemSeq, reason }`) |
 | uncheckedChecks | String[] | Y | 모두 확인하지는 못한 항목 (약별 `uncheckedChecks`를 모은 값). 없으면 빈 배열. 들어 있는 항목은 count가 0이어도 "없음"으로 표시하지 않음 |
 | notice | String | Y | 공통 안내 문구 |
@@ -128,6 +128,7 @@ URL: /ai/v1/drawer-warnings
 - `uncheckedChecks`의 `DUPLICATE_INGREDIENT`: 약이 2개 이상이고 성분 일부만 DUR 성분과 연결된 약이 있을 때. 같은 성분이라도 한쪽이 DUR 성분과 연결되지 않으면 겹침을 찾지 못할 수 있다.
 - `uncheckedChecks`의 `ALCOHOL`: 음주 주의 문장을 검수하지 않은 약이 있을 때. 지금은 `drug_caution`이 비어 있어 약이 1개 이상이면 항상 넣는다.
 - `uncheckedChecks`의 `CONTRAINDICATION`: 성분 일부만 DUR 성분과 연결된 약이 있을 때. 약 전체를 확인하지 못했으면 `uncheckedItems`로만 알린다.
+- 약별 `uncheckedChecks`의 `DUPLICATE_INGREDIENT`, `CONTRAINDICATION`은 연결되지 않은 성분이 든 약에만 넣는다. 함께 먹는 다른 약도 영향을 받으므로 약 상세(DRW-02)의 '함께 먹는 약'은 전체 `uncheckedChecks`로 판단한다.
 - `uncheckedItems[].reason`은 `DRUG_NOT_FOUND` / `NO_INGREDIENT_DATA`. DUR 성분과 하나도 연결되지 않은 약은 `NO_INGREDIENT_DATA`로 넣는다.
 - `contraindication.pairs[].reason`은 원본에 사유가 없으면 null이다.
 
