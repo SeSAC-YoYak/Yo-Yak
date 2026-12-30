@@ -88,6 +88,8 @@ _CONSULT_ORDER = re.compile(
 _NO_ADJUSTMENT = re.compile(r"용량\s*(?:조절|조정)\S{0,2}\s*(?:필요|요구)(?:하|되)지\s*않\S*")
 _MAX_DOSE = re.compile(r"초과하여\s*(?:투여|투약|복용|사용)")   # '2정을 초과하여 투약하지 않는다'는 금지가 아니라 용량 제한이다
 _WITHOUT = re.compile(r"\S{0,2}\s*(?:(?:병력|기왕력)\S?\s*)?(?:유무|없)")
+_ENDS_WITH_AVOID = re.compile(r"(?:복용|사용|투여)\s*하지\s*(?:마십시오|말\s*것|마세요)[.\s]*$")
+_CHOOSE_ONE = re.compile(r"중단.{0,40}(?:결정|정)(?:하|해)")   # '수유를 중단할지 투여를 중단할지 결정한다'는 금지가 아니다
 _NOT_PATIENT = re.compile(r"(?:발생|발병)할\s*위험|제외되|참여\s*대상|대상으로\s*(?:한|실시)")
 _ELDERLY = re.compile(r"^\W*(?:\d+\)\s*)?(?:일반적으로\s*)?고령(?:자|의?\s*환자)")
 _SYMPTOM = re.compile(r"나타나|나타날|발생|발현|의심|징후|증상|증후")   # '간손상 징후가 나타나는 환자'는 약을 먹고 생긴 경우다
@@ -175,6 +177,8 @@ def classify(sentence: str, heading: str, code: str) -> tuple[str | None, str, s
 
     # e약은요는 한 문장에 질환을 늘어놓고 끝에서 한 번 지시한다
     listed = re.search(r"(?:환자|사람|경험자|여성|수유부|소아|고령자\S*)[은는,].{0,80}(?:복용|사용|투여)\s*하지\s*(?:마십시오|말\s*것|마세요)|하기\s*전에.+상의", text)
+    if listed and _ENDS_WITH_AVOID.search(text):
+        return word, AVOID, ""
     if listed:
         return word, _order_after(text, match.start()) or "", ""
     if is_fragment(sentence) and re.search(r"(?:환자|사람|병력)\s*(?:\([^)]*\))?\s*$", text):
@@ -182,6 +186,8 @@ def classify(sentence: str, heading: str, code: str) -> tuple[str | None, str, s
         return word, CONSULT, ""
 
     text = _without_reasons(text)
+    if code == LACTATION and _CHOOSE_ONE.search(text):
+        return word, CONSULT, ""
     if code != LACTATION and _NOT_PATIENT.search(text):
         return word, "", NOT_PATIENT
     is_described = False

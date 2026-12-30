@@ -58,6 +58,23 @@ def test_splits_diseases_listed_in_easy_drug_sentences():
     ]
 
 
+def test_listed_sentence_ending_with_do_not_take_is_avoid():
+    found = find_cautions(
+        "이 약 또는 다른 살리실산 제제에 과민증 환자, 소화성 궤양, 아스피린 천식 또는 경험자, 혈우병, 심한 간장애, 심한 신장애, 심한 심기능부전, 출혈경향, "
+        "일주일 동안 메토트렉세이트 15밀리그람(15 mg/주) 이상의 용량을 병용 투여하는 환자, 임신 3기에 해당하는 임부는 복용하지 마십시오."
+    )
+    assert {f.code for f in found} == {"HEART_DISEASE", "KIDNEY_DISEASE", "LIVER_DISEASE", "GASTRITIS_ULCER", "ASTHMA", "BLOOD_DISORDER"}
+    assert {f.kind for f in found} == {AVOID}
+
+
+@pytest.mark.parametrize(("sentence", "kind"), [
+    ("영아에 대한 모유수유의 유익성과 산모에 대한 치료의 유익성을 고려하여 모유수유를 중단할지 또는 프레가발린 투여를 중단할지 결정해야 한다.", CONSULT),
+    ("수유의 이점과 이 약 투여의 이점에 대해 고려하여 수유를 중단하거나 이 약 투여를 중단해야 한다.", AVOID),
+])
+def test_choosing_between_breastfeeding_and_the_drug_is_consult(sentence, kind):
+    assert kinds(f"7. 임부 및 수유부에 대한 투여\n{sentence}") == {LACTATION: kind}
+
+
 @pytest.mark.parametrize(("heading", "sentence", "code", "reason"), [
     ("5. 일반적 주의", "간손상을 일으킬 수 있습니다.", "LIVER_DISEASE", NOT_PATIENT),
     ("5. 일반적 주의", "3) 이 약의 복용과 관련하여 간손상 징후(황달, 짙은 색 소변, 심한 상복부 통증, 식욕감퇴)가 나타나는 경우 즉시 복용을 중지한다.",
