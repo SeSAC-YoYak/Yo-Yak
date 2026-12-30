@@ -79,6 +79,9 @@ class ContraindicationSummary(CamelModel):
 class MedicationWarningTypes(CamelModel):
     medication_id: int
     warning_types: list[DrawerWarningType]
+    unchecked_checks: list[DrawerWarningType] = Field(
+        description="이 약에서 모두 확인하지는 못한 항목. 약 상세(DRW-02)에서 쓴다"
+    )
 
 
 class UncheckedMedication(CamelModel):
@@ -94,6 +97,6 @@ class DrawerWarningsData(CamelModel):
     by_medication: list[MedicationWarningTypes]
     unchecked_items: list[UncheckedMedication]
     unchecked_checks: list[DrawerWarningType] = Field(
-        description="모두 확인하지는 못한 항목. count가 0이어도 문제없다는 뜻이 아니다"
+        description="약별 uncheckedChecks를 모은 것. count가 0이어도 문제없다는 뜻이 아니다"
     )
     notice: str = SAFETY_NOTICE

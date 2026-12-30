@@ -70,6 +70,10 @@ def types_of(data: dict[str, Any]) -> dict[int, list[str]]:
     return {m["medicationId"]: m["warningTypes"] for m in data["byMedication"]}
 
 
+def unchecked_of(data: dict[str, Any]) -> dict[int, list[str]]:
+    return {m["medicationId"]: m["uncheckedChecks"] for m in data["byMedication"]}
+
+
 def test_contraindication_pair_merges_rules_in_request_order(summarize: Any) -> None:
     # 규칙 방향(A → B)과 상관없이 먼저 보낸 약이 A다
     data = summarize(
@@ -211,12 +215,41 @@ def test_unchecked_drugs_do_not_stop_the_rest(
     assert list(types_of(data)) == [1, 2, 3, 4, 5, 6, 7]
     # 확인하지 못한 약은 uncheckedItems로 이미 알린다
     assert data["uncheckedChecks"] == ["ALCOHOL"]
+    assert unchecked_of(data) == {i: ["ALCOHOL"] for i in range(1, 8)}
 
 
-def test_partially_linked_drug_marks_contraindication_unchecked(summarize: Any) -> None:
-    data = summarize(FakeReader(COLD), [(1, B)])
+def test_partially_linked_drug_marks_checks_unchecked(summarize: Any) -> None:
+    # 전체에는 하나라도 있으면 넣고, 약별로는 그 약에만 넣는다
+    data = summarize(FakeReader(ITRA_ITEM, COLD), [(1, A), (2, B)])
+    every = ["DUPLICATE_INGREDIENT", "ALCOHOL", "CONTRAINDICATION"]
     assert data["uncheckedItems"] == []
+    assert data["uncheckedChecks"] == every
+    assert unchecked_of(data) == {1: ["ALCOHOL"], 2: every}
+
+
+def test_same_name_with_unlinked_code_marks_duplicate_unchecked(summarize: Any) -> None:
+    # 트라젠타정 + 트라케이듀오정: 둘 다 리나글립틴이지만 한쪽 M코드만 DUR과 이어진다
+    linagliptin = DurIngredient("D000117", "리나글립틴", None)
+    metformin = DurIngredient("D000718", "메트포르민", None)
+    single = item(A, ingredient("M252996", "리나글립틴", linagliptin))
+    combined = item(
+        B,
+        ingredient("M244179", "메트포르민염산염", metformin),
+        ingredient("M268745", "리나글립틴"),
+    )
+    data = summarize(FakeReader(single, combined), [(1, A), (2, B)])
+    assert data["duplicateIngredient"]["count"] == 0
+    assert "DUPLICATE_INGREDIENT" in data["uncheckedChecks"]
+
+
+def test_single_drug_has_no_duplicate_to_check(summarize: Any) -> None:
+    data = summarize(FakeReader(COLD), [(1, B)])
     assert data["uncheckedChecks"] == ["ALCOHOL", "CONTRAINDICATION"]
+
+
+def test_fully_linked_drugs_leave_only_alcohol_unchecked(summarize: Any) -> None:
+    data = summarize(FakeReader(ITRA_ITEM, SIMVA_ITEM), [(1, A), (2, B)])
+    assert data["uncheckedChecks"] == ["ALCOHOL"]
 
 
 def test_log_has_only_counts(summarize: Any, caplog: pytest.LogCaptureFixture) -> None:

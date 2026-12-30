@@ -66,13 +66,21 @@ class DrawerWarningsService:
         # 확인하지 못한 약이라도 찾은 경고는 SAF-01처럼 보여준다
         groups = find_duplicate_groups(medications, items)
         pairs = await self._find_pairs(medications, graph.contraindications, items)
+        unchecked_by_seq = {
+            seq: find_unchecked_checks(
+                None if seq in unchecked else items[seq], len(medications)
+            )
+            for seq in item_seqs
+        }
         data = DrawerWarningsData(
             duplicate_ingredient=DuplicateIngredientSummary(
                 count=len(groups), groups=groups
             ),
             alcohol_caution=AlcoholCautionSummary(count=0, medications=[]),
             contraindication=ContraindicationSummary(count=len(pairs), pairs=pairs),
-            by_medication=to_warning_types(medications, groups, pairs),
+            by_medication=to_warning_types(
+                medications, groups, pairs, unchecked_by_seq
+            ),
             unchecked_items=[
                 UncheckedMedication(
                     medication_id=m.medication_id,
@@ -82,10 +90,11 @@ class DrawerWarningsService:
                 for m in medications
                 if m.item_seq in unchecked
             ],
-            unchecked_checks=find_unchecked_checks(
-                medications,
-                [item for seq, item in items.items() if seq not in unchecked],
-            ),
+            unchecked_checks=[
+                t
+                for t in DrawerWarningType
+                if any(t in checks for checks in unchecked_by_seq.values())
+            ],
         )
         # 품목기준코드와 경고 종류는 남기지 않고 개수만 남긴다 (코드 컨벤션 8번)
         logger.info(
@@ -202,6 +211,7 @@ def to_warning_types(
     medications: list[DrawerMedication],
     groups: list[DuplicateGroup],
     pairs: list[ContraindicationPair],
+    unchecked_by_seq: dict[str, list[DrawerWarningType]],
 ) -> list[MedicationWarningTypes]:
     ids = {
         DrawerWarningType.DUPLICATE_INGREDIENT: {
@@ -217,18 +227,23 @@ def to_warning_types(
             warning_types=[
                 t for t in DrawerWarningType if m.medication_id in ids.get(t, ())
             ],
+            unchecked_checks=unchecked_by_seq[m.item_seq],
         )
         for m in medications
     ]
 
 
 def find_unchecked_checks(
-    medications: list[DrawerMedication], checked_items: list[SafetyItem]
+    item: SafetyItem | None, medication_count: int
 ) -> list[DrawerWarningType]:
-    """모두 확인하지는 못한 항목. 확인하지 못한 약 자체는 uncheckedItems로 알리므로 여기서 보지 않는다."""
-    if not medications:
-        return []
-    unchecked = [DrawerWarningType.ALCOHOL]
-    if any(item.unlinked_names for item in checked_items):
-        unchecked.append(DrawerWarningType.CONTRAINDICATION)
-    return unchecked
+    """약 하나에서 모두 확인하지는 못한 항목.
+
+    None은 uncheckedItems에 든 약이다. 성분을 확인하지 못한 것은 거기서 알리므로 넣지 않는다.
+    """
+    unchecked = {DrawerWarningType.ALCOHOL}
+    if item is not None and item.unlinked_names:
+        unchecked.add(DrawerWarningType.CONTRAINDICATION)
+        # 같은 성분이라도 한쪽 M코드가 DUR과 이어지지 않으면 겹침을 찾지 못한다 (리나글립틴 등)
+        if medication_count > 1:
+            unchecked.add(DrawerWarningType.DUPLICATE_INGREDIENT)
+    return [t for t in DrawerWarningType if t in unchecked]
