@@ -64,6 +64,11 @@ class SubQuestion:
     checks: tuple[str, ...] = ()  # SAF-01 checks
     # text로 근거를 찾지 못하면 하나씩 다시 찾을 검색어 (증상 문의의 허가 효능 용어)
     fallback_texts: tuple[str, ...] = ()
+    # 증상 문의만 채운다. 효능에 이 용어가 적힌 약을 성분 구성마다 하나씩 찾는다.
+    # 질문 분해(LLM)가 만든 질문은 비어 있어 일반 검색으로 찾는다
+    efficacy_terms: tuple[str, ...] = ()
+    # efficacy_terms로 찾을 때 뺄 약 (처방약으로 등록한 약)
+    exclude_item_seqs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

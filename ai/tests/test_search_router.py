@@ -43,8 +43,15 @@ class FakeHybridSearcher:
         self.calls: list[dict[str, Any]] = []
 
     async def search(
-        self, text: str, filters: SearchFilters, top_k: int, search_type: SearchType
+        self,
+        text: str,
+        filters: SearchFilters,
+        top_k: int,
+        search_type: SearchType,
+        *,
+        combination_filter: object = None,
     ) -> HybridSearchResult:
+        assert combination_filter is None  # API로는 켤 수 없다
         self.calls.append(
             {
                 "text": text,
