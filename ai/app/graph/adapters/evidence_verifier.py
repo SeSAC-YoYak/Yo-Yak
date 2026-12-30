@@ -16,6 +16,7 @@ import logging
 from pydantic import BaseModel
 
 from app.clients.openai_client import parse_structured
+from app.core.config import get_settings
 from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters.base import VerifyResult
 from app.graph.adapters.llm import load_prompt
@@ -27,9 +28,8 @@ logger = logging.getLogger(__name__)
 # [임시] 문장 하나 판단 제한 시간. 12/27 실측(gpt-4o-mini, 근거 8개) 중간 2.1초·최대 4.2초.
 # 상담 전체 10초(NFR-007) 안에 들어가는지 김규리 님과 측정 후 조정
 VERIFY_TIMEOUT_SECONDS = 5.0
-# 비교 실험(docs/experiments/grd02-evidence-verifier-compare.md)을 이 모델로 했다.
-# OPENAI_MODEL(상담용 gpt-6-luna)은 temperature를 받지 않아 매번 실패하므로 따로 고정한다 (가드레일과 같음)
-VERIFY_MODEL = "gpt-4o-mini"
+# 판정 모델·temperature는 OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE에서 읽는다 (가드레일과 같은 값).
+# 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를 받지 않아 매번 실패하므로 쓰지 않는다
 
 
 class SentenceVerdict(BaseModel):
@@ -67,14 +67,15 @@ def _substring_verdict(
 async def _judge_one(
     sentence: str, evidence: list[Evidence], context: str
 ) -> tuple[bool, tuple[str, ...]]:
+    settings = get_settings()
     verdict = await parse_structured(
         instructions=load_prompt("verify_evidence"),
         schema=SentenceVerdict,
         user_input=f"[답변 문장]\n{sentence}",
         context=context,
-        model=VERIFY_MODEL,
+        model=settings.openai_judge_model,
         timeout=VERIFY_TIMEOUT_SECONDS,
-        temperature=0,
+        temperature=settings.openai_judge_temperature,
     )
     valid_ids = {e.evidence_id for e in evidence}
     # 없는 근거 ID만 댄 문장은 근거 없음으로 본다

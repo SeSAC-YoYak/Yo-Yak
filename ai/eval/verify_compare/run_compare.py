@@ -11,7 +11,7 @@
 - 유형별 정답률, 호출 1건 시간, 토큰 수
 OpenAI는 app/clients 공통 모듈로 부른다. 토큰 수를 세려고 이 실험에서만 공통 모듈의 응답을 엿본다.
 
-실행: ai 폴더에서 `python -m eval.verify_compare.run_compare [test|holdout]` (모델은 상담과 같은 VERIFY_MODEL)
+실행: ai 폴더에서 `python -m eval.verify_compare.run_compare [test|holdout]` (모델은 상담과 같은 OPENAI_JUDGE_MODEL)
 - test: 프롬프트를 고칠 때 본 문제 (test_set.csv + evidence.csv)
 - holdout: 프롬프트를 고친 뒤 처음 푼 문제 (holdout_set.csv + holdout_evidence.csv). 이 점수가 진짜 실력이다
 결과: results/predictions_{세트}_{모델}.csv (문제별), results/metrics_{세트}_{모델}.json (점수)
@@ -28,10 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from app.clients import openai_client
-from app.core.exceptions import DependencyUnavailableError
 
 # 실패를 ERROR로 세려고 글자 비교 대신하기 전의 _judge_one을 직접 부른다
-from app.graph.adapters.evidence_verifier import VERIFY_MODEL, _context, _judge_one
+from app.core.config import get_settings
+from app.core.exceptions import DependencyUnavailableError
+from app.graph.adapters.evidence_verifier import _context, _judge_one
 from app.graph.state import Evidence
 from app.schemas.chat import Source
 
@@ -142,7 +143,7 @@ SETS = {
 async def main() -> None:
     set_name = sys.argv[1] if len(sys.argv) > 1 else "test"
     set_file, evidence_file = SETS[set_name]
-    model = VERIFY_MODEL
+    model = get_settings().openai_judge_model
     # 실제 상담처럼 약 설명서·확인 결과 근거에는 출처(약 이름)를 붙이고, 내 기록(REC·DOSE)에는 붙이지 않는다
     evidence = {
         r["evidence_id"]: Evidence(
