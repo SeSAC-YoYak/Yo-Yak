@@ -4,13 +4,13 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Card from "@/components/common/Card";
-import Note from "@/components/common/Note";
+import Icon from "@/components/common/Icon";
 import ProgressBar from "@/components/common/ProgressBar";
 import ScreenBody from "@/components/common/ScreenBody";
 import ScreenHeader from "@/components/common/ScreenHeader";
 import { AccessDeniedState, ErrorState, LoadingState } from "@/components/common/ScreenState";
 import Tag from "@/components/common/Tag";
-import CheckNote from "@/components/meds/CheckNote";
+import DetailCheckNote from "@/components/drawer/DetailCheckNote";
 import SourceTags from "@/components/meds/SourceTags";
 import { getMedicationDetail } from "@/lib/api/drawerApi";
 import {
@@ -31,7 +31,10 @@ export default function MedicationDetailPage() {
 }
 
 const TITLE = "약 정보";
-const NO_INFO = "확인된 정보가 없어요";
+// 효능·알아둘 점·음주 주의·함께 먹는 약에 정보가 없을 때 (코드 컨벤션 7번). 체크 표시를 쓰지 않아 '괜찮다'로 읽히지 않게 한다
+const NO_INFO_SENTENCE = "확인된 정보가 없어요.";
+// 음주 주의를 아직 확인하지 못했을 때 (alcoholCaution null, 12/30 SAF-02 협의)
+const ALCOHOL_UNCHECKED = "확인하지 못했어요. 음주 전 의사 또는 약사에게 확인해 주세요.";
 
 // SAF-02 warningType → 함께 먹는 약 결과 표시
 const WITH_OTHER_LABELS = {
@@ -103,7 +106,8 @@ function MedicationDetail() {
     detail.isRegisteredByGuardian ? "보호자가 대신 등록" : null,
     CHANNEL_LABELS[detail.registrationChannel],
     detail.dispensedDate ? `${formatYmdDot(detail.dispensedDate)} 조제` : null,
-    detail.totalDays ? `${detail.totalDays}일분` : null,
+    // totalDays는 약봉투 일수가 아니라 등록한 복용 기간이다 (DRW-02)
+    detail.totalDays ? `${detail.totalDays}일 동안` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -154,25 +158,29 @@ function MedicationDetail() {
         />
 
         {detail.alcoholCaution?.hasCaution ? (
-          <CheckNote
+          <DetailCheckNote
             tone="orange"
             title="음주 주의"
             footer={<SourceTags sources={[detail.alcoholCaution.sourceName]} />}
           >
             {detail.alcoholCaution.sentence}
-          </CheckNote>
+          </DetailCheckNote>
         ) : (
-          <CheckNote tone="green" title="음주 주의">
-            {NO_INFO}
-          </CheckNote>
+          // null: 확인하지 못함 / hasCaution false: 확인했지만 주의 문장 없음
+          <DetailCheckNote tone="gray" title="음주 주의">
+            {detail.alcoholCaution ? NO_INFO_SENTENCE : ALCOHOL_UNCHECKED}
+          </DetailCheckNote>
         )}
 
         <WithOtherMedications items={detail.withOtherMedications} />
 
-        <Note tone="gray" icon="info">
-          약봉투 사진은 저장하지 않아서 보여드리지 않아요. 정보는 참고용이에요. 궁금한 점은 약사에게
-          확인해 주세요.
-        </Note>
+        <p className="m-0 flex items-start gap-2 text-[15px] leading-normal text-sub">
+          <Icon name="info" className="mt-0.5" />
+          <span>
+            약봉투 사진은 저장하지 않아서 보여드리지 않아요. 정보는 참고용이에요. 궁금한 점은
+            약사에게 확인해 주세요.
+          </span>
+        </p>
       </ScreenBody>
     </>
   );
@@ -182,7 +190,7 @@ function InfoCard({ title, text, sourceName }) {
   return (
     <Card>
       <h2 className="m-0 text-[15px] font-bold text-ink2">{title}</h2>
-      <p className="m-0 leading-relaxed">{text || NO_INFO}</p>
+      <p className="m-0 leading-relaxed">{text || NO_INFO_SENTENCE}</p>
       {text && <SourceTags sources={[sourceName]} />}
     </Card>
   );
@@ -192,28 +200,28 @@ function InfoCard({ title, text, sourceName }) {
 function WithOtherMedications({ items }) {
   if (items === null || items === undefined) {
     return (
-      <CheckNote tone="gray" title="함께 먹는 약">
+      <DetailCheckNote tone="gray" title="함께 먹는 약">
         지금은 확인하지 못했어요. 잠시 후 다시 시도해 주세요.
-      </CheckNote>
+      </DetailCheckNote>
     );
   }
   if (!items.length) {
     return (
-      <CheckNote tone="green" title="함께 먹는 약">
-        {NO_INFO}
-      </CheckNote>
+      <DetailCheckNote tone="gray" title="함께 먹는 약">
+        {NO_INFO_SENTENCE}
+      </DetailCheckNote>
     );
   }
   return items.map((item, index) => {
     const meta = WITH_OTHER_LABELS[item.warningType] ?? { label: "함께 먹는 약", tone: "orange" };
     return (
-      <CheckNote
+      <DetailCheckNote
         key={`${item.warningType}-${item.relatedMedicationId}-${index}`}
         tone={meta.tone}
         title={`${meta.label} · ${item.relatedName}`}
       >
         {item.detail ? `${item.detail} · 약사에게 확인하세요.` : "약사에게 확인하세요."}
-      </CheckNote>
+      </DetailCheckNote>
     );
   });
 }

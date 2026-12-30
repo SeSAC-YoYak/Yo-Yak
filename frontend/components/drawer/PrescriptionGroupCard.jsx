@@ -21,7 +21,8 @@ export default function PrescriptionGroupCard({ prescription }) {
   const ratio = longest ? getElapsedRatio(longest.remainingDays, longest.totalDays) : null;
   const metaText = [
     prescription.dispensedDate ? `${formatYmdShort(prescription.dispensedDate)} 조제` : null,
-    totalDays ? `${totalDays}일분` : null,
+    // totalDays는 약봉투 일수가 아니라 등록한 복용 기간이다 (DRW-01)
+    totalDays ? `${totalDays}일 동안` : null,
   ]
     .filter(Boolean)
     .join(" · ");
