@@ -175,9 +175,18 @@ def test_may_cover(form_name: str | None, item_name: str, expected: bool) -> Non
         ("나잘렌시럽(케토티펜푸마르산염)", DosageForm.ORAL_LIQUID),
         ("시네프린나잘액0.5%(페닐레프린염산염)", DosageForm.SPRAY),
         ("나리스타에스점비액", DosageForm.SPRAY),
+        ("와이에스알파정1마이크로그램(알파칼시돌)", DosageForm.TABLET),
+        ("에스알파플러스정", DosageForm.TABLET),
+        ("알엠에스알기닌액(L-아스파르트산-L-아르기닌수화물)", DosageForm.ORAL_LIQUID),
+        ("리포에스알정(티옥트산)", DosageForm.ER_TABLET),
+        (
+            "가모텍에스알서방정15밀리그램(모사프리드시트르산염수화물)",
+            DosageForm.ER_TABLET,
+        ),
+        ("디트로딘에스알캡슐4밀리그램(톨터로딘-L-타르타르산염)", DosageForm.ER_CAPSULE),
     ],
 )
-def test_nasal_words_inside_brand_names(name: str, form: DosageForm) -> None:
+def test_form_words_inside_brand_names(name: str, form: DosageForm) -> None:
     assert read_form(name) is form
 
 
