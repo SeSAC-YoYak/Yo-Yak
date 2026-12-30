@@ -75,10 +75,10 @@ class SubQuestion:
 class Evidence:
     """답변 근거 하나 = GRD-02 verify_evidence()의 evidence 입력
 
-    evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
+    evidence_id 형식: SRC:{chunkId} / SAF:{warningType}:{itemSeq}:{relatedItemSeq}:{순번} / ALC:{itemSeq}:{순번} / REC:{doseRecordId}
     / LIM:{itemSeq}:{성분코드} (하루 최대 용량) / DOSE:{itemSeq}:{성분코드} (오늘 복용량 계산)
     / ING:{itemSeq} (증상 문의 성분 안내. 그 성분이 든 일반의약품 하나의 효능이 출처)
-    순번은 0부터, SAF는 같은 warningType/itemSeq 경고끼리, ALC는 약 하나의 sentences[] 안에서 매긴다
+    순번은 0부터, SAF는 같은 warningType/itemSeq/relatedItemSeq 경고끼리(상대 약이 없으면 '-'), ALC는 약 하나의 sentences[] 안에서 매긴다
     retrieve_evidence가 ID로 중복을 지우므로, 서로 다른 근거는 ID가 달라야 한다
     """
 

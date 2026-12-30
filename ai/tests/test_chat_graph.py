@@ -316,8 +316,12 @@ async def test_substring_verifier_removes_forbidden_phrase() -> None:
 @pytest.mark.asyncio
 async def test_same_type_warnings_on_one_drug_are_all_kept() -> None:
     # 후보 약 하나가 먹는 약 두 개와 각각 성분이 겹치면 DUPLICATE_INGREDIENT가 2건
-    first = Evidence("SAF:DUPLICATE_INGREDIENT:200000004:0", "성분이 겹쳐요 1", None)
-    second = Evidence("SAF:DUPLICATE_INGREDIENT:200000004:1", "성분이 겹쳐요 2", None)
+    first = Evidence(
+        "SAF:DUPLICATE_INGREDIENT:200000004:200000001:0", "성분이 겹쳐요 1", None
+    )
+    second = Evidence(
+        "SAF:DUPLICATE_INGREDIENT:200000004:200000002:0", "성분이 겹쳐요 2", None
+    )
     checker = FakeSafetyChecker(SafetyCheckOutcome(evidence=(first, second)))
     state: ChatState = {
         "request": make_request(Topic.COMBINATION, "이 약 같이 먹어도 돼?"),
