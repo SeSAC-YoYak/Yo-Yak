@@ -17,7 +17,7 @@
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
 | DrugFinder | REG-10 DrugSearchService | 유지수 | 12/22 adapters/drug_search.py |
 | DosageLimitFinder | DRG-02 /ai/v1/drugs/{itemSeq}/dosage-limits | 한수민 | DRG-02 구현 이후 |
-| IngredientFinder | DRG-01 /ai/v1/drugs/{itemSeq} ingredients | 한수민 | DRG-01 구현 이후 |
+| IngredientFinder | DRG-01 DrugInfoService | 한수민 | 12/30 adapters/ingredient_lookup.py (연결됨) |
 | DocumentSearcher | SRC-01 /ai/v1/search | 한수민 | 12/23 adapters/document_search.py |
 """
 
@@ -110,7 +110,7 @@ class IngredientAmount:
     itemNameAmount는 기준을 알 수 없어 합산에 쓰지 않으므로 받지 않는다.
     """
 
-    # mtralCode. 여러 약의 같은 성분은 이 코드로 묶는다 (DRG-01, D코드가 생기면 D코드)
+    # mtralCode(M코드). 같은 성분도 약마다 다를 수 있어 이 값만으로 묶지 않는다
     ingredient_code: str
     ingredient_name: str  # DUR 규칙(ingredientDailyMax)과는 이 이름으로 맞춘다
     # 유효성분 기준. 염이 아닌 성분(성분명 = DUR 성분명)은 saltAmount와 같은 값
@@ -119,6 +119,9 @@ class IngredientAmount:
     unit: str | None  # 두 값의 공통 단위. 환산할 수 있으면 mg
     per_amount: float | None  # 함량의 기준 분량 (1정 → 1, 100mL 중 → 100)
     per_unit: str | None  # 정 / 캡슐 / 포 / mL / g / 회. 복용량 단위와 같은 말
+    # durCodes(D코드) 전부. 연결이 없으면 빈 값.
+    # 하나라도 겹치거나 ingredient_code가 같으면 같은 성분이다 (DRG-01 12/29)
+    dur_codes: tuple[str, ...] = ()
 
 
 class MaxBasis(str, Enum):
