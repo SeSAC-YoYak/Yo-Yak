@@ -6,6 +6,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,6 +18,23 @@ public interface DoseRecordRepository extends JpaRepository<DoseRecord, Long> {
     List<DoseRecord> findAllByMedicationId(Long medicationId);
 
     boolean existsByDoseSlotIdAndMedicationId(Long doseSlotId, Long medicationId);
+
+    // DOS-01 기록을 읽기 전에 주인과 회차만 확인한다. 회차를 잠근 뒤에 기록을 읽어야 최신 상태가 보인다
+    @Query("""
+        select r.deviceUser.id as deviceUserId, s.id as doseSlotId
+        from DoseRecord r
+        left join r.doseSlot s
+        where r.id = :id
+        """)
+    Optional<DoseRecordKey> findKeyById(@Param("id") Long id);
+
+    interface DoseRecordKey {
+        Long getDeviceUserId();
+
+        // 회차 없는 기록('필요할 때만' 약)은 null
+        Long getDoseSlotId();
+    }
+
 
     // 회차의 알림 대상 기록. 약을 같이 읽어 와서(join fetch) 약마다 따로 조회하지 않는다
     @Query("""
