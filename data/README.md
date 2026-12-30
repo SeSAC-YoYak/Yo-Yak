@@ -267,12 +267,13 @@ python load_graph.py                         # 끝나면 노드·관계 수를 �
 허가 상태가 '정상'인 일반의약품의 용법 글을 나이별 1회량·하루 횟수·하루 최대로 나눠 `drug_dosage_limit`에 넣는다 (#88). DRG-02가 이 값을 쓴다. **의약품 데이터 적재를 먼저** 해야 한다.
 
 ```bash
-# 0) 12/24 전에 만든 DB는 근거 값 EASY_DOC을 한 번 추가한다 (새로 만드는 DB는 schema.sql에 들어 있음)
+# 0) 12/30 전에 만든 DB는 근거 값 EASY_CALCULATED를 한 번 추가한다 (#140, 새로 만드는 DB는 schema.sql에 들어 있음)
+#    이 값을 모르는 AI 서버는 DRG-02 응답을 만들지 못하므로 AI 서버 코드를 먼저 받은 뒤 적재한다
 psql -d yoyak <<'SQL'
 BEGIN;
 ALTER TABLE drug_dosage_limit DROP CONSTRAINT drug_dosage_limit_limit_source_check;
 ALTER TABLE drug_dosage_limit ADD CONSTRAINT drug_dosage_limit_limit_source_check
-    CHECK (limit_source IN ('DUR_CAPACITY', 'UD_DOC', 'CALCULATED', 'EASY_DOC'));
+    CHECK (limit_source IN ('DUR_CAPACITY', 'UD_DOC', 'CALCULATED', 'EASY_DOC', 'EASY_CALCULATED'));
 COMMIT;
 SQL
 
@@ -288,7 +289,7 @@ psql -d yoyak -f verify.sql
 - 읽는 방법 (`load/dosage_limit.py`): 글을 앞에서부터 아는 표현으로만 끝까지 읽는다. 모르는 말이 하나라도 있으면 추정하지 않고 그 약을 저장하지 않는다.
 - 허가 용법(`drug.usage_doc`)을 먼저 쓰고, 읽지 못한 약만 e약은요(`drug_easy_info.use_method`)로 채운다. e약은요는 하루 횟수와 나이 숫자가 허가 용법과 모두 같을 때만 쓴다. 신장이 나쁜 환자에 관한 말이 허가 용법에만 있으면 쓰지 않는다.
 - 제품명의 제형과 단위가 다르면 저장하지 않는다 (예: 엘코프캡슐의 e약은요 '1회 1정').
-- `limit_source`: 글에 적힌 하루 최대 `UD_DOC`, 1회 최대량 × 하루 최대 횟수 `CALCULATED`, e약은요에서 읽은 행은 하루 최대를 어떻게 구했든 `EASY_DOC`.
+- `limit_source`: 글에 적힌 하루 최대 `UD_DOC`, 1회 최대량 × 하루 최대 횟수 `CALCULATED`, e약은요에서 읽은 행은 같은 기준으로 `EASY_DOC`(적힌 값)과 `EASY_CALCULATED`(계산한 값)로 나눈다 (#140). 12/30 전 기록의 `EASY_DOC`은 둘을 합친 수다.
 - `DUR_CAPACITY`는 아직 넣지 않는다. DUR 용량주의는 성분량(mg) 기준이라 '하루 몇 정'으로 바꾸려면 1정에 든 성분량이 확실해야 한다.
 - 나이가 '성인'뿐이거나 없으면 `age_from`·`age_to`가 NULL이다. 만 나이로 나타낼 수 없는 1세 미만 구간(3개월 이상~12개월 미만)은 저장하지 않는다.
 - '15~8세'처럼 큰 나이부터 적은 약(5개)은 8~15세로 읽는다. '이상'·'미만'이 붙은 채 거꾸로면 그 약을 저장하지 않는다.
@@ -327,6 +328,7 @@ python extract_dosage.py --evaluate 150          # 규칙으로 읽은 글로 �
 - 성분량(mg)으로 적힌 1회량은 `load_dosage_limit.py`가 약마다 허가정보의 성분·함량으로 정 수를 계산한다. 정은 0.5, mL는 0.1 단위로, 캡슐·포는 1개 단위로 나누어떨어지지 않으면 저장하지 않는다.
 - 12/28: 글 103개(많이 겹치는 100개와 평가용 약봉투의 약 3개) 중 36개를 사람이 원문과 비교해 모두 승인했다. 등록할 수 있는 약이 310개 늘어 3,950개, 5,191행이 됐다 (`CALCULATED` 4,554, `EASY_DOC` 470, `UD_DOC` 167). 정확도 확인 150개는 같음 147, 건너뜀 3, 다름 0 (`gpt-6-luna`). 규칙으로도 읽히는 쉬운 글이라 어려운 글의 정확도는 아니다.
 - 12/30 (#163): 글 100개를 더 뽑아 40개를 사람이 원문과 비교했다. 39개를 승인하고 1개(바이캅정 등 약 3개, 하루 횟수가 없음)를 거절했다. 등록할 수 있는 약이 85개 늘어 4,035개, 5,318행이 됐다 (`CALCULATED` 4,659, `EASY_DOC` 470, `UD_DOC` 189). 승인한 글 중 13개는 g·mg을 포·캡슐 수로 바꿀 수 없어 적재되는 약이 없다.
+- 12/30 (#140): e약은요 470행을 근거별로 나눴다. 약 4,035개, 5,318행과 용법 숫자는 그대로다 (`CALCULATED` 4,659, `EASY_CALCULATED` 410, `UD_DOC` 189, `EASY_DOC` 60).
 - 원문이 1½포를 `11/2포`로 붙여 쓴 글이 있다 (이지고시럽 등 약 4개). LLM이 5.5포로 읽어 1.5포로 고쳤다. 분자가 두 자리인 분수는 `reviewed_dosage.py`가 받지 않으므로 `3/2`처럼 적는다.
 
 - 저장하지 않은 약은 DRG-02에 범위가 없어 등록할 수 없다 (12/9 결정). 바르거나 붙이는 약(거친 분류로 약 2,065개)도 이번에는 등록을 막는다.

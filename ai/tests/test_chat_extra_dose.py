@@ -487,9 +487,10 @@ async def test_product_daily_max_is_used_when_dur_max_is_missing(
 
 
 @pytest.mark.asyncio
-async def test_easy_doc_daily_max_shows_easy_drug_source() -> None:
-    # 허가 용법을 읽지 못해 e약은요에서 읽은 최대 용량은 출처도 e약은요로 보여 준다
-    limit = replace(otc_limit(), limit_source="EASY_DOC")
+@pytest.mark.parametrize("limit_source", ["EASY_DOC", "EASY_CALCULATED"])
+async def test_easy_daily_max_shows_easy_drug_source(limit_source: str) -> None:
+    # 허가 용법을 읽지 못해 e약은요에서 읽거나 계산한 최대 용량은 출처도 e약은요로 보여 준다
+    limit = replace(otc_limit(), limit_source=limit_source)
     today = [dose(9029, 50, "TAKEN", 3)]
 
     state = await run(
