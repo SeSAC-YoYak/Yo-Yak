@@ -1,6 +1,6 @@
 # DRW-01
 
-> 원본: 노션 'DRW-01' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRW-01' 페이지 · 2026-12-11 내보내기 사본, 12/30 SAF-02 협의 내용 반영. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /api/v1/medications
@@ -43,7 +43,8 @@ URL: /api/v1/medications
       "duplicateIngredientCount": 1,
       "alcoholCautionCount": 2,
       "alcoholMedicationNames": ["○○정", "△△정"],
-      "contraindicationCount": 0
+      "contraindicationCount": 0,
+      "uncheckedChecks": ["ALCOHOL"]
     },
     "warningUnavailable": false,
     "prescriptions": [
@@ -78,12 +79,29 @@ URL: /api/v1/medications
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | counts | Object | Y | 탭별 개수 |
-| warningSummary | Object | N | SAF-02 결과 요약. AI 서버 실패 시 null |
+| warningSummary | Object | N | SAF-02 결과 요약. AI 서버 실패 시 null (warningUnavailable true) |
+| warningSummary.uncheckedChecks | String[] | Y | 끝내지 못한 검사. SAF-02 응답 전체 `uncheckedChecks` 값 그대로. `ALCOHOL` / `CONTRAINDICATION` / `DUPLICATE_INGREDIENT` |
 | warningUnavailable | Boolean | Y | true면 경고 요약 자리에 "잠시 후 다시 시도해 주세요" (목록은 그대로 표시) |
 | 카드.remainingDays | Integer | N | D-n. CONTINUOUS·AS_NEEDED는 null |
 | 카드.isAsNeeded | Boolean | Y | true면 카드에 [먹었어요] → DOS-02 |
 | 카드.isRegisteredByGuardian | Boolean | Y | true면 작은 '보호자 등록' 표시 |
 | 카드.warningTypes | String[] | Y | SAF-02 `byMedication` 값 |
+
+### 경고 요약 표시 기준 (12/30 SAF-02 협의)
+
+- 모르는 것은 0건으로 보여주지 않고 "확인하지 못했어요"로 보여준다.
+- 같은 성분·음주 주의·병용금기 각각에 아래 기준을 적용한다.
+
+| 건수 | uncheckedChecks에 해당 검사 | 화면 |
+| --- | --- | --- |
+| 0 | 없음 | 확인된 경고 없음 |
+| 0 | 있음 | "확인하지 못했어요" |
+| 1 이상 | 없음 | 확인된 경고 표시 |
+| 1 이상 | 있음 | 확인된 경고 + 일부 약은 확인하지 못했다는 안내 |
+| AI 서버 실패 | - | `warningSummary: null`, `warningUnavailable: true` → "잠시 후 다시 시도해 주세요" |
+
+- 음주 데이터를 적재하기 전에는 약이 있으면 `uncheckedChecks`에 항상 `ALCOHOL`이 들어간다. 그래서 그동안 음주 주의는 "확인하지 못했어요"로 보인다.
+- 확인하지 못한 약의 이름을 응답에 담는 칸(`uncheckedItems`)은 협의 중이다.
 
 ### Status Code · 예외 상황
 

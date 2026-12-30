@@ -1,6 +1,6 @@
 # DRW-02
 
-> 원본: 노션 'DRW-02' 페이지 · 2026-12-11 내보내기 사본. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
+> 원본: 노션 'DRW-02' 페이지 · 2026-12-11 내보내기 사본, 12/30 SAF-02 협의 내용 반영. 고칠 때는 노션을 먼저 고치고 이 파일을 다시 옮긴다.
 
 Method: GET
 URL: /api/v1/medications/{medicationId}
@@ -72,13 +72,27 @@ URL: /api/v1/medications/{medicationId}
 | 필드 | 타입 | 필수 | 설명 |
 | --- | --- | --- | --- |
 | info | Object | N | DRG-01 문서. 일반의약품은 e약은요, 처방약은 허가정보. 없으면 "확인된 정보가 없어요" |
-| alcoholCaution | Object | Y | 음주 주의. 문장이 없으면 hasCaution false |
-| withOtherMedications[] | Object[] | Y | 함께 먹는 약 확인 결과 (SAF-02). 없으면 빈 배열 → "함께 먹는 약과 확인된 문제가 없어요"가 아니라 "확인된 정보가 없어요" |
+| alcoholCaution | Object | N | 음주 주의. 판단 기준은 아래 '음주 주의 판단 기준'. 확인하지 못했거나 AI 서버 실패 시 null |
+| withOtherMedications[] | Object[] | N | 함께 먹는 약 확인 결과 (SAF-02). 빈 배열 → "확인된 정보가 없어요." ("함께 먹는 약과 확인된 문제가 없어요"로 쓰지 않음). AI 서버 실패 시 null → "지금은 확인하지 못했어요. 잠시 후 다시 시도해 주세요." |
+
+### 음주 주의 판단 기준 (12/30 SAF-02 협의)
+
+- 기준은 SAF-02 `byMedication[]` 중 이 약의 값이다.
+
+| SAF-02 이 약의 값 | alcoholCaution | 화면 문구 |
+| --- | --- | --- |
+| `warningTypes`에 `ALCOHOL` | `{ hasCaution: true, sentence, sourceName }` | 주의 문장 + 출처 |
+| `warningTypes`에 없고 약별 `uncheckedChecks`에 `ALCOHOL` | `null` | "확인하지 못했어요. 음주 전 의사 또는 약사에게 확인해 주세요." |
+| 둘 다 없음 | `{ hasCaution: false, sentence: null, sourceName: null }` | "확인된 정보가 없어요." |
+
+- `hasCaution: false`는 "마셔도 돼요"가 아니라 "확인된 정보가 없어요"로 보여준다.
+- 음주 데이터를 적재하기 전에는 모든 약이 `null`이다.
+- 함께 먹는 약을 확인하지 못한 경우는 SAF-02 응답 전체 `uncheckedChecks`의 `CONTRAINDICATION`·`DUPLICATE_INGREDIENT`로 판단한다. 이것을 응답에 어떤 칸으로 담을지는 협의 중이다.
 
 ### Status Code · 예외 상황
 
 | 상태 코드 | 상황 | errorCode | 안내 문구 |
 | --- | --- | --- | --- |
-| 200 OK | 조회 성공 (AI 서버 실패 시 info·withOtherMedications만 null) | - | - |
+| 200 OK | 조회 성공 (AI 서버 실패 시 info·alcoholCaution·withOtherMedications만 null) | - | - |
 | 403 Forbidden | 다른 사용자의 약 | FORBIDDEN | 접근 권한이 없습니다. |
 | 404 Not Found | 없는 약 | MEDICATION_NOT_FOUND | 약 정보를 찾을 수 없습니다. |
