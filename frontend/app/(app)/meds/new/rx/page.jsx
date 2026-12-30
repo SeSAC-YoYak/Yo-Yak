@@ -160,6 +160,8 @@ function RxUpload() {
       return;
     }
     setCroppedCanvas(cropImageToCanvas(image, cropRect));
+    // 앞에서 잘못 고른 파일의 안내가 정상 사진의 미리보기에 남지 않게 지운다
+    setFileError(null);
     setHasPainted(false);
     setIsPainting(false);
     setMaskResetKey((key) => key + 1);
@@ -277,6 +279,11 @@ function RxUpload() {
                 <TextButton onClick={handlePickClick}>사진 바꾸기</TextButton>
               </Card>
             )}
+            {fileError && (
+              <Note tone="red" icon="warn" title={fileError.title}>
+                {fileError.detail}
+              </Note>
+            )}
             <CropExample />
           </ScreenBody>
           <ScreenFooter>
@@ -297,7 +304,8 @@ function RxUpload() {
               보이지 않나요?
             </h1>
             <p className="m-0 text-sub">
-              보이면 [다시 자르기]를 누르거나, 손가락으로 칠해서 가려 주세요. 이 사진만 보내요.
+              보이면 [다시 자르기]를 누르거나, 손가락으로 칠해서 가려 주세요. 가리기 어려우면 다른
+              사진을 골라 주세요. 이 사진만 보내요.
             </p>
             <RxMasker
               sourceCanvas={croppedCanvas}
@@ -334,6 +342,21 @@ function RxUpload() {
               <TextButton className="self-start px-0" onClick={handleClearMask}>
                 칠한 것 모두 지우기
               </TextButton>
+            )}
+            {/* 개인정보가 약 표 가운데에 있어 자르거나 칠하기 어려울 때 (12/28 결정: 다시 자르기·가리기·다시 찍기 안내) */}
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              disabled={readMutation.isPending}
+              onClick={handlePickClick}
+            >
+              다른 사진 고르기
+            </Button>
+            {fileError && (
+              <Note tone="red" icon="warn" title={fileError.title}>
+                {fileError.detail}
+              </Note>
             )}
             <Note tone="green" icon="shield">
               사진은 저장하지 않고 약 정보만 읽어요. 원본 사진은 올리지 않아요.
