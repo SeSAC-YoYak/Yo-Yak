@@ -259,6 +259,26 @@ def test_mix_condition_matches_anhydrous_caffeine(
     assert data["hasWarning"] is has_caffeine
 
 
+def test_mix_condition_is_not_met_by_ingredient_of_other_drug(check: Any) -> None:
+    # 에르고타민 단일제 ↔ 카페인무수물이 든 약. 조건 성분은 규칙이 가리키는 약에 있어야 한다
+    caffeine = ingredient("M2", "나", DurIngredient("D000852", "카페인", None))
+    single = item(
+        A, ingredient("M1", "가", DurIngredient("D000747", "에르고타민", None))
+    )
+    partner = item(
+        B,
+        ingredient("M3", "다", DurIngredient("D000373", "클래리트로마이신", None)),
+        caffeine,
+    )
+    data = check(
+        FakeReader(single, partner),
+        [B],
+        [A],
+        ItemContraindicationResult((rule(A, B, self_mix=("D001266",)),)),
+    )
+    assert data["hasWarning"] is False
+
+
 def test_rules_of_same_pair_are_merged_and_remark_is_shown(check: Any) -> None:
     remarks = (
         RuleRemark("D000762", "D000027", "횡문근융해증", "48시간 이내 병용금기"),
