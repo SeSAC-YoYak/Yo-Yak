@@ -38,6 +38,7 @@ from app.schemas.safety_check import (
     WarningEvidence,
     WarningType,
 )
+from app.services.dur_mix import to_linked_codes
 from app.services.personal_caution import (
     DUR_SOURCE,
     find_cautions,
@@ -328,9 +329,12 @@ def is_mix_satisfied(found: ItemContraindication, items: dict[str, SafetyItem]) 
     if found.item_seq not in items or found.related_item_seq not in items:
         return False
     rule = found.rule
-    return set(rule.self_mix) <= items[found.item_seq].dur_ingredients.keys() and set(
-        rule.partner_mix
-    ) <= (items[found.related_item_seq].dur_ingredients.keys())
+    codes = items[found.item_seq].dur_ingredients.keys()
+    partner_codes = items[found.related_item_seq].dur_ingredients.keys()
+    return (
+        to_linked_codes(rule.self_mix) <= codes
+        and to_linked_codes(rule.partner_mix) <= partner_codes
+    )
 
 
 def to_contraindication(

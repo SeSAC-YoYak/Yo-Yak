@@ -235,6 +235,30 @@ def test_mix_condition_needs_every_ingredient(
     assert len(data["results"][0]["warnings"]) == expected
 
 
+@pytest.mark.parametrize("is_reversed", [False, True])
+@pytest.mark.parametrize("has_caffeine", [True, False])
+def test_mix_condition_matches_anhydrous_caffeine(
+    check: Any, is_reversed: bool, has_caffeine: bool
+) -> None:
+    # 크래밍정(에르고타민·카페인무수물) ↔ 클래리트로마이신. 규칙 조건의 카페인무수물은 D001266,
+    # 약의 카페인무수물은 카페인(D000852)으로 이어진다. 규칙은 어느 방향으로든 적혀 있다
+    ergotamine = ingredient("M1", "가", DurIngredient("D000747", "에르고타민", None))
+    caffeine = ingredient("M2", "나", DurIngredient("D000852", "카페인", None))
+    cramming = item(A, ergotamine, *([caffeine] if has_caffeine else []))
+    clarithromycin = item(
+        B, ingredient("M3", "다", DurIngredient("D000373", "클래리트로마이신", None))
+    )
+    mix = ("D001266",)
+    found = rule(B, A, partner_mix=mix) if is_reversed else rule(A, B, self_mix=mix)
+    data = check(
+        FakeReader(cramming, clarithromycin),
+        [B],
+        [A],
+        ItemContraindicationResult((found,)),
+    )
+    assert data["hasWarning"] is has_caffeine
+
+
 def test_rules_of_same_pair_are_merged_and_remark_is_shown(check: Any) -> None:
     remarks = (
         RuleRemark("D000762", "D000027", "횡문근융해증", "48시간 이내 병용금기"),

@@ -17,6 +17,7 @@ from app.services.dosage_form import (
     read_form,
 )
 from app.services.drug_strength import Strength
+from app.services.dur_mix import to_linked_codes
 from app.services.ingredient_amount import compact, convert
 
 DUR_CAPACITY_SOURCE = "식약처 DUR 성분정보(용량주의)"
@@ -102,7 +103,7 @@ def _covers(codes: set[str], ingredients: Sequence[IngredientRow]) -> bool:
 
 def _applies(rule: CapacityRule, ingredients: Sequence[IngredientRow]) -> bool:
     if rule.is_mix:
-        codes = {rule.ingredient_code, *rule.mix_codes}
+        codes = {rule.ingredient_code} | to_linked_codes(rule.mix_codes)
         # 원문의 성분이 코드보다 많으면 다른 복합제의 규칙이다 (레보도파·카르비도파 코드에 엔타카폰까지 3성분)
         if len(parse_max_qty(rule.max_daily_qty)) > len(codes):
             return False

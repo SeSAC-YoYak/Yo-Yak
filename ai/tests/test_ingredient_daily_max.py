@@ -197,6 +197,23 @@ def test_single_rule_applies_to_combination_only_when_remark_says_so() -> None:
     assert found == [("아세트아미노펜", 4000, "ACTIVE")]
 
 
+def test_combination_rule_matches_anhydrous_caffeine() -> None:
+    # 디멘정. 규칙의 카페인무수물은 D001266, 약의 카페인무수물은 카페인(D000852)으로 이어진다
+    dimenhydrinate = ingredient("디멘히드리네이트", "디멘히드리네이트", "D001262")
+    caffeine = ingredient("카페인무수물", "카페인", "D000852")
+    mix = rule(
+        "D001262",
+        "디멘히드리네이트 75밀리그램/카페인무수물 90밀리그램",
+        "필름코팅정",
+        mix=("D001266",),
+    )
+    assert values("디멘정", [dimenhydrinate, caffeine], [mix]) == [
+        ("디멘히드리네이트", 75, "ACTIVE"),
+        ("카페인무수물", 90, "SALT"),
+    ]
+    assert values("디멘정", [dimenhydrinate], [mix]) == []
+
+
 def test_bare_number_in_combination_is_not_assigned() -> None:
     a = ingredient("트리프롤리딘염산염", "트리프롤리딘", "D1")
     b = ingredient("슈도에페드린염산염", "슈도에페드린", "D2")
