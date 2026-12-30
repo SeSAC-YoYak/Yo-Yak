@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypedDict
 
+from app.clients.tool_calling import ToolStep, ToolTurn
 from app.schemas.chat import ActionCard, Card, ChatRequest, Intent, ResponseType, Source
 
 
@@ -105,6 +106,11 @@ class ChatState(TypedDict, total=False):
     # 질문 분해 및 경로 선택, 근거
     sub_questions: list[SubQuestion]
     evidence: list[Evidence]
+    # agent: 이번에 모델이 고른 도구(또는 답변), 지금까지 고른 도구와 결과
+    agent_turn: ToolTurn
+    agent_steps: list[ToolStep]
+    # 답변 끝에 코드가 그대로 붙일 안내 (ToolResult.notices)
+    notices: list[str]
     # 답변 생성
     draft_answer: str
     # 응답 (CHT-06 data). 이 칸이 채워지면 build_response로 끝낸다

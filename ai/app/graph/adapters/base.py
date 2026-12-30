@@ -12,6 +12,7 @@
 | AnswerWriter | 답변 생성 (clients/ 공통 OpenAI 모듈 + prompts/) | 김규리 | 12/15 |
 | Verifier | GRD-02 verifier.verify_evidence() | 김성은 | 5주차 |
 | ActionPlanner | 확인 카드 payload (CHT-04와 맞춤) | 김규리 | 5주차 말로 복용 체크 |
+| AgentModel | 도구 고르기·답변 쓰기 (clients/ 도구 호출 + prompts/chat_agent.md) | 김규리 | 12/30 |
 | QueryPlanner | 질문 분해·경로 선택 (에이전트형 RAG) | 김규리 | 12/15 |
 | IntentClassifier | 의도 분류 (clients/ Structured Outputs + prompts/) | 김규리 | 12/16 |
 | DrugNameExtractor | 질문 속 약 이름 찾기 (clients/ Structured Outputs + prompts/) | 김규리 | 12/21 |
@@ -24,6 +25,8 @@
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
+
+from app.clients.tool_calling import ToolChoice, ToolStep, ToolTurn
 
 # 정의는 core/exceptions.py에 있다. 기존 import 경로를 유지하려고 여기서도 내보낸다.
 from app.core.exceptions import DependencyUnavailableError  # noqa: F401
@@ -260,6 +263,18 @@ class ActionPlanner(Protocol):
     async def plan(
         self, intent: Intent, request: ChatRequest, masked_content: str
     ) -> ActionCard | None: ...
+
+
+class AgentModel(Protocol):
+    """질문과 지금까지의 도구 결과를 보고, 다음 도구를 고르거나 답을 쓴다."""
+
+    async def decide(
+        self,
+        text: str,
+        request: ChatRequest,
+        steps: list[ToolStep],
+        tool_choice: ToolChoice,
+    ) -> ToolTurn: ...
 
 
 class QueryPlanner(Protocol):

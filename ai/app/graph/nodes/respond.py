@@ -46,7 +46,10 @@ def build_response(state: ChatState) -> dict[str, Any]:
     )
     return {
         "intent": intent,
-        "content": _add_visit_notice(state, intent),
+        # 확인하지 못한 약 안내는 모델이나 근거 검증을 거치지 않고 그대로 붙인다 (12/29 확인)
+        "content": " ".join(
+            [_add_visit_notice(state, intent), *state.get("notices", [])]
+        ),
         "sources": state.get("sources", []),
         "cards": state.get("cards", []),
         "action_card": state.get("action_card"),
