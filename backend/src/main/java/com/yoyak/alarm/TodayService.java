@@ -62,7 +62,7 @@ public class TodayService {
 
         // 알림을 끄면 다시 알리지 않으므로 알림 카드도 없다. 체크는 일정에서 한다 (정책정의서 3번, 12/11 결정)
         TodayResponse.ActiveAlarm activeAlarm = deviceUser.isAlarmEnabled()
-            ? findActiveAlarm(doseRecords, today)
+            ? findActiveAlarm(doseRecords, today, now)
             : null;
         List<TodayResponse.PastMissed> pastMissed = toPastMissed(doseRecords, today);
         // 마지막 약이 어제 끝났어도 고칠 기록이나 울리는 알림이 있으면 빈 화면 대신 카드를 보여준다
@@ -141,7 +141,7 @@ public class TodayService {
     }
 
     // 카드는 하나다: 알림 중 → 가장 최근에 시작한 회차가 미복용이면 그것 → 다음 알림
-    private TodayResponse.ActiveAlarm findActiveAlarm(List<DoseRecord> doseRecords, LocalDate today) {
+    private TodayResponse.ActiveAlarm findActiveAlarm(List<DoseRecord> doseRecords, LocalDate today, OffsetDateTime now) {
         Map<DoseSlot, List<DoseRecord>> slots = groupBySlot(doseRecords.stream()
             .filter(TodayService::isAlarmTarget)
             .toList());
@@ -158,7 +158,7 @@ public class TodayService {
             .filter(doseSlot -> doseSlot.getSlotDate().equals(today))
             .toList();
         Optional<DoseSlot> lastStarted = todaySlots.stream()
-            .filter(doseSlot -> doseSlot.getAlarmStep() > 0)
+            .filter(doseSlot -> !doseSlot.getScheduledAt().isAfter(now))
             .reduce((earlier, later) -> later);
         if (lastStarted.isPresent()
             && slotState(lastStarted.get(), slots.get(lastStarted.get())) == TodayResponse.SlotState.MISSED) {
