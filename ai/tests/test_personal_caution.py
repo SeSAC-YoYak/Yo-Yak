@@ -93,6 +93,20 @@ def test_age_boundary(
     assert matches_age(age_rule(value, condition, unit), birth, TODAY) is expected
 
 
+@pytest.mark.parametrize(
+    ("birth", "expected"),
+    [
+        (date(2009, 12, 30), True),  # 만 17세가 된 날
+        (date(2008, 12, 30), True),  # 만 18세가 된 날
+        (date(2007, 12, 31), True),  # 만 19세 하루 전
+        (date(2007, 12, 30), False),  # 만 19세가 된 날
+    ],
+)
+def test_reversed_age_rule_boundary(birth: date, expected: bool) -> None:
+    rule = age_rule(18, "GTE", reason="18세 이하 소아 및 청소년에서 안전성 미확립")
+    assert matches_age(rule, birth, TODAY) is expected
+
+
 def test_reversed_age_rule_follows_its_reason() -> None:
     # 날트렉손·부프로피온: 기준은 '18세 이상'인데 사유는 18세 이하에 대한 것이다
     rule = age_rule(

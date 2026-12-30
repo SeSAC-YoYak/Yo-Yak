@@ -1,6 +1,7 @@
 """DRG-02 ingredientDailyMax: DUR 용량주의 원문(MAX_QTY)을 나누고 이 약에 맞는 규칙만 고른다.
 
-확실히 읽은 값만 maxAmount에 넣는다. 읽지 못했거나 어느 값인지 정할 수 없으면 원문만 주고 null이다.
+확실히 읽은 값만 maxAmount에 넣는다. 읽지 못했으면 원문만 주고 null이다.
+규칙끼리 값이 달라 정할 수 없으면 원문(maxDailyQty)도 null이다.
 """
 
 import re
@@ -17,6 +18,7 @@ from app.services.dosage_form import (
     read_form,
 )
 from app.services.drug_strength import Strength
+from app.services.dur_mix import to_linked_codes
 from app.services.ingredient_amount import compact, convert
 
 DUR_CAPACITY_SOURCE = "식약처 DUR 성분정보(용량주의)"
@@ -83,6 +85,8 @@ class _Candidate:
     rule: CapacityRule
     quantity: MaxQuantity
     basis: MaxBasis
+    # 규칙끼리 값이 달라 정하지 못했다. 한쪽 규칙의 원문이 기준처럼 보이지 않게 원문도 주지 않는다
+    is_conflicting: bool = False
 
     @property
     def is_plain(self) -> bool:
@@ -102,7 +106,7 @@ def _covers(codes: set[str], ingredients: Sequence[IngredientRow]) -> bool:
 
 def _applies(rule: CapacityRule, ingredients: Sequence[IngredientRow]) -> bool:
     if rule.is_mix:
-        codes = {rule.ingredient_code, *rule.mix_codes}
+        codes = {rule.ingredient_code} | to_linked_codes(rule.mix_codes)
         # 원문의 성분이 코드보다 많으면 다른 복합제의 규칙이다 (레보도파·카르비도파 코드에 엔타카폰까지 3성분)
         if len(parse_max_qty(rule.max_daily_qty)) > len(codes):
             return False
@@ -189,7 +193,10 @@ def _choose(candidates: list[_Candidate], own_name: str) -> list[_Candidate]:
     candidates = [c for c in candidates if c.quantity.name == own_name] or candidates
     plain = {c.quantity.amount for c in candidates if c.is_plain}
     if len(plain) > 1:
-        candidates = [c.without_amount() if c.is_plain else c for c in candidates]
+        candidates = [
+            replace(c.without_amount(), is_conflicting=True) if c.is_plain else c
+            for c in candidates
+        ]
     seen = [(c.quantity, c.basis) for c in candidates]
     return [c for i, c in enumerate(candidates) if seen[i] not in seen[:i]]
 
@@ -226,7 +233,9 @@ def _to_item(
     amount = candidate.quantity.amount
     return IngredientDailyMaxItem(
         ingredient_name=ingredient.ingredient_name,
-        max_daily_qty=candidate.rule.max_daily_qty,
+        max_daily_qty=(
+            None if candidate.is_conflicting else candidate.rule.max_daily_qty
+        ),
         max_amount=float(amount.value) if amount else None,
         max_unit=amount.unit if amount else None,
         basis=candidate.basis,
