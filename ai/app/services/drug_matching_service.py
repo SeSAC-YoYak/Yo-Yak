@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+from typing import Literal
 
 import psycopg
 from psycopg_pool import ConnectionPool
@@ -75,6 +76,7 @@ SELECT d.item_seq, d.material_name,
 FROM drug d
 WHERE d.item_seq = ANY(%(item_seqs)s)
 """
+ETC_OTC_SQL = "SELECT etc_otc FROM drug WHERE item_seq = %(item_seq)s"
 NAME_SIMILARITY_SQL = """
 SELECT candidate, similarity(%(name)s, candidate)
 FROM unnest(%(candidates)s::text[]) AS candidate
@@ -316,6 +318,17 @@ class DrugMatchingService:
             counts[NameStatus.NOT_FOUND],
         )
         return matches
+
+    def etc_otc_of(self, item_seq: str) -> Literal["OTC", "ETC"] | None:
+        """대조한 약의 일반·전문 구분 (약 상자 인식 REG-08). 다른 값이면 None."""
+        try:
+            with self._pool.connection() as conn:
+                row = conn.execute(ETC_OTC_SQL, {"item_seq": item_seq}).fetchone()
+        except psycopg.Error as exc:
+            logger.warning("의약품 구분 조회 실패: type=%s", type(exc).__name__)
+            raise DependencyUnavailableError("database") from exc
+        value = row[0] if row else None
+        return value if value in ("OTC", "ETC") else None
 
     def _match(
         self, conn: psycopg.Connection, medication: ExtractedMedication

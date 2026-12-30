@@ -98,8 +98,15 @@ class ImagePolicy:
 
 
 # 약봉투 사진 (REG-01·REG-09, 정책정의서 9번): JPG·PNG, 장당 10MB, 한 번에 1장.
-# 상담 사진(CHT-06) 정책은 확정 전이라 여기 정의하지 않는다.
+# 상담 요청(CHT-06) 전체의 정책(글 칸 등)은 확정 전이라 여기 정의하지 않는다.
 PRESCRIPTION_IMAGE_POLICY = ImagePolicy(
+    max_file_bytes=10 * MIB,
+    max_files=1,
+    max_output_bytes=PROVISIONAL_PRESCRIPTION_MAX_OUTPUT_BYTES,
+)
+
+# 약 상자 사진 (REG-08 입력): JPG·PNG, 10MB 이하, 1장. 다시 저장한 크기 한도는 약봉투와 같은 잠정값
+BOX_IMAGE_POLICY = ImagePolicy(
     max_file_bytes=10 * MIB,
     max_files=1,
     max_output_bytes=PROVISIONAL_PRESCRIPTION_MAX_OUTPUT_BYTES,
