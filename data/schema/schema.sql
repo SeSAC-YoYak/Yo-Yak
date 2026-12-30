@@ -711,7 +711,7 @@ CREATE TABLE drug_dosage_limit (
     daily_max_unit VARCHAR(20),
     limit_source VARCHAR(15) NOT NULL,
     source_text TEXT,
-    CHECK (limit_source IN ('DUR_CAPACITY', 'UD_DOC', 'CALCULATED', 'EASY_DOC')),
+    CHECK (limit_source IN ('DUR_CAPACITY', 'UD_DOC', 'CALCULATED', 'EASY_DOC', 'EASY_CALCULATED')),
     CHECK (dose_max >= dose_min),
     CHECK (freq_max >= freq_min)
 );
@@ -727,7 +727,7 @@ COMMENT ON COLUMN drug_dosage_limit.freq_min IS '하루 최소 횟수';
 COMMENT ON COLUMN drug_dosage_limit.freq_max IS '하루 최대 횟수';
 COMMENT ON COLUMN drug_dosage_limit.daily_max IS '하루 최대 용량';
 COMMENT ON COLUMN drug_dosage_limit.daily_max_unit IS '하루 최대 단위';
-COMMENT ON COLUMN drug_dosage_limit.limit_source IS '근거 - DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC(허가 용법을 읽지 못해 e약은요 사용법에서 읽음)';
+COMMENT ON COLUMN drug_dosage_limit.limit_source IS '근거 - DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC(허가 용법을 읽지 못해 e약은요 사용법에서 읽음. 하루 최대가 글에 적힌 값) / EASY_CALCULATED(e약은요에 하루 최대가 없어 1회 최대량 × 하루 최대 횟수로 계산)';
 COMMENT ON COLUMN drug_dosage_limit.source_text IS '근거 원문';
 CREATE INDEX ix_drug_dosage_limit_item_seq ON drug_dosage_limit (item_seq);
 CREATE INDEX ix_drug_dosage_limit_item ON drug_dosage_limit (item_seq);

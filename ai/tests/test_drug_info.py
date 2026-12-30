@@ -1,6 +1,7 @@
 """DRG-01·DRG-02 서비스와 라우터. DB 대신 가짜 reader를 쓴다."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -206,6 +207,15 @@ def test_applied_follows_age(
     data = get_data(client, f"{URL}/dosage-limits?age={age}")
     assert (data["applied"] and data["applied"]["doseMax"]) == dose_max
     assert data["limits"] == []
+
+
+@pytest.mark.parametrize("source", ["EASY_DOC", "EASY_CALCULATED"])
+def test_easy_limit_sources(
+    client: TestClient, reader: FakeReader, source: str
+) -> None:
+    reader.dosages = [replace(dosage(None, None, "2"), limit_source=source)]
+    data = get_data(client, f"{URL}/dosage-limits?age=30")
+    assert data["applied"]["limitSource"] == source
 
 
 def test_no_dosage_rows(client: TestClient, reader: FakeReader) -> None:

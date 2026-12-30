@@ -3,7 +3,7 @@ import re
 import pytest
 
 from config import ROOT_DIR
-from load_dosage_limit import build_rows, choose_limits, unit_matches_name
+from load_dosage_limit import build_rows, choose_limits, log_summary, unit_matches_name
 
 MASS_ONLY = "성인 : 클로르페니라민말레산염으로서 1회 2~6 mg 1일 2~4회 경구투여한다."
 EASY = "성인은 1회 1~3정(2~6 mg)씩, 1일 2~4회 복용합니다."
@@ -17,7 +17,24 @@ def test_permit_is_used_first() -> None:
 def test_easy_info_fills_mass_only_permit() -> None:
     limit = choose_limits("페니라민정", MASS_ONLY, EASY).limits[0]
     assert (limit.dose_min, limit.dose_max, limit.dose_unit, limit.daily_max) == (1, 3, "정", 12)
-    assert (limit.limit_source, limit.source_text) == ("EASY_DOC", EASY)
+    assert (limit.limit_source, limit.source_text) == ("EASY_CALCULATED", EASY)
+
+
+def test_easy_info_with_written_daily_max() -> None:
+    easy = EASY + " 1일 12정(24 mg)을 초과하지 마십시오."
+    limit = choose_limits("페니라민정", MASS_ONLY, easy).limits[0]
+    assert (limit.daily_max, limit.limit_source) == (12, "EASY_DOC")
+
+
+def test_summary_counts_both_easy_sources(caplog: pytest.LogCaptureFixture) -> None:
+    drugs = [
+        ("1", "가정", "성인 1회 2정, 1일 3회", None, None),
+        ("2", "나정", MASS_ONLY, EASY, None),
+        ("3", "다정", MASS_ONLY, EASY + " 1일 12정(24 mg)을 초과하지 마십시오.", None),
+    ]
+    with caplog.at_level("INFO"):
+        log_summary(drugs, *build_rows(drugs))
+    assert "3개 읽음 (허가 용법 1, e약은요 2)" in caplog.text
 
 
 @pytest.mark.parametrize("permit,easy", [
@@ -59,4 +76,4 @@ def test_build_rows() -> None:
 def test_schema_allows_every_source() -> None:
     schema = (ROOT_DIR / "data" / "schema" / "schema.sql").read_text(encoding="utf-8")
     allowed = set(re.findall(r"'(\w+)'", re.search(r"CHECK \(limit_source IN \(([^)]*)\)\)", schema)[1]))
-    assert {"UD_DOC", "CALCULATED", "EASY_DOC"} <= allowed
+    assert {"UD_DOC", "CALCULATED", "EASY_DOC", "EASY_CALCULATED"} <= allowed

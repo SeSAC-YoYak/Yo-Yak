@@ -521,7 +521,7 @@ AI가 제안한 저장 작업. 사용자가 확인 카드에서 확인해야만 
 | freq_max | SMALLINT | N |  |  | 하루 최대 횟수 |
 | daily_max | NUMERIC(10,2) | Y |  |  | 하루 최대 용량 |
 | daily_max_unit | VARCHAR(20) | Y |  |  | 하루 최대 단위 |
-| limit_source | VARCHAR(15) | N |  |  | 근거. DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC(허가 용법을 읽지 못해 e약은요 사용법에서 읽음, 12/24 추가) |
+| limit_source | VARCHAR(15) | N |  |  | 근거. DUR_CAPACITY / UD_DOC / CALCULATED / EASY_DOC(허가 용법을 읽지 못해 e약은요 사용법에서 읽음. 하루 최대가 글에 적힌 값, 12/24 추가) / EASY_CALCULATED(e약은요에 하루 최대가 없어 1회 최대량 × 하루 최대 횟수로 계산, 12/30 추가) |
 | source_text | TEXT | Y |  |  | 근거 원문 |
 
 ### 27. dur_ingredient (DUR 성분)

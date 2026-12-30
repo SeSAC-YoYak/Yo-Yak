@@ -89,7 +89,9 @@ class DosageRange(CamelModel):
     freq_max: int
     daily_max: float | None
     daily_max_unit: str | None
-    limit_source: Literal["DUR_CAPACITY", "UD_DOC", "CALCULATED", "EASY_DOC"]
+    limit_source: Literal[
+        "DUR_CAPACITY", "UD_DOC", "CALCULATED", "EASY_DOC", "EASY_CALCULATED"
+    ]
     source_text: str | None
 
 

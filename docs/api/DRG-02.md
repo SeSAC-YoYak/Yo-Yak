@@ -96,7 +96,7 @@ URL: /ai/v1/drugs/{itemSeq}/dosage-limits
 | applied.freqMin / freqMax | Integer | Y | 하루 최소·최대 횟수 |
 | applied.dailyMax | Number | N | 하루 최대 용량 |
 | applied.dailyMaxUnit | String | N | 하루 최대 용량 단위 |
-| applied.limitSource | String | Y | `DUR_CAPACITY` / `UD_DOC` / `CALCULATED` / `EASY_DOC`(e약은요 용법 문서) |
+| applied.limitSource | String | Y | `DUR_CAPACITY` / `UD_DOC` / `CALCULATED` / `EASY_DOC`(e약은요에 적힌 값) / `EASY_CALCULATED`(e약은요에 하루 최대가 없어 1회 최대량 × 하루 최대 횟수로 계산한 값, 12/30 추가) |
 | applied.sourceText | String | N | 근거 원문 |
 | limits[] | Object[] | Y | `age`가 없을 때 나이별 범위 전체 (`applied`와 같은 구조) |
 | ingredientDailyMax[] | Object[] | Y | 성분 기준 하루 최대 용량 (DUR 용량주의). 같은 성분 합산 비교에 씀. 복합제 규칙은 성분별로 항목을 나눠 줌 |
