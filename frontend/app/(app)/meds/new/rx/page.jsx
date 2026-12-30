@@ -160,6 +160,8 @@ function RxUpload() {
       return;
     }
     setCroppedCanvas(cropImageToCanvas(image, cropRect));
+    // 앞에서 잘못 고른 파일의 안내가 정상 사진의 미리보기에 남지 않게 지운다
+    setFileError(null);
     setHasPainted(false);
     setIsPainting(false);
     setMaskResetKey((key) => key + 1);
@@ -276,6 +278,11 @@ function RxUpload() {
                 </div>
                 <TextButton onClick={handlePickClick}>사진 바꾸기</TextButton>
               </Card>
+            )}
+            {fileError && (
+              <Note tone="red" icon="warn" title={fileError.title}>
+                {fileError.detail}
+              </Note>
             )}
             <CropExample />
           </ScreenBody>
