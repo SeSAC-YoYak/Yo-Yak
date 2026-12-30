@@ -1,10 +1,15 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from pydantic import ValidationError
 
+from app.core.db import get_db_pool
 from app.core.exceptions import AppException, ErrorCode
+from app.core.graph_db import get_neo4j_driver
 from app.core.security import InternalApiKey
+from app.graph.adapters.safety_check import ServiceSafetyChecker
+from app.graph.deps import ChatDeps
+from app.routers.safety_check import get_safety_check_service
 from app.schemas.chat import ChatRequest, ChatResponseData
 from app.schemas.common import ApiResponse
 from app.services.chat_service import ChatService
@@ -14,8 +19,14 @@ router = APIRouter(prefix="/ai/v1", tags=["상담"], dependencies=[InternalApiKe
 REPLIED_MESSAGE = "답변했어요."
 
 
-def get_chat_service() -> ChatService:
-    return ChatService()
+def get_chat_service(request: Request) -> ChatService:
+    # DB·Neo4j는 Depends로 받지 않고 안전 확인을 할 때 꺼낸다. 없을 때도 119 안내는 답해야 한다
+    safety_checker = ServiceSafetyChecker(
+        lambda: get_safety_check_service(
+            get_db_pool(request), get_neo4j_driver(request)
+        )
+    )
+    return ChatService(ChatDeps(safety_checker=safety_checker))
 
 
 @router.post(
