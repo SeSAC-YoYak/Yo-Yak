@@ -11,6 +11,8 @@ import java.util.List;
 public interface AlarmRepository extends JpaRepository<Alarm, Long> {
     List<Alarm> findAllByDoseSlotId(Long doseSlotId);
 
+    boolean existsByDoseSlotIdAndAlarmType(Long doseSlotId, AlarmType alarmType);
+
     // ALM-01 돌려주는 알림 규칙 (12/9 결정)
     // - 회차마다 가장 최근 알림 1개. 그 알림에 이미 응답했으면 이전 단계도 돌려주지 않는다
     // - 처리가 끝난 회차(next_alarm_at 없음)는 같은 복약자의 더 새로운 알림이 없을 때만 남긴다

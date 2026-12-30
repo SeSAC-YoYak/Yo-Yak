@@ -369,7 +369,7 @@ class AlarmReminderServiceTest {
     }
 
     @Test
-    @DisplayName("서버가 꺼져 있다 16:00에 켜지면 첫 실행에서 4단계로 맞추고, 다음 실행(30초 뒤)에서 미복용 처리한다")
+    @DisplayName("서버가 꺼져 있다 16:00에 켜지면 다음 실행(30초 뒤)에서 MISSED로 기록만 하고 보호자에게 알리지 않는다")
     void missedOnCatchUp() {
         DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
         connectGuardian();
@@ -380,8 +380,22 @@ class AlarmReminderServiceTest {
 
         assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
         assertSlot(4, null);
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("복용 알림을 한 번 보낸 뒤 서버가 꺼졌다 16:00에 켜지면 보호자에게 미복용을 알린다")
+    void missedOnCatchUpAfterFirstAlarm() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        connectGuardian();
+        processAt(at(13, 0));
+
+        processAt(at(16, 0));
+        processAt(at(16, 0).plusSeconds(30));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
         assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).extracting(Alarm::getAlarmType)
-            .containsExactly(AlarmType.GUARDIAN_MISSED);
+            .containsExactlyInAnyOrder(AlarmType.DOSE, AlarmType.GUARDIAN_MISSED);
     }
 
     @Test
@@ -401,7 +415,30 @@ class AlarmReminderServiceTest {
     }
 
     @Test
-    @DisplayName("미복용 시각 전인 13:40에 늦게 만들어진 회차도 알림 없이 단계만 진행하고 14:15에 MISSED가 된다")
+    @DisplayName("13:05에 만들어진 회차는 지난 1단계만 건너뛰고 13:15·13:30·14:00 알림과 보호자 알림을 보낸다")
+    void createdLateAfterFirstStep() {
+        DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
+        connectGuardian();
+        createdAt(at(13, 5));
+
+        processAt(at(13, 5));
+        assertSlot(1, at(13, 15));
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+        processAt(at(13, 15));
+        processAt(at(13, 30));
+        processAt(at(14, 0));
+        processAt(at(14, 15));
+
+        assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId()))
+            .filteredOn(alarm -> alarm.getAlarmType() == AlarmType.DOSE)
+            .extracting(Alarm::getAlarmStep).containsExactlyInAnyOrder(2, 3, 4);
+        assertThat(guardianAlarms()).extracting(Alarm::getAlarmType)
+            .containsExactlyInAnyOrder(AlarmType.GUARDIAN_UNCHECKED, AlarmType.GUARDIAN_MISSED);
+    }
+
+    @Test
+    @DisplayName("13:40에 만들어진 회차는 14:00 마지막 알림만 보내고, 보호자에게는 미확인 없이 미복용만 알린다")
     void createdLateBeforeMissedTime() {
         DoseRecord doseRecord = addRecord(MedicationType.OTC, OTC_ITEM_SEQ);
         connectGuardian();
@@ -414,7 +451,11 @@ class AlarmReminderServiceTest {
 
         assertThat(doseRecord.getDoseStatus()).isEqualTo(DoseStatus.MISSED);
         assertThat(doseSlot.isGuardianNotified()).isFalse();
-        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId())).isEmpty();
+        assertThat(alarmRepository.findAllByDoseSlotId(doseSlot.getId()))
+            .filteredOn(alarm -> alarm.getAlarmType() == AlarmType.DOSE)
+            .extracting(Alarm::getAlarmStep).containsExactly(4);
+        assertThat(guardianAlarms()).extracting(Alarm::getAlarmType)
+            .containsExactly(AlarmType.GUARDIAN_MISSED);
     }
 
     @Test

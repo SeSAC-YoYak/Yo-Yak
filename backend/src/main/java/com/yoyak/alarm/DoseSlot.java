@@ -110,8 +110,9 @@ public class DoseSlot {
         this.nextAlarmAt = null;
     }
 
-    public boolean isCreatedLate() {
-        return createdAt.isAfter(scheduledAt.plusMinutes(LATE_CREATION_GRACE_MINUTES));
+    // 서버가 늦게 켜져 회차가 이 시각이 지난 뒤에 만들어졌는지. 그 시각의 알림은 건너뛴다
+    public boolean isCreatedAfter(OffsetDateTime time) {
+        return createdAt.isAfter(time.plusMinutes(LATE_CREATION_GRACE_MINUTES));
     }
 
     public boolean hasNextReminder() {

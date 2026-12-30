@@ -83,16 +83,16 @@ class DoseSlotTest {
     }
 
     @Test
-    @DisplayName("복용 시각보다 1분 넘게 늦게 만들어진 회차만 늦은 회차다")
-    void isCreatedLate() {
+    @DisplayName("알림 시각보다 1분 넘게 늦게 만들어진 회차만 그 알림을 건너뛴다")
+    void isCreatedAfter() {
         ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.minusHours(13));
-        assertThat(doseSlot.isCreatedLate()).isFalse();
+        assertThat(doseSlot.isCreatedAfter(SCHEDULED_AT)).isFalse();
 
         ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.plusSeconds(30));
-        assertThat(doseSlot.isCreatedLate()).isFalse();
+        assertThat(doseSlot.isCreatedAfter(SCHEDULED_AT)).isFalse();
 
         ReflectionTestUtils.setField(doseSlot, "createdAt", SCHEDULED_AT.plusMinutes(2));
-        assertThat(doseSlot.isCreatedLate()).isTrue();
+        assertThat(doseSlot.isCreatedAfter(SCHEDULED_AT)).isTrue();
     }
 
     @Test
