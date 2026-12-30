@@ -8,7 +8,7 @@ schema/docker-init.sh docker compose의 postgres가 처음 뜰 때 아래 1~5를
 load/                 공공 의약품 데이터 수집·적재 (12/14): 허가정보 → drug, e약은요 → drug_easy_info, 주성분 → drug_ingredient
                       DUR 성분정보 7종 (12/15) → dur_ingredient, dur_ingredient_map, dur_rule
                       일반의약품 용법 글 (12/24) → drug_dosage_limit
-                      음주 주의 문장 (12/30) → 검수했고(2개 남음) 아직 DB에 넣지 않음
+                      음주 주의 문장 (12/30) → 검수까지 마쳤고 아직 DB에 넣지 않음
 mapping/              매핑표 (2026-12-11). 자세한 내용은 mapping/README.md
   db/                   DB 테이블에 넣는 표 + load_mappings.sql
   tables/               코드에서 읽는 표 (증상-효능, 위험 증상, 단위 정규화, 이름 정규화 등)
@@ -333,7 +333,7 @@ python extract_dosage.py --evaluate 150          # 규칙으로 읽은 글로 �
 
 ## 음주 주의 문장 검수표 (data/load, 12/30, #164)
 
-`drug_caution`(ALCOHOL)에 넣을 문장을 규칙으로 뽑아 `mapping/tables/alcohol_caution_reviewed.csv`를 만든다. DB는 읽기만 한다. 2개를 빼고 검수했고, DB에 넣는 스크립트는 아직 없다.
+`drug_caution`(ALCOHOL)에 넣을 문장을 규칙으로 뽑아 `mapping/tables/alcohol_caution_reviewed.csv`를 만든다. DB는 읽기만 한다. 검수는 마쳤지만 DB에 넣는 스크립트는 아직 없다.
 
 ```bash
 cd data/load
@@ -367,13 +367,12 @@ python extract_alcohol_caution.py --excluded 제외문장.csv   # 뽑지 않은 
 
 | `review_status` | 문장 | 약과 문장의 연결 중 비율 |
 |---|---|---|
-| `APPROVED` | 1,094 | 94.7% |
+| `APPROVED` | 1,096 | 94.7% |
 | `REJECTED` | 176 | 5.3% |
-| `PENDING` | 2 | 0.0% (연결 3개) |
 
-- 638개는 수민이 문장을 보거나 문장 종류별로 기준을 정해 판단했다. 632개는 Claude가 문장마다 의견과 이유를 달고 수민이 묶음으로 승인했다. 줄 잇기와 "금해" 규칙을 더하면서 새로 나온 2개는 Claude 의견만 있고 검수 전이다. Claude 의견이 있는 줄은 `review_note`가 `[의견: `으로 시작한다. 약사 등 전문가의 확인은 받지 않았다.
+- 638개는 수민이 문장을 보거나 문장 종류별로 기준을 정해 판단했다. 634개는 Claude가 문장마다 의견과 이유를 달고 수민이 묶음으로 승인했다. 이 줄은 `review_note`가 `[의견: `으로 시작한다. 약사 등 전문가의 확인은 받지 않았다.
 - 거절한 문장: 첨가제·소독용 알코올, 영향이 없다는 내용, 남용·과량 복용 사례, 영양소 결핍, 다른 병의 원인 등.
-- 문장이 있는 약 12,247개 중 11,546개에 승인한 문장이 있다. 700개는 뽑힌 문장이 모두 거절됐고, 1개는 검수 전 문장만 있다. 이 약들도 술과 함께 먹어도 된다는 뜻이 아니라 주의 문장을 확인하지 못한 것이다.
+- 문장이 있는 약 12,247개 중 11,547개에 승인한 문장이 있다. 700개는 뽑힌 문장이 모두 거절됐다. 이 약들도 술과 함께 먹어도 된다는 뜻이 아니라 주의 문장을 확인하지 못한 것이다.
 - 승인한 문장 중에는 "이는 특히 이 약을 알코올과 함께 복용할 때 적용된다"처럼 앞 문장이나 제목이 있어야 뜻이 통하는 것이 있다. 마지막에 묶음으로 검수한 문장에서는 34개였고 `review_note`에 적었다. 그대로 보여 주면 뜻을 알 수 없으므로 적재 전에 처리 방법을 정한다.
 
 ## 12/11 결정 반영
