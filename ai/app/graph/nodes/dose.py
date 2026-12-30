@@ -72,6 +72,7 @@ LIMIT_SOURCE_NAMES = {
     "UD_DOC": "식약처 의약품 허가정보(용법)",
     "CALCULATED": "식약처 의약품 허가정보(용법)",
     "EASY_DOC": "식약처 의약품개요정보(e약은요)",
+    "EASY_CALCULATED": "식약처 의약품개요정보(e약은요)",
 }
 DEFAULT_LIMIT_SOURCE_NAME = "식약처 의약품 허가정보(용법)"
 UNKNOWN_VALUE = "확인 필요"
