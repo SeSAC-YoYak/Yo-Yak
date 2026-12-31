@@ -22,9 +22,16 @@ from app.graph.messages import (
     product_name_needed_reply,
 )
 from app.graph.nodes.answer import COMBINATION_CHECKS
-from app.graph.nodes.drug import pick_confirmed
+from app.graph.nodes.drug import confirm_drugs, find_user_texts, pick_confirmed
 from app.graph.state import Agent, Evidence, RetrievalRoute, SubQuestion
-from app.schemas.chat import CardType, ChatRequest, Intent, ResponseType, Topic
+from app.schemas.chat import (
+    CardType,
+    ChatRequest,
+    HistoryItem,
+    Intent,
+    ResponseType,
+    Topic,
+)
 from tests.chat_fake import (
     BrokenDrugNameExtractor,
     FakeAlcoholFinder,
@@ -312,6 +319,46 @@ async def test_extractor_failure_asks_drug_name_instead_of_503() -> None:
 def test_pick_confirmed(found: list[DrugCandidate], expected: str | None) -> None:
     confirmed = pick_confirmed(found)
     assert (confirmed.item_seq if confirmed else None) == expected
+
+
+# ---------- 약 이름 확정 (상담 agent와 함께 쓴다) ----------
+
+
+@pytest.mark.asyncio
+async def test_confirmed_drugs_keep_registered_names() -> None:
+    text = "감기약이랑 ◇◇콜드시럽 같이 먹어도 돼?"
+
+    result = await confirm_drugs(
+        [DrugMention("감기약", False), DrugMention("◇◇콜드시럽", True)],
+        [text],
+        make_request(Topic.COMBINATION, text),
+        FakeDrugFinder({"◇◇콜드시럽": [NEW_DRUG]}),
+    )
+
+    assert result.reply is None
+    # 사용자가 말한 '감기약'이 아니라 먹는 약에 등록한 이름을 쓴다
+    assert result.item_names == {CURRENT_SEQ: "○○정", NEW_SEQ: "◇◇콜드시럽"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("role", "expected"), [("USER", [NEW_SEQ]), ("ASSISTANT", [])])
+async def test_earlier_drug_counts_only_when_user_said_it(
+    role: str, expected: list[str]
+) -> None:
+    earlier = HistoryItem(role=role, content="◇◇콜드시럽")
+    request = make_request(Topic.COMBINATION, "같이 먹어도 돼?").model_copy(
+        update={"history": [earlier]}
+    )
+
+    result = await confirm_drugs(
+        [DrugMention("◇◇콜드시럽", True)],
+        find_user_texts({"request": request, "masked_content": request.content}),
+        request,
+        FakeDrugFinder({"◇◇콜드시럽": [NEW_DRUG]}),
+    )
+
+    assert list(result.item_names) == expected
+    assert (result.reply is None) == bool(expected)
 
 
 # ---------- 음주 질문 ----------
