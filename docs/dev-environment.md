@@ -368,8 +368,9 @@ OPENAI_API_KEY=
 OPENAI_MODEL=
 OPENAI_EMBEDDING_MODEL=text-embedding-3-large   # 12/14 결정
 OPENAI_EMBEDDING_DIMENSIONS=1536                 # API dimensions 옵션. schema.sql doc_chunk.embedding VECTOR(1536)과 같아야 함
-OPENAI_JUDGE_MODEL=gpt-4o-mini                   # 위험 판정·근거 검증 공통 판정 모델 (12/28 결정, #125)
+OPENAI_JUDGE_MODEL=gpt-6-luna                    # 위험 판정·근거 검증 공통 판정 모델 (gpt-4o-mini 1/14 종료로 교체)
 OPENAI_JUDGE_TEMPERATURE=0                       # 판정 모델 temperature. 비우면 보내지 않음 (모델 기본값)
+OPENAI_JUDGE_REASONING_EFFORT=none               # 판정 모델 reasoning effort. gpt-6-luna는 none일 때만 temperature=0을 받음. 비우면 보내지 않음
 ANTHROPIC_API_KEY=             # Claude 호출 모듈 (GPT·Claude 비교 실험, #156). 키·예산은 팀 확인 전
 ANTHROPIC_MODEL=claude-opus-5-5
 ANTHROPIC_EFFORT=low           # 생각하는 양 low~max (비우면 low). Opus 5.5는 생각을 끌 수 없어 4초 제한에 맞춤 (#161)

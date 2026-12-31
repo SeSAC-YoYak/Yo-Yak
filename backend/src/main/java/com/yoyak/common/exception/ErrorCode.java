@@ -40,7 +40,10 @@ public enum ErrorCode {
     // API 명세 DRW-02
     MEDICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
     ALREADY_RECORDED(HttpStatus.CONFLICT, "이미 기록했어요."),
-    CHAT_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "상담을 다시 시작해 주세요.");
+    CHAT_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "상담을 다시 시작해 주세요."),
+
+    DOSE_NOT_FOUND(HttpStatus.NOT_FOUND, "약 정보를 찾을 수 없습니다."),
+    CORRECTION_PERIOD_EXPIRED(HttpStatus.BAD_REQUEST, "전날 기록까지만 고칠 수 있어요.");
 
     private final HttpStatus status;
     private final String message;

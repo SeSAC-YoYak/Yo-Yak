@@ -26,11 +26,11 @@ from app.graph.state import Evidence
 
 logger = logging.getLogger(__name__)
 
-# [임시] 문장 하나 판단 제한 시간. 12/27 실측(gpt-4o-mini, 근거 8개) 중간 2.1초·최대 4.2초.
+# [임시] 문장 하나 판단 제한 시간. 12/30 비교 실험(gpt-6-luna) 중간 0.9초·최대 7.8초(222번 중 1번만 5초 초과).
 # 상담 전체 10초(NFR-007) 안에 들어가는지 김규리 님과 측정 후 조정
 VERIFY_TIMEOUT_SECONDS = 5.0
-# 판정 모델·temperature는 OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE에서 읽는다 (가드레일과 같은 값).
-# 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를 받지 않아 매번 실패하므로 쓰지 않는다
+# 모델·temperature·reasoning effort는 OPENAI_JUDGE_* 설정에서 읽는다 (가드레일과 같은 값).
+# 상담용 OPENAI_MODEL을 바꿔도 판정이 바뀌지 않게 따로 둔다
 
 
 class SentenceVerdict(BaseModel):
@@ -77,6 +77,7 @@ async def _judge_one(
         model=settings.openai_judge_model,
         timeout=VERIFY_TIMEOUT_SECONDS,
         temperature=settings.openai_judge_temperature,
+        reasoning_effort=settings.openai_judge_reasoning_effort,
     )
     valid_ids = {e.evidence_id for e in evidence}
     # 없는 근거 ID만 댄 문장은 근거 없음으로 본다

@@ -58,7 +58,7 @@ class GuardJudge(Protocol):
 class LlmGuardrail:
     """분류 모델로 판정하고, 실패하면 규칙으로 대신한다.
 
-    판정 모델은 gpt-4o-mini로 고정이라 OPENAI_MODEL은 필요 없다. OpenAI 키가 없거나 호출이 실패하면 규칙으로 판정한다.
+    판정 모델은 OPENAI_JUDGE_MODEL을 써서 OPENAI_MODEL은 필요 없다. OpenAI 키가 없거나 호출이 실패하면 규칙으로 판정한다.
     """
 
     def __init__(

@@ -9,6 +9,7 @@ import com.yoyak.medication.MedicationRepository;
 import com.yoyak.medication.MedicationSchedule;
 import com.yoyak.medication.MedicationStatus;
 import com.yoyak.medication.Prescription;
+import com.yoyak.record.CheckedVia;
 import com.yoyak.record.DoseRecord;
 import com.yoyak.record.DoseRecordRepository;
 import com.yoyak.device.DeviceUser;
@@ -216,7 +217,7 @@ public class TodayService {
     private List<TodayResponse.PastMissed> toPastMissed(List<DoseRecord> doseRecords, LocalDate today) {
         return doseRecords.stream()
             .filter(doseRecord -> doseRecord.getDoseSlot().getSlotDate().isBefore(today))
-            .filter(doseRecord -> doseRecord.getDoseStatus() == DoseStatus.MISSED)
+            .filter(TodayService::isPastCardTarget)
             .map(doseRecord -> new TodayResponse.PastMissed(
                 doseRecord.getId(),
                 doseRecord.getDoseSlot().getSlotDate(),
@@ -261,6 +262,10 @@ public class TodayService {
     private static Map<DoseSlot, List<DoseRecord>> groupBySlot(List<DoseRecord> doseRecords) {
         return doseRecords.stream()
             .collect(Collectors.groupingBy(DoseRecord::getDoseSlot, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private static boolean isPastCardTarget(DoseRecord doseRecord) {
+        return doseRecord.getDoseStatus() == DoseStatus.MISSED || doseRecord.getCheckedVia() == CheckedVia.PAST_CARD;
     }
 
     // 처방약·일반의약품이면 true, 영양제면 false
