@@ -4,6 +4,7 @@ from typing import Any
 
 from langgraph.runtime import Runtime
 
+from app.core.tracing import record_step
 from app.graph.deps import ChatDeps
 from app.graph.messages import EMERGENCY_REPLY, REFUSAL_REPLY
 from app.graph.state import ChatState, GuardVerdict
@@ -12,7 +13,10 @@ from app.schemas.chat import Card, CardType, Intent, ResponseType
 
 async def mask_input(state: ChatState, runtime: Runtime[ChatDeps]) -> dict[str, Any]:
     """① 이후 노드는 원문 대신 masked_content만 쓴다. 메인 서버는 이 값만 저장한다 (CHT-06)."""
-    masked = await runtime.context.masker.mask(state["request"].content)
+    content = state["request"].content
+    masked = await runtime.context.masker.mask(content)
+    # 원문은 남기지 않고 가린 것이 있었는지만 남긴다
+    record_step(masked=masked != content)
     return {"masked_content": masked}
 
 

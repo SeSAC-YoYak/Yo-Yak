@@ -9,6 +9,7 @@ OpenAI는 app/clients/ 공통 모듈로만 부른다. 프롬프트는 app/prompt
 """
 
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.clients.masking import mask_text
 from app.clients.openai_client import ChatTurn, call_with_tools, parse_structured
 from app.clients.tool_calling import ToolChoice, ToolStep, ToolTurn
+from app.core.tracing import record_prompt
 from app.graph.adapters.base import DrugMention
 from app.graph.messages import TOPIC_LABELS
 from app.graph.routing import TOPIC_INTENTS
@@ -49,8 +51,16 @@ CHAT_ROLES: dict[str, Literal["user", "assistant"]] = {
 
 
 @cache
+def _read_prompt(name: str) -> tuple[str, str]:
+    """프롬프트와 버전. 버전은 내용으로 만들어 한 글자만 고쳐도 바뀐다."""
+    text = (PROMPT_DIR / f"{name}.md").read_text(encoding="utf-8")
+    return text, sha256(text.encode()).hexdigest()[:8]
+
+
 def load_prompt(name: str) -> str:
-    return (PROMPT_DIR / f"{name}.md").read_text(encoding="utf-8")
+    text, version = _read_prompt(name)
+    record_prompt(name, version)
+    return text
 
 
 def _to_turns(history: list[HistoryItem]) -> list[ChatTurn]:

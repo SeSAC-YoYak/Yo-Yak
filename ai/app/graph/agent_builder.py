@@ -26,6 +26,7 @@ from app.graph.nodes.answer import verify_evidence
 from app.graph.nodes.guard import check_danger_symptom, mask_input
 from app.graph.nodes.respond import build_response
 from app.graph.state import ChatState, GuardVerdict
+from app.graph.step_log import traced
 
 
 def _route_after_guard(state: ChatState) -> str:
@@ -37,12 +38,12 @@ def _route_after_guard(state: ChatState) -> str:
 def build_agent_graph() -> CompiledStateGraph:
     graph = StateGraph(ChatState, context_schema=ChatDeps)
 
-    graph.add_node("mask_input", mask_input)
-    graph.add_node("check_danger_symptom", check_danger_symptom)
-    graph.add_node("choose_next_step", choose_next_step)
-    graph.add_node("run_tools", run_tools)
-    graph.add_node("verify_evidence", verify_evidence)
-    graph.add_node("build_response", build_response)
+    graph.add_node("mask_input", traced(mask_input))
+    graph.add_node("check_danger_symptom", traced(check_danger_symptom))
+    graph.add_node("choose_next_step", traced(choose_next_step))
+    graph.add_node("run_tools", traced(run_tools))
+    graph.add_node("verify_evidence", traced(verify_evidence))
+    graph.add_node("build_response", traced(build_response))
 
     graph.add_edge(START, "mask_input")
     graph.add_edge("mask_input", "check_danger_symptom")

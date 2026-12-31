@@ -8,6 +8,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import record_step
 from app.graph.adapters.base import SafetyCheckOutcome
 from app.graph.deps import ChatDeps
 from app.graph.messages import CLOSING_NOTICE, NO_EVIDENCE_REPLY
@@ -233,6 +234,7 @@ async def plan_retrieval(
         planned = await runtime.context.query_planner.plan(text, intent, request)
     except DependencyUnavailableError:
         # 질문 분해가 없어도 기본 경로로 답할 수 있으니 상담 전체를 503으로 끝내지 않는다
+        record_step(fallback=True)
         logger.warning(
             "질문 분해 실패, 기본 경로 사용: sessionId=%s, intent=%s",
             request.session_id,

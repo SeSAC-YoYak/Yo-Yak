@@ -6,6 +6,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import record_step
 from app.graph.deps import ChatDeps
 from app.graph.messages import (
     CLARIFY_REPLIES,
@@ -37,6 +38,7 @@ async def classify_intent(
         )
     except DependencyUnavailableError:
         # 주제는 사용자가 직접 골랐으니 그 주제로 답을 이어 간다 (상담 라우팅 Agent)
+        record_step(fallback=True)
         logger.warning(
             "의도 분류 실패, 주제 기본 의도 사용: sessionId=%s, topic=%s",
             request.session_id,
