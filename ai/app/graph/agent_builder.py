@@ -7,7 +7,7 @@ START → mask_input → check_danger_symptom ─(EMERGENCY·REFUSE)────
                                      ├(도구를 고름)→ run_tools                │
                                      └(답을 씀)→ verify_evidence ───────────┴→ build_response → END
 
-지금 상담 순서(builder.py)는 그대로 둔다. 12/31 점검에서 agent가 안 되면 그쪽으로 1/4 평가를 한다
+ChatService가 이 그래프를 쓴다. 예전 상담 순서(builder.py)는 남은 도구를 연결할 때까지 지우지 않는다
 """
 
 from functools import lru_cache

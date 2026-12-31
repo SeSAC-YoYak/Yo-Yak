@@ -5,23 +5,35 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.clients.tool_calling import ToolTurn
 from app.core.config import get_settings
 from app.graph.deps import ChatDeps
 from app.main import create_app
 from app.routers.chat import get_chat_service
-from app.schemas.chat import Intent, Topic
+from app.schemas.chat import Topic
 from app.services.chat_service import ChatService
 from tests.chat_fake import (
     BrokenSearcher,
-    FakeClassifier,
     SlowSearcher,
     make_deps,
     make_request,
     make_symptom_deps,
 )
 from tests.conftest import TEST_INTERNAL_KEY, make_settings
+from tests.test_chat_agent import FakeAgentModel, choose
 
 HEADERS = {"X-Internal-Api-Key": TEST_INTERNAL_KEY}
+# 모델이 '○○정'(make_request의 먹는 약) 설명서를 찾기로 한 응답
+CHOOSE_SEARCH = choose(
+    "search_drug_info",
+    json.dumps(
+        {
+            "drugs": [{"name": "○○정", "is_product_name": True}],
+            "query": "무슨 약이야",
+            "section": "효능",
+        }
+    ),
+)
 
 
 class SpyService(ChatService):
@@ -48,7 +60,11 @@ def payload_of(topic: Topic, content: str) -> str:
 
 
 def symptom_service(**kwargs: Any) -> SpyService:
-    return SpyService(make_symptom_deps(), **kwargs)
+    model = FakeAgentModel(
+        choose("find_symptom_ingredients"),
+        ToolTurn(text="아세트아미노펜 성분이 든 일반의약품"),
+    )
+    return SpyService(make_symptom_deps(agent_model=model), **kwargs)
 
 
 def test_requires_internal_key() -> None:
@@ -110,7 +126,7 @@ def test_image_switches_to_image_timeout() -> None:
 
 def test_timeout_is_503_ai_unavailable() -> None:
     deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.DRUG_INFO),
+        agent_model=FakeAgentModel(CHOOSE_SEARCH),
         document_searcher=SlowSearcher(),
     )
     client = make_client(ChatService(deps=deps, timeout_seconds=0.05))
@@ -131,7 +147,7 @@ def test_timeout_is_503_ai_unavailable() -> None:
 
 def test_dependency_failure_is_503_ai_unavailable() -> None:
     deps = make_deps(
-        intent_classifier=FakeClassifier(Intent.DRUG_INFO),
+        agent_model=FakeAgentModel(CHOOSE_SEARCH),
         document_searcher=BrokenSearcher(),
     )
     client = make_client(ChatService(deps=deps))
