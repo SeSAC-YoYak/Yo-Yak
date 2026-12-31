@@ -126,6 +126,12 @@ function OtcConfirm() {
   );
 }
 
+// 품목명 함량을 먼저 보여 준다. 염 기준 함량은 품목명 함량과 다를 수 있다 (REG-06, 12/23)
+function formatIngredient({ ingredientName, itemNameAmount, activeAmount, saltAmount, unit }) {
+  const amount = itemNameAmount ?? activeAmount ?? saltAmount;
+  return amount ? `${ingredientName} ${amount}${unit ?? ""}` : ingredientName;
+}
+
 function getLimitState(limit, doseAmount, dailyFrequency) {
   if (!limit) {
     return "UNAVAILABLE";
@@ -198,13 +204,7 @@ function OtcConfirmEditor({ drug, draft, context, onSearchAgain }) {
     );
   };
 
-  const ingredientText = (drug.ingredients ?? [])
-    .map((item) =>
-      [item.ingredientName, item.amount ? `${item.amount}${item.unit ?? ""}` : ""]
-        .filter(Boolean)
-        .join(" "),
-    )
-    .join(", ");
+  const ingredientText = (drug.ingredients ?? []).map(formatIngredient).join(", ");
 
   return (
     <>

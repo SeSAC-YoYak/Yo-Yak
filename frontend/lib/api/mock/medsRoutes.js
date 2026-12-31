@@ -636,7 +636,10 @@ export const MEDS_ROUTES = [
           itemSeq: params.itemSeq,
           itemName: drug.itemName,
           etcOtc: drug.etcOtc,
-          ingredients: drug.ingredients,
+          ingredients: drug.ingredients.map(({ amount, ...ingredient }) => ({
+            ...ingredient,
+            itemNameAmount: amount,
+          })),
           usageText: drug.usageText ?? null,
           usageSourceName: drug.usageText ? EASY_SOURCE : null,
           dosageLimit: drug.dosageLimit ?? null,
