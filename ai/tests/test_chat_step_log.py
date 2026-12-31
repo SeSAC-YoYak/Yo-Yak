@@ -29,6 +29,7 @@ from tests.chat_fake import (
     BrokenClassifier,
     BrokenQueryPlanner,
     FakeGuardrail,
+    RecordingMasker,
     SlowSearcher,
     make_deps,
     make_request,
@@ -121,6 +122,7 @@ async def test_steps_leave_only_values_and_counts(
         "keptCount",
         "removedCount",
         "blockedCount",
+        "masked",
     }
     for span in spans.values():
         assert set(output_of(span)) <= allowed
@@ -132,6 +134,25 @@ async def test_steps_leave_only_values_and_counts(
     assert data.content not in recorded
     assert "○○정" not in recorded
     assert "HYPERTENSION" not in recorded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "masked"), [(f"홍길동인데 {QUESTION}", True), (QUESTION, False)]
+)
+async def test_mask_step_records_only_whether_masked(
+    langfuse: Langfuse, exporter: InMemorySpanExporter, content: str, masked: bool
+) -> None:
+    service = ChatService(
+        deps=make_symptom_deps(
+            guardrail=FakeGuardrail(), masker=RecordingMasker("홍길동", "[이름]")
+        ),
+        langfuse=langfuse,
+    )
+
+    await service.reply(make_request(Topic.SYMPTOM, content))
+
+    assert output_of(spans_of(langfuse, exporter)["mask_input"]) == {"masked": masked}
 
 
 class BrokenJudge:
