@@ -6,6 +6,7 @@
 import json
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,11 +18,12 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 from app.clients.tool_calling import ToolCall, ToolTurn
 from app.core.exceptions import AppException, DependencyUnavailableError
-from app.core.tracing import record_step
+from app.core.tracing import record_prompt, record_step
 from app.graph import step_log
-from app.graph.adapters import evidence_verifier
+from app.graph.adapters import evidence_verifier, llm
 from app.graph.adapters.evidence_verifier import LlmVerifier
 from app.graph.agent_builder import build_agent_graph
+from app.guardrail import llm_judge
 from app.guardrail.input_guard import LlmGuardrail
 from app.schemas.chat import Topic
 from app.services.chat_service import ChatService
@@ -303,5 +305,48 @@ async def test_agent_graph_records_chosen_tools(
     assert "○○정" not in json.dumps([output_of(s) for s in steps], ensure_ascii=False)
 
 
-def test_record_step_outside_a_step_does_nothing() -> None:
+@pytest.mark.asyncio
+async def test_records_prompt_version_of_the_step(
+    langfuse: Langfuse,
+    exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """프롬프트를 쓴 단계에 이름과 버전만 남는다. 실패한 호출도 어떤 프롬프트였는지 남는다."""
+
+    async def broken(**_: Any) -> None:
+        raise DependencyUnavailableError("openai")
+
+    monkeypatch.setattr(llm_judge, "parse_structured", broken)
+    service = ChatService(deps=make_symptom_deps(), langfuse=langfuse)
+
+    await service.reply(make_request(Topic.SYMPTOM, QUESTION))
+
+    spans = spans_of(langfuse, exporter)
+    text, version = llm._read_prompt("guard_input")
+    attributes = dict(spans["check_danger_symptom"].attributes or {})
+    recorded = attributes["langfuse.observation.metadata.prompt_guard_input"]
+    assert json.loads(str(recorded)) == version
+    assert text[:30] not in str(attributes)
+    # 프롬프트를 쓰지 않은 단계에는 섞이지 않는다
+    assert "prompt_" not in str(dict(spans["mask_input"].attributes or {}))
+
+
+def test_prompt_version_changes_with_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(llm, "PROMPT_DIR", tmp_path)
+    file = tmp_path / "sample.md"
+    versions = []
+    for text in ("의심되면 뺀다", "의심되면 남긴다", "의심되면 뺀다"):
+        file.write_text(text, encoding="utf-8")
+        llm._read_prompt.cache_clear()
+        versions.append(llm._read_prompt("sample")[1])
+    llm._read_prompt.cache_clear()
+
+    assert versions[0] != versions[1]
+    assert versions[0] == versions[2]
+
+
+def test_recording_outside_a_step_does_nothing() -> None:
     record_step(fallback=True)
+    record_prompt("sample", "a3f2")

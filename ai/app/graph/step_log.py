@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any
 
-from app.core.tracing import collect_step_values, get_langfuse
+from app.core.tracing import StepNotes, collect_step_notes, get_langfuse
 
 # 그대로 남기는 상태값(Enum)과 기록에 쓸 이름
 _VALUE_FIELDS = {
@@ -42,6 +42,13 @@ def _summarize(update: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def _to_metadata(notes: StepNotes) -> dict[str, str] | None:
+    # 프롬프트마다 칸을 나눠, 화면에서 버전으로 걸러 고치기 전과 뒤를 비교할 수 있게 한다
+    return {
+        f"prompt_{name}": version for name, version in notes.prompt_versions.items()
+    } or None
+
+
 def traced(
     node: Callable[..., dict[str, Any] | Awaitable[dict[str, Any]]],
 ) -> Callable[..., Awaitable[dict[str, Any]]]:
@@ -59,7 +66,7 @@ def traced(
             langfuse.start_as_current_observation(
                 name=node.__name__, as_type="span"
             ) as span,
-            collect_step_values() as extra,
+            collect_step_notes() as notes,
         ):
             try:
                 update = await _call(node, *args, **kwargs)
@@ -67,14 +74,18 @@ def traced(
             except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - 아래에서 그대로 다시 올린다
                 # 예외 메시지(원문이 섞일 수 있음)는 남기지 않고 타입 이름만 남긴다
                 span.update(
-                    output=extra, level="ERROR", status_message=type(exc).__name__
+                    output=notes.values,
+                    metadata=_to_metadata(notes),
+                    level="ERROR",
+                    status_message=type(exc).__name__,
                 )
                 failure = exc
             else:
                 span.update(
-                    output={**_summarize(update), **extra},
+                    output={**_summarize(update), **notes.values},
+                    metadata=_to_metadata(notes),
                     # 대신한 방법으로 넘어간 단계는 화면에서 노란색으로 보이게 한다
-                    level="WARNING" if extra.get("fallback") else None,
+                    level="WARNING" if notes.values.get("fallback") else None,
                 )
         if failure is not None:
             raise failure
