@@ -70,6 +70,6 @@ URL: /api/v1/medications/{medicationId}/doses
 | --- | --- | --- | --- |
 | 201 Created | 기록 완료 | - | - |
 | 400 Bad Request | AS_NEEDED가 아닌 약 | NOT_AS_NEEDED | 일정이 있는 약은 체크리스트에서 기록해 주세요. |
-| 400 Bad Request | 미래 시각·복용량 0 이하 | INVALID_INPUT | 입력 값을 확인해 주세요. |
+| 400 Bad Request | 미래 시각, 약 시작일보다 앞선 시각, 복용량 0 이하, 복용량 자릿수 초과(정수 4자리·소수 2자리까지), 복용 중이 아닌 약 | INVALID_INPUT | 입력 값을 확인해 주세요. |
 | 403 Forbidden | 다른 사용자의 약 | FORBIDDEN | 접근 권한이 없습니다. |
 | 404 Not Found | 없는 약 | MEDICATION_NOT_FOUND | 약 정보를 찾을 수 없습니다. |

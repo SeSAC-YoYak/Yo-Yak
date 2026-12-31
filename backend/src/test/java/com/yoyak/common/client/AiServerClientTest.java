@@ -168,6 +168,56 @@ class AiServerClientTest {
     }
 
     @Test
+    @DisplayName("REG-06: 약 정보에서 쓰는 값만 읽고, 모르는 칸과 null은 문제없이 받는다")
+    void getDrugInfo() {
+        respond("/ai/v1/drugs/202106092", 200, """
+            {"success":true,"message":"조회했어요.","data":{"itemSeq":"202106092","itemName":"타이레놀정","entpName":null,
+             "etcOtc":"OTC","atcCode":"N02BE01","ingredients":[{"mtralCode":"M1","durCodes":["D1"],"ingredientName":"아세트아미노펜",
+             "activeAmount":500.0,"saltAmount":null,"itemNameAmount":500.0,"unit":"mg","perAmount":1.0,"perUnit":"정"}],
+             "info":{"efficacy":"효능","usage":"1회 1~2정","caution":null,"interaction":null,"sideEffect":null},
+             "source":{"sourceType":"EASY","sourceName":"e약은요","updatedDate":"2025-06-30"}}}
+            """);
+
+        DrugInfoResult result = aiServerClient.getDrugInfo("202106092");
+
+        assertThat(result.ingredients().getFirst().itemNameAmount()).isEqualByComparingTo("500");
+        assertThat(result.ingredients().getFirst().saltAmount()).isNull();
+        assertThat(result.info().usage()).isEqualTo("1회 1~2정");
+        assertThat(result.source().sourceName()).isEqualTo("e약은요");
+    }
+
+    @Test
+    @DisplayName("REG-06: 허가 용법은 나이만 보내고, 맞는 범위가 없으면 applied가 null이다")
+    void getDosageLimit() {
+        respond("/ai/v1/drugs/202106092/dosage-limits", 200, """
+            {"success":true,"message":"조회했어요.","data":{"itemSeq":"202106092","itemName":"타이레놀정",
+             "applied":{"ageFrom":12,"ageTo":null,"doseMin":1.0,"doseMax":2.0,"doseUnit":"정","freqMin":3,"freqMax":4,
+             "dailyMax":8.0,"dailyMaxUnit":"정","limitSource":"EASY_DOC","sourceText":"원문"},"limits":[],"ingredientDailyMax":[]}}
+            """);
+        respond("/ai/v1/drugs/198700405/dosage-limits", 200, """
+            {"success":true,"message":"조회했어요.","data":{"applied":null,"limits":[],"ingredientDailyMax":[]}}
+            """);
+
+        DosageLimitResult.Range applied = aiServerClient.getDosageLimit("202106092", 72).applied();
+
+        assertThat(receivedQuery.get()).isEqualTo("age=72");
+        assertThat(applied.doseMax()).isEqualByComparingTo("2");
+        assertThat(applied.freqMax()).isEqualTo(4);
+        assertThat(aiServerClient.getDosageLimit("198700405", 72).applied()).isNull();
+    }
+
+    @Test
+    @DisplayName("REG-06: 없는 약(404)은 그대로 알리고, 다른 404는 AI_UNAVAILABLE로 바꾼다")
+    void drugNotFound() {
+        respond("/ai/v1/drugs/999999999", 404, failBody("DRUG_NOT_FOUND"));
+        respond("/ai/v1/drugs/888888888", 404, "{\"detail\":\"Not Found\"}");
+
+        assertErrorCode(() -> aiServerClient.getDrugInfo("999999999"), ErrorCode.DRUG_NOT_FOUND);
+        assertErrorCode(() -> aiServerClient.getDosageLimit("999999999", 72), ErrorCode.DRUG_NOT_FOUND);
+        assertErrorCode(() -> aiServerClient.getDrugInfo("888888888"), ErrorCode.AI_UNAVAILABLE);
+    }
+
+    @Test
     @DisplayName("AI 서버가 JSON이 아닌 오류를 주면 AI_UNAVAILABLE로 바꾼다")
     void brokenResponse() {
         respond("/ai/v1/drugs/search", 200, "<html>");
