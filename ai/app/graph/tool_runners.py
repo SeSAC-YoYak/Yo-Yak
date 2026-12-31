@@ -45,6 +45,7 @@ from app.graph.tools import (
     to_notices,
     to_search_sections,
 )
+from app.retrieval.query_expansion import brand_token
 from app.schemas.chat import Card, CardType, Intent, MedicationType
 from app.services.safety_check_service import shorten_names
 
@@ -101,11 +102,13 @@ async def _confirm(
 
 
 def _to_search_text(item_names: dict[str, str], question: str) -> str:
-    """확정한 약 이름을 질문 앞에 붙인다.
+    """확정한 약의 브랜드 이름을 질문 앞에 붙인다.
 
     '그럼 같이 먹어도 돼?'처럼 이름이 앞 대화에만 있으면 검색이 근거를 찾지 못한다.
+    '타이레놀정500밀리그람'처럼 함량이 붙은 이름은 검색기가 약 이름으로 알아보지 못해 '타이레놀'로 줄인다.
     """
-    return " ".join([*item_names.values(), question])[:MAX_SEARCH_TEXT_LENGTH]
+    names = dict.fromkeys(brand_token(name) or name for name in item_names.values())
+    return " ".join([*names, question])[:MAX_SEARCH_TEXT_LENGTH]
 
 
 def _add_drug_name(evidence: Evidence) -> Evidence:

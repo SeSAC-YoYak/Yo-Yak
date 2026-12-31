@@ -113,6 +113,20 @@ async def test_drug_said_earlier_is_checked_and_searched_by_name() -> None:
 
 
 @pytest.mark.asyncio
+async def test_strength_is_left_out_of_search_text() -> None:
+    """검색기는 '가나다정500밀리그램'을 약 이름으로 알아보지 못한다"""
+    name = "가나다정500밀리그램(아세트아미노펜)"
+    searcher = FakeSearcher()
+    finder = FakeDrugFinder({"가나다정": [DrugCandidate(NEW_SEQ, name, 1.0)]})
+    deps = make_deps(drug_finder=finder, document_searcher=searcher)
+    request = make_request(Topic.COMBINATION, "가나다정 같이 먹어도 돼?")
+
+    await run("check_combination", drugs_json("가나다정"), request, deps)
+
+    assert searcher.calls[0].text == "가나다 가나다정 같이 먹어도 돼?"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["check_combination", "search_drug_info"])
 async def test_only_supplement_never_searches_every_drug(tool: str) -> None:
     searcher = FakeSearcher([DOCUMENT])

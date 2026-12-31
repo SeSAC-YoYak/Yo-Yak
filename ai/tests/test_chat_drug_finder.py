@@ -59,6 +59,31 @@ async def test_finder_searches_all_drugs_and_keeps_etc_otc_and_correction() -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        # '수출명'만 함께 적힌 약은 국내에서 파는 약이다
+        (["◎◎정", "◎◎정(수출용)", "◎◎정(수출명:□□)"], ["◎◎정", "◎◎정(수출명:□□)"]),
+        (["◎◎정(수출용)"], ["◎◎정(수출용)"]),
+    ],
+)
+async def test_finder_leaves_out_export_only_drugs(
+    names: list[str], expected: list[str]
+) -> None:
+    data = DrugSearchData(
+        query="◎◎정",
+        is_corrected=False,
+        corrected_query=None,
+        results=[make_item(f"20000001{i}", n, "OTC") for i, n in enumerate(names)],
+    )
+    service = FakeDrugSearchService(data)
+
+    found = await SearchDrugFinder(lambda: service).find("◎◎정")
+
+    assert [c.item_name for c in found] == expected
+
+
+@pytest.mark.asyncio
 async def test_finder_returns_empty_list_when_nothing_found() -> None:
     data = DrugSearchData(
         query="없는약", is_corrected=False, corrected_query=None, results=[]
