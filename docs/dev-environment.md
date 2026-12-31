@@ -106,7 +106,7 @@ testImplementation 'org.springframework.boot:spring-boot-starter-test'
 # ai/pyproject.toml  (Python 3.12+, 버전 고정)
 fastapi==0.167.0, uvicorn[standard]==0.56.0, pydantic==2.14.4, pydantic-settings==2.16.4
 python-multipart==0.0.34, httpx==0.29.0
-openai==3.66.0, langgraph==1.3.2, langchain-core==1.9.4, langfuse==5.3.0
+openai==3.66.0, anthropic==2.25.0, langgraph==1.3.2, langchain-core==1.9.4, langfuse==5.3.0
 psycopg[binary]==3.3.10, psycopg-pool==3.3.4, pgvector==0.5.1, rank-bm25==0.2.2
 neo4j==5.28.8, lxml==6.2.1, pandas==3.1.2
 [eval] ragas==0.4.4
@@ -370,6 +370,9 @@ OPENAI_EMBEDDING_MODEL=text-embedding-3-large   # 12/14 결정
 OPENAI_EMBEDDING_DIMENSIONS=1536                 # API dimensions 옵션. schema.sql doc_chunk.embedding VECTOR(1536)과 같아야 함
 OPENAI_JUDGE_MODEL=gpt-4o-mini                   # 위험 판정·근거 검증 공통 판정 모델 (12/28 결정, #125)
 OPENAI_JUDGE_TEMPERATURE=0                       # 판정 모델 temperature. 비우면 보내지 않음 (모델 기본값)
+ANTHROPIC_API_KEY=             # Claude 호출 모듈 (GPT·Claude 비교 실험, #156). 키·예산은 팀 확인 전
+ANTHROPIC_MODEL=claude-opus-5-5
+ANTHROPIC_EFFORT=low           # 생각하는 양 low~max (비우면 low). Opus 5.5는 생각을 끌 수 없어 4초 제한에 맞춤 (#161)
 DATABASE_URL=postgresql://yoyak:yoyak@localhost:5432/yoyak
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=

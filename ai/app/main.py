@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
+from app.clients.claude_client import close_claude_client
 from app.clients.openai_client import close_openai_client
 from app.core.config import get_settings
 from app.core.db import close_db_pool, create_db_pool
@@ -67,6 +68,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await close_openai_client()
         except Exception as exc:  # noqa: BLE001 - 연결 닫기 실패가 서버 종료를 막지 않게 한다
             logger.warning("OpenAI 클라이언트 종료 실패: type=%s", type(exc).__name__)
+        try:
+            await close_claude_client()
+        except Exception as exc:  # noqa: BLE001 - 연결 닫기 실패가 서버 종료를 막지 않게 한다
+            logger.warning("Claude 클라이언트 종료 실패: type=%s", type(exc).__name__)
         try:
             shutdown_langfuse()
         except Exception as exc:  # noqa: BLE001 - 기록 전송 실패가 서버 종료를 막지 않게 한다
