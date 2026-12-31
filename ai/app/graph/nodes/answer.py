@@ -272,7 +272,7 @@ def find_my_record_evidence(request: ChatRequest) -> list[Evidence]:
     return evidence
 
 
-async def _retrieve_one(
+async def retrieve_one(
     sub_question: SubQuestion, request: ChatRequest, deps: ChatDeps
 ) -> SafetyCheckOutcome:
     match sub_question.route:
@@ -307,7 +307,7 @@ async def retrieve_evidence(
 ) -> dict[str, Any]:
     request = state["request"]
     outcomes = await asyncio.gather(
-        *(_retrieve_one(q, request, runtime.context) for q in state["sub_questions"])
+        *(retrieve_one(q, request, runtime.context) for q in state["sub_questions"])
     )
 
     evidence: list[Evidence] = []

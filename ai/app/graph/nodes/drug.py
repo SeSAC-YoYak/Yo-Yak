@@ -61,7 +61,7 @@ def keep_mentions_in_text(
         is_said = any(name in text for text in compact_texts)
         if name and is_said and mention not in kept:
             kept.append(mention)
-    return kept[:MAX_DRUG_MENTIONS]
+    return kept
 
 
 def find_user_texts(state: ChatState) -> list[str]:
@@ -112,6 +112,8 @@ class DrugResolution:
     item_names: dict[str, str] = field(default_factory=dict)
     reply: str | None = None  # 되묻기 또는 거절 문구
     is_refused: bool = False  # 추가 복용: 처방약이라 거절
+    # 말했지만 확인할 수 없는 약: 영양제, DB에 없는 약, 한 번에 확인하는 수를 넘은 약
+    unchecked_names: tuple[str, ...] = ()
 
 
 def _refuse_prescription(request: ChatRequest, matched_by: str) -> DrugResolution:
@@ -145,7 +147,8 @@ async def confirm_drugs(
         return DrugResolution(reply=CLARIFY_REPLIES[request.topic])
 
     item_names: dict[str, str] = {}
-    for mention in mentions:
+    unchecked_names = [m.name for m in mentions[MAX_DRUG_MENTIONS:]]
+    for mention in mentions[:MAX_DRUG_MENTIONS]:
         matched = match_current_medications(mention, request)
         if matched:
             if is_extra_dose and any(
@@ -156,6 +159,8 @@ async def confirm_drugs(
             for m in matched:
                 if m.item_seq and m.medication_type != MedicationType.SUPPLEMENT:
                     item_names.setdefault(m.item_seq, m.display_name)
+                else:
+                    unchecked_names.append(m.display_name)
             continue
         if not mention.is_product_name:
             return DrugResolution(reply=product_name_needed_reply(mention.name))
@@ -178,7 +183,7 @@ async def confirm_drugs(
         len(mentions),
         len(item_names),
     )
-    return DrugResolution(item_names)
+    return DrugResolution(item_names, unchecked_names=tuple(unchecked_names))
 
 
 async def resolve_drug_names(
