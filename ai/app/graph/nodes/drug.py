@@ -11,6 +11,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import record_step
 from app.graph.adapters.base import DrugCandidate, DrugMention
 from app.graph.deps import ChatDeps
 from app.graph.messages import (
@@ -128,6 +129,7 @@ async def resolve_drug_names(
         mentions = await deps.drug_name_extractor.extract(text)
     except DependencyUnavailableError:
         # 약을 확정하지 못하면 확인할 수 없다. 상담 전체를 503으로 끝내지 않고 이름을 되묻는다
+        record_step(fallback=True)
         logger.warning("약 이름 찾기 실패, 되묻기: sessionId=%s", request.session_id)
         mentions = []
     mentions = keep_mentions_in_text(mentions, text)

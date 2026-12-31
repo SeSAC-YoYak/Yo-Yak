@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from app.clients.openai_client import parse_structured
 from app.core.config import get_settings
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import record_step
 from app.graph.adapters.base import VerifyResult
 from app.graph.adapters.llm import load_prompt
 from app.graph.adapters.stubs import FORBIDDEN_PHRASES, SENTENCE_BOUNDARY
@@ -111,6 +112,7 @@ async def judge_sentences(
         else:
             verdicts[i] = result
     if failed:
+        record_step(fallback=True, failedCount=failed)
         logger.warning(
             "근거 검증 LLM 실패: failed=%d, total=%d (글자 비교로 대신함)",
             failed,
@@ -146,6 +148,11 @@ class LlmVerifier:
                 used_ids.extend(i for i in ids if i not in used_ids)
             else:
                 removed.append(sentence)
+        record_step(
+            keptCount=len(kept),
+            removedCount=len(removed),
+            blockedCount=len(blocked),
+        )
         logger.info(
             "근거 검증: kept=%d, removed=%d, blocked=%d",
             len(kept),
