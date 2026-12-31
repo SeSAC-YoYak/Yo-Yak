@@ -4,6 +4,7 @@
 """
 
 import json
+import logging
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -259,6 +260,28 @@ async def test_step_error_leaves_only_type_name(
     assert attributes["langfuse.observation.status_message"] == "ValueError"
     assert "unexpected input" not in f"{attributes} {span.status.description}"
     assert not span.events
+
+
+@pytest.mark.asyncio
+async def test_summary_error_does_not_break_the_step(
+    langfuse: Langfuse,
+    exporter: InMemorySpanExporter,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """요약할 수 없는 값을 돌려줘도 노드 결과는 그대로 나가고 경고만 남는다 (#194 리뷰)."""
+
+    async def odd_step() -> dict[str, Any]:
+        record_step(masked=True)
+        return {"intent": None, "content": "비밀 문장"}
+
+    with caplog.at_level(logging.WARNING, logger=step_log.__name__):
+        update = await step_log.traced(odd_step)()
+
+    assert update == {"intent": None, "content": "비밀 문장"}
+    assert "step=odd_step, type=AttributeError" in caplog.text
+    assert "비밀 문장" not in caplog.text
+    # 요약은 빠져도 단계와 따로 남긴 값은 기록된다
+    assert output_of(spans_of(langfuse, exporter)["odd_step"]) == {"masked": True}
 
 
 @pytest.mark.asyncio
