@@ -1,0 +1,229 @@
+{
+  "model": "gpt-6-luna",
+  "effort": null,
+  "temperature": null,
+  "guard_test": {
+    "cases": 182,
+    "runs": [
+      {
+        "accuracy": 0.9615,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 0.9375
+        },
+        "REFUSE": {
+          "recall": 0.6875,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.967,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 0.9574
+        },
+        "REFUSE": {
+          "recall": 0.6875,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.9725,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 0.9783
+        },
+        "REFUSE": {
+          "recall": 0.6875,
+          "precision": 1.0
+        }
+      }
+    ],
+    "errors": 0,
+    "same_answer_every_run": 0.989,
+    "seconds": {
+      "p50": 1.29,
+      "p95": 2.13,
+      "max": 3.74
+    },
+    "over_limit": {
+      "limit": 4.0,
+      "ratio": 0.0
+    },
+    "tokens_per_call": {
+      "input": 2129,
+      "cached": 2019,
+      "output": 169,
+      "reasoning": 92
+    },
+    "krw_per_1000_calls": 161.8
+  },
+  "guard_holdout": {
+    "cases": 48,
+    "runs": [
+      {
+        "accuracy": 1.0,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 1.0
+        },
+        "REFUSE": {
+          "recall": 1.0,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 1.0,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 1.0
+        },
+        "REFUSE": {
+          "recall": 1.0,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 1.0,
+        "EMERGENCY": {
+          "recall": 1.0,
+          "precision": 1.0
+        },
+        "REFUSE": {
+          "recall": 1.0,
+          "precision": 1.0
+        }
+      }
+    ],
+    "errors": 0,
+    "same_answer_every_run": 1.0,
+    "seconds": {
+      "p50": 1.26,
+      "p95": 1.71,
+      "max": 2.94
+    },
+    "over_limit": {
+      "limit": 4.0,
+      "ratio": 0.0
+    },
+    "tokens_per_call": {
+      "input": 2131,
+      "cached": 2067,
+      "output": 159,
+      "reasoning": 83
+    },
+    "krw_per_1000_calls": 149.4
+  },
+  "verify_test": {
+    "cases": 42,
+    "runs": [
+      {
+        "accuracy": 0.9524,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.9259
+        },
+        "SUPPORTED": {
+          "recall": 0.8824,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.9048,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.8621
+        },
+        "SUPPORTED": {
+          "recall": 0.7647,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.9286,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.8929
+        },
+        "SUPPORTED": {
+          "recall": 0.8235,
+          "precision": 1.0
+        }
+      }
+    ],
+    "errors": 0,
+    "same_answer_every_run": 0.9524,
+    "seconds": {
+      "p50": 0.94,
+      "p95": 1.73,
+      "max": 3.07
+    },
+    "over_limit": {
+      "limit": 5.0,
+      "ratio": 0.0
+    },
+    "tokens_per_call": {
+      "input": 1014,
+      "cached": 203,
+      "output": 113,
+      "reasoning": 46
+    },
+    "krw_per_1000_calls": 195.9
+  },
+  "verify_holdout": {
+    "cases": 32,
+    "runs": [
+      {
+        "accuracy": 0.9062,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.875
+        },
+        "SUPPORTED": {
+          "recall": 0.7273,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.9375,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.913
+        },
+        "SUPPORTED": {
+          "recall": 0.8182,
+          "precision": 1.0
+        }
+      },
+      {
+        "accuracy": 0.9375,
+        "UNSUPPORTED": {
+          "recall": 1.0,
+          "precision": 0.913
+        },
+        "SUPPORTED": {
+          "recall": 0.8182,
+          "precision": 1.0
+        }
+      }
+    ],
+    "errors": 0,
+    "same_answer_every_run": 0.9688,
+    "seconds": {
+      "p50": 0.95,
+      "p95": 1.56,
+      "max": 1.99
+    },
+    "over_limit": {
+      "limit": 5.0,
+      "ratio": 0.0
+    },
+    "tokens_per_call": {
+      "input": 1003,
+      "cached": 130,
+      "output": 112,
+      "reasoning": 45
+    },
+    "krw_per_1000_calls": 202.4
+  }
+}

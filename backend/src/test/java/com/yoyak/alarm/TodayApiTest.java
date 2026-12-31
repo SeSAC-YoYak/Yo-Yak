@@ -1,6 +1,7 @@
 package com.yoyak.alarm;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.empty;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,6 +35,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -347,6 +349,28 @@ class TodayApiTest {
         assertThat(response.remainingCount()).isZero();
         // 하루 더 지나면 고칠 수 있는 기간이 끝나 카드에서 사라진다
         assertThat(getToday(NOW.plusDays(1)).pastMissed()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TDY-01 지난 미복용 카드에서 고친 약은 고친 상태로 남아 다시 바꿀 수 있다")
+    void pastMissedAfterCorrect() {
+        DoseSlot dinner = saveSlot(YESTERDAY, SlotType.DINNER, 19, 0);
+        DoseRecord taken = addRecord(dinner, otc("먹은 걸로 고친 약"));
+        DoseRecord notTaken = addRecord(dinner, otc("못 먹은 걸로 고친 약"));
+        DoseRecord checked = addRecord(dinner, otc("체크리스트로 먹은 약"));
+        take(checked, at(YESTERDAY, 19, 5));
+        for (DoseRecord doseRecord : List.of(taken, notTaken)) {
+            doseRecord.startReminding();
+            doseRecord.markMissed();
+        }
+        taken.correctToTaken(at(YESTERDAY, 19, 0), CheckedVia.PAST_CARD, NOW);
+        notTaken.correctToNotTaken(CheckedVia.PAST_CARD, NOW);
+
+        assertThat(getToday(NOW).pastMissed())
+            .extracting(TodayResponse.PastMissed::doseRecordId, TodayResponse.PastMissed::doseStatus)
+            .containsExactlyInAnyOrder(
+                tuple(taken.getId(), DoseStatus.TAKEN),
+                tuple(notTaken.getId(), DoseStatus.NOT_TAKEN));
     }
 
     @Test

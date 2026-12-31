@@ -8,8 +8,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # ai/.env (실행 위치와 상관없이 ai 폴더 기준). 루트 .env(docker compose용)와는 다른 파일이다.
 AI_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# 위험 판정(GRD-01)·근거 검증(GRD-02) 비교 실험을 이 모델로 했다 (docs/experiments/grd01·grd02)
-DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
+# 위험 판정(GRD-01)·근거 검증(GRD-02) 판정 모델. gpt-4o-mini가 2027-01-14에 종료되어 바꿨다
+# (비교 결과: docs/experiments/judge-model-compare.md)
+DEFAULT_JUDGE_MODEL = "gpt-6-luna"
+
+# OpenAI reasoning effort 값 (Responses API reasoning.effort)
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 # Claude effort 값 (Anthropic API output_config.effort)
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -36,11 +40,13 @@ class Settings(BaseSettings):
 
     openai_api_key: SecretStr | None = None
     openai_model: str | None = None
-    # 위험 판정·근거 검증이 같이 쓰는 판정 모델. 상담용 OPENAI_MODEL(gpt-6-luna)은 temperature를
-    # 받지 않아 판정 호출이 매번 실패하므로 따로 둔다 (12/24 400 확인). 비어 있으면 기본 모델을 쓴다.
+    # 위험 판정·근거 검증이 같이 쓰는 판정 모델. 상담용 OPENAI_MODEL을 바꿔도 판정이 바뀌지 않게
+    # 따로 둔다. 비어 있으면 기본 모델을 쓴다.
     openai_judge_model: str = DEFAULT_JUDGE_MODEL
     # 비어 있으면 temperature를 보내지 않는다 (temperature를 받지 않는 모델로 바꿀 때)
     openai_judge_temperature: float | None = 0
+    # gpt-6-luna는 "none"일 때만 temperature=0을 받는다 (12/30 확인). 비어 있으면 보내지 않는다
+    openai_judge_reasoning_effort: ReasoningEffort | None = "none"
     openai_embedding_model: str = "text-embedding-3-large"
     # schema.sql doc_chunk.embedding VECTOR(1536)과 같아야 한다 (12/14 결정)
     openai_embedding_dimensions: int = 1536
@@ -69,6 +75,7 @@ class Settings(BaseSettings):
         "openai_api_key",
         "openai_model",
         "openai_judge_temperature",
+        "openai_judge_reasoning_effort",
         "anthropic_api_key",
         "anthropic_model",
         "database_url",

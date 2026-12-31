@@ -48,7 +48,7 @@ from app.clients.tool_calling import (
     ToolStep,
     ToolTurn,
 )
-from app.core.config import get_settings
+from app.core.config import ReasoningEffort, get_settings
 from app.core.exceptions import DependencyUnavailableError
 from app.core.tracing import get_langfuse
 
@@ -326,6 +326,7 @@ async def parse_structured[T: BaseModel](
     model: str | None = None,
     temperature: float | None = None,
     max_output_tokens: int | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
 ) -> T:
     """글이나 사진을 읽어 schema 객체로 돌려준다.
 
@@ -335,6 +336,7 @@ async def parse_structured[T: BaseModel](
     schema: 모든 칸을 필수로 두고, 없을 수 있는 값은 None을 허용하는 타입으로 표시한다.
     user_input, image: 둘 중 하나는 필수.
     image: 개인정보를 제거한 사진만 넘긴다. image_media_type을 함께 넘긴다.
+    reasoning_effort: 비우면 보내지 않는다 (모델 기본값 적용).
     나머지는 generate_text와 같다.
     """
     operation = "parse_structured"
@@ -355,6 +357,9 @@ async def parse_structured[T: BaseModel](
             text={"format": output_format},
             temperature=omit if temperature is None else temperature,
             max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
+            reasoning=omit
+            if reasoning_effort is None
+            else {"effort": reasoning_effort},
             store=False,
         )
 

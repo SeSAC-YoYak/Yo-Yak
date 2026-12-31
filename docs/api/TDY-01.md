@@ -105,7 +105,7 @@ URL: /api/v1/today
 | activeAlarm.alarmId | Long | N | [먹었어요]·[미룰게요]에 쓰는 지금 단계의 복용 알림 ID. 다음 알림 예정(UPCOMING)이거나, 이미 응답한(미룬) 알림이거나, 만들어진 알림이 없으면 null |
 | activeAlarm.slotState | String | Y | `UPCOMING` (다음 알림) / `REMINDING` (알림 중·미룸) / `MISSED` (미복용 기록됨, [지금 먹었어요]) |
 | activeAlarm.canSnooze | Boolean | Y | 마지막 알림(4단계)이면 false |
-| pastMissed[] | Object[] | Y | 어제 시간대 중 체크 없이 지나간 약 (MISSED). 먹었어요 ↔ 못 먹었어요로 정정하고, 정정한 뒤에도 전날까지 다시 바꿀 수 있음 (DOS-01, 12/9 결정) |
+| pastMissed[] | Object[] | Y | 어제 시간대 중 체크 없이 지나간 약(MISSED)과, 카드에서 정정한 약(TAKEN·NOT_TAKEN). 정정한 약도 그날은 남아서 다시 바꿀 수 있음 (DOS-01, 12/9 결정) |
 | slots[] | Object[] | Y | 오늘 시간대별 일정. 처방약은 prescriptionName으로 화면에서 묶음 |
 | slots[].items[].doseStatus | String | Y | SCHEDULED / REMINDING / TAKEN / MISSED / NOT_TAKEN |
 | asNeededMedications[] | Object[] | Y | '필요할 때만' 약. 먹은 것은 DOS-02로 기록 |

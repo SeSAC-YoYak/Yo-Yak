@@ -19,10 +19,10 @@ from app.guardrail.rules import DangerRules
 from app.schemas.chat import HistoryItem, Topic
 
 # [임시] 상담 전체 10초(NFR-007) 안에서 의도 분류·검색 시간을 남긴다.
-# 12/23 gpt-4o-mini 비교 실험: 평균 1.8초, p95 2.5초, 3초 초과 2.4%. 키워드로 빠지는 일을 줄이려고 4초로 둔다
+# 12/30 gpt-6-luna 비교 실험: 중간 0.9초, p95 1.5초, 최대 2.9초. 키워드로 빠지는 일을 줄이려고 4초로 둔다
 GUARD_JUDGE_TIMEOUT_SECONDS = 4.0
-# 판정 모델·temperature는 OPENAI_JUDGE_MODEL·OPENAI_JUDGE_TEMPERATURE에서 읽는다 (근거 검증과 같은 값).
-# 상담용 OPENAI_MODEL은 temperature를 받지 않는 모델일 수 있어서 쓰지 않는다 (12/24 gpt-6-luna 400 확인)
+# 모델·temperature·reasoning effort는 OPENAI_JUDGE_* 설정에서 읽는다 (근거 검증과 같은 값).
+# 상담용 OPENAI_MODEL을 바꿔도 판정이 바뀌지 않게 따로 둔다
 GUARD_HISTORY_SIZE = 4
 
 DangerLevel = Literal["A", "B", "S", "NONE"]
@@ -74,4 +74,5 @@ class LlmGuardJudge:
             model=settings.openai_judge_model,
             timeout=GUARD_JUDGE_TIMEOUT_SECONDS,
             temperature=settings.openai_judge_temperature,
+            reasoning_effort=settings.openai_judge_reasoning_effort,
         )

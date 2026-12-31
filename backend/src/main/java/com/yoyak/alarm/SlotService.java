@@ -142,6 +142,14 @@ public class SlotService {
             .count();
     }
 
+    void finishIfAllTaken(DoseSlot doseSlot, OffsetDateTime now) {
+        List<DoseRecord> doseRecords = doseRecordRepository.findChecklistRecords(
+            doseSlot.getId(), AlarmReminderService.ALARM_TARGET_STATUSES);
+        if(countRemaining(doseRecords) == 0) {
+            finish(doseSlot, now);
+        }
+    }
+
     // 오늘 화면에서 체크하면 alarmId가 없다. 응답을 남기지 않으면 다 먹은 뒤에도 알림이 다시 뜬다
     private void finish(DoseSlot doseSlot, OffsetDateTime now) {
         doseSlot.stopAlarm();

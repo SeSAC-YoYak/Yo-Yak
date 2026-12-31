@@ -46,18 +46,21 @@ def test_judge_model_defaults_match_experiments():
     # 위험 판정·근거 검증 비교 실험과 같은 값. 설정을 안 해도 동작이 바뀌지 않는다
     settings = make_settings()
 
-    assert settings.openai_judge_model == DEFAULT_JUDGE_MODEL == "gpt-4o-mini"
+    assert settings.openai_judge_model == DEFAULT_JUDGE_MODEL == "gpt-6-luna"
     assert settings.openai_judge_temperature == 0
+    assert settings.openai_judge_reasoning_effort == "none"
 
 
-def test_judge_model_and_temperature_from_env(monkeypatch):
+def test_judge_settings_from_env(monkeypatch):
     monkeypatch.setenv("OPENAI_JUDGE_MODEL", "judge-test-model")
     monkeypatch.setenv("OPENAI_JUDGE_TEMPERATURE", "0.2")
+    monkeypatch.setenv("OPENAI_JUDGE_REASONING_EFFORT", "low")
 
     settings = make_settings()
 
     assert settings.openai_judge_model == "judge-test-model"
     assert settings.openai_judge_temperature == 0.2
+    assert settings.openai_judge_reasoning_effort == "low"
 
 
 def test_blank_judge_temperature_means_not_sent(monkeypatch):
@@ -65,6 +68,13 @@ def test_blank_judge_temperature_means_not_sent(monkeypatch):
     monkeypatch.setenv("OPENAI_JUDGE_TEMPERATURE", "")
 
     assert make_settings().openai_judge_temperature is None
+
+
+def test_blank_judge_reasoning_effort_means_not_sent(monkeypatch):
+    # reasoning을 받지 않는 모델로 바꿀 때 'OPENAI_JUDGE_REASONING_EFFORT='로 비운다
+    monkeypatch.setenv("OPENAI_JUDGE_REASONING_EFFORT", "")
+
+    assert make_settings().openai_judge_reasoning_effort is None
 
 
 def test_blank_judge_model_falls_back_to_default(monkeypatch):

@@ -132,4 +132,28 @@ public class DoseRecord {
         this.doseStatus = DoseStatus.TAKEN;
     }
 
+    public boolean isCorrectable() {
+        return doseStatus == DoseStatus.MISSED || doseStatus == DoseStatus.TAKEN || doseStatus == DoseStatus.NOT_TAKEN;
+    }
+
+    public void correctToTaken(OffsetDateTime takenAt, CheckedVia checkedVia, OffsetDateTime correctedAt) {
+        correct(DoseStatus.TAKEN, checkedVia, correctedAt);
+        this.takenAt = Objects.requireNonNull(takenAt);
+    }
+
+    public void correctToNotTaken(CheckedVia checkedVia, OffsetDateTime correctedAt) {
+        correct(DoseStatus.NOT_TAKEN, checkedVia, correctedAt);
+        this.takenAt = null;
+    }
+
+    private void correct(DoseStatus result, CheckedVia checkedVia, OffsetDateTime correctedAt) {
+        if (!isCorrectable() || doseStatus == result) {
+            throw new IllegalStateException("정정할 수 없는 기록입니다: " + id + ", " + doseStatus + " → " + result);
+        }
+        this.doseStatus = result;
+        this.mealTaken = null;
+        this.checkedVia = Objects.requireNonNull(checkedVia);
+        this.checkedAt = Objects.requireNonNull(correctedAt);
+    }
+
 }
