@@ -579,7 +579,7 @@ async def test_parse_structured_classifies_text(mock_api) -> None:
     assert output_format["type"] == "json_schema"
     assert output_format["strict"] is True
     assert output_format["schema"]["required"] == ["intent"]
-    # 정하지 않은 temperature·max_output_tokens는 null로도 보내지 않는다
+    # 정하지 않은 temperature·max_output_tokens·reasoning은 null로도 보내지 않는다
     assert body == {
         "model": "test-model",
         "instructions": "테스트 프롬프트",
@@ -634,10 +634,12 @@ async def test_parse_structured_masks_and_guards_with_image(mock_api, caplog) ->
         history=[ChatTurn("user", "가나다의원에서 받았어요")],
         temperature=0,
         max_output_tokens=200,
+        reasoning_effort="none",
     )
 
     body = json.loads(requests[0].content)
     assert body["temperature"] == 0
+    assert body["reasoning"] == {"effort": "none"}
     assert body["max_output_tokens"] == 200
     history, context, question = body["input"]
     assert history == {"role": "user", "content": "[병원]에서 받았어요"}
