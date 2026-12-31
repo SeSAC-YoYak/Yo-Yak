@@ -33,12 +33,16 @@ public class AiServerClient {
     private static final String INTERNAL_API_KEY_HEADER = "X-Internal-Api-Key";
     private static final String HEALTH_PATH = "/ai/v1/health";
     private static final String DRUG_SEARCH_PATH = "/ai/v1/drugs/search";
+    private static final String DRUG_INFO_PATH = "/ai/v1/drugs/{itemSeq}";
+    private static final String DOSAGE_LIMIT_PATH = "/ai/v1/drugs/{itemSeq}/dosage-limits";
     private static final String RECOGNITION_PATH = "/ai/v1/prescriptions/recognize";
     // AI 서버 주소가 응답하지 않을 때 OS 기본값만큼 기다리지 않도록 연결 대기 시간을 따로 둔다
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
     // 헬스 체크 응답 대기 시간
     private static final Duration HEALTH_READ_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration DRUG_SEARCH_READ_TIMEOUT = Duration.ofSeconds(10);
+    // DRG-01·DRG-02는 DB 조회만 한다. REG-06이 둘을 차례로 부르므로 짧게 둔다
+    private static final Duration DRUG_INFO_READ_TIMEOUT = Duration.ofSeconds(5);
     // REG-01: AI 서버의 OpenAI 제한 20초 + 사진 정리·DB 대조 시간
     private static final Duration RECOGNITION_READ_TIMEOUT = Duration.ofSeconds(25);
 
@@ -48,6 +52,7 @@ public class AiServerClient {
     // 상담은 정책정의서 9번(10초, 사진 있는 메시지 20초)을 따른다
     private final RestClient healthClient;
     private final RestClient drugSearchClient;
+    private final RestClient drugInfoClient;
     private final RestClient recognitionClient;
 
     public AiServerClient(AppProperties properties) {
@@ -59,6 +64,7 @@ public class AiServerClient {
             .build();
         this.healthClient = createRestClient(HEALTH_READ_TIMEOUT);
         this.drugSearchClient = createRestClient(DRUG_SEARCH_READ_TIMEOUT);
+        this.drugInfoClient = createRestClient(DRUG_INFO_READ_TIMEOUT);
         this.recognitionClient = createRestClient(RECOGNITION_READ_TIMEOUT);
     }
 
@@ -108,6 +114,26 @@ public class AiServerClient {
             });
     }
 
+    // REG-06 → DRG-01
+    public DrugInfoResult getDrugInfo(String itemSeq) {
+        RestClient.RequestHeadersSpec<?> request = drugInfoClient.get()
+            .uri(DRUG_INFO_PATH, itemSeq);
+
+        return exchange(request, DRUG_INFO_PATH, Set.of(ErrorCode.DRUG_NOT_FOUND),
+            new ParameterizedTypeReference<ApiResponse<DrugInfoResult>>() {
+            });
+    }
+
+    // REG-06 → DRG-02
+    public DosageLimitResult getDosageLimit(String itemSeq, int age) {
+        RestClient.RequestHeadersSpec<?> request = drugInfoClient.get()
+            .uri(DOSAGE_LIMIT_PATH + "?age={age}", itemSeq, age);
+
+        return exchange(request, DOSAGE_LIMIT_PATH, Set.of(ErrorCode.DRUG_NOT_FOUND),
+            new ParameterizedTypeReference<ApiResponse<DosageLimitResult>>() {
+            });
+    }
+
     // REG-01 → REG-09. AI 서버는 image 말고 다른 칸이 있으면 거절하므로 사진만 보낸다
     public PrescriptionRecognitionResult recognizePrescription(byte[] image, MediaType mediaType) {
         ByteArrayResource resource = new ByteArrayResource(image) {
@@ -132,7 +158,7 @@ public class AiServerClient {
             });
     }
 
-    // 200이면 data를 돌려준다. 400은 passThrough에 있는 오류만 그대로 알리고, 나머지는 모두 AI_UNAVAILABLE로 바꾼다
+    // 200이면 data를 돌려준다. 400·404는 passThrough에 있는 오류만 그대로 알리고, 나머지는 모두 AI_UNAVAILABLE로 바꾼다
     private <T> T exchange(RestClient.RequestHeadersSpec<?> request, String path, Set<ErrorCode> passThrough,
                            ParameterizedTypeReference<ApiResponse<T>> responseType) {
         try {
@@ -145,7 +171,8 @@ public class AiServerClient {
                     }
                     return body.data();
                 }
-                if (response.getStatusCode().isSameCodeAs(HttpStatus.BAD_REQUEST)) {
+                if (response.getStatusCode().isSameCodeAs(HttpStatus.BAD_REQUEST)
+                    || response.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)) {
                     ApiResponse<Void> body = response.bodyTo(new ParameterizedTypeReference<ApiResponse<Void>>() {
                     });
                     for (ErrorCode errorCode : passThrough) {
