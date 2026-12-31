@@ -2,9 +2,12 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from app.core.exceptions import DependencyUnavailableError
 from app.graph.adapters.document_search import (
     DOCUMENT_TOP_K,
     SYMPTOM_TOP_K,
@@ -16,6 +19,7 @@ from app.retrieval.keyword_search import KeywordSearcher, KeywordSearchResult
 from app.retrieval.models import ChunkHit, SearchFilters, SearchType, SourceType
 from app.retrieval.query_expansion import QueryExpander
 from app.retrieval.tokenizer import KoreanTokenizer
+from app.routers.chat import get_chat_service
 from app.schemas.chat import Source
 from app.schemas.search import SearchRequest, SearchResponseData, SearchResultItem
 from app.services.search_service import SearchService
@@ -86,7 +90,7 @@ def chunk(content: str, item_seq: str = "200000004") -> ChunkHit:
 async def test_symptom_search_keeps_filters_and_asks_for_more_results() -> None:
     service = FakeSearchService()
 
-    found = await SearchDocumentSearcher(service).search(SYMPTOM_SEARCH)
+    found = await SearchDocumentSearcher(lambda: service).search(SYMPTOM_SEARCH)
 
     (request,) = service.requests
     assert request.query == "두통 편두통"
@@ -120,7 +124,7 @@ async def test_search_in_own_medicines_uses_default_size() -> None:
         item_seqs=("200000001",),
     )
 
-    await SearchDocumentSearcher(service).search(question)
+    await SearchDocumentSearcher(lambda: service).search(question)
 
     (request,) = service.requests
     assert request.filters.item_seqs == ["200000001"]
@@ -133,7 +137,7 @@ async def test_search_in_own_medicines_uses_default_size() -> None:
 async def test_results_without_evidence_are_not_used() -> None:
     service = FakeSearchService(has_evidence=False)
 
-    assert await SearchDocumentSearcher(service).search(SYMPTOM_SEARCH) == []
+    assert await SearchDocumentSearcher(lambda: service).search(SYMPTOM_SEARCH) == []
 
 
 @pytest.mark.asyncio
@@ -145,7 +149,7 @@ async def test_terms_are_searched_one_by_one_when_joined_terms_find_nothing() ->
         fallback_texts=("구역", "구토", "메스꺼"),
     )
 
-    found = await SearchDocumentSearcher(service).search(question)
+    found = await SearchDocumentSearcher(lambda: service).search(question)
 
     assert [r.query for r in service.requests] == [
         "구역 구토 메스꺼",
@@ -162,7 +166,7 @@ async def test_terms_are_not_searched_again_when_joined_terms_find_evidence() ->
     service = FakeSearchService()
     question = replace(SYMPTOM_SEARCH, fallback_texts=("두통", "편두통"))
 
-    await SearchDocumentSearcher(service).search(question)
+    await SearchDocumentSearcher(lambda: service).search(question)
 
     assert [r.query for r in service.requests] == ["두통 편두통"]
 
@@ -172,7 +176,7 @@ async def test_symptom_filter_matches_written_efficacy_only() -> None:
     service = FakeSearchService()
     question = replace(SYMPTOM_SEARCH, exclude_item_seqs=("200000009",))
 
-    await SearchDocumentSearcher(service).search(question)
+    await SearchDocumentSearcher(lambda: service).search(question)
 
     (is_match,) = service.filters
     assert is_match is not None
@@ -189,7 +193,7 @@ async def test_planned_symptom_question_uses_normal_search() -> None:
     service = FakeSearchService()
     question = replace(SYMPTOM_SEARCH, etc_otc=None, efficacy_terms=())
 
-    await SearchDocumentSearcher(service).search(question)
+    await SearchDocumentSearcher(lambda: service).search(question)
 
     assert service.filters == [None]
     assert service.requests[0].filters.etc_otc is None
@@ -238,8 +242,22 @@ async def test_symptom_in_efficacy_wins_even_when_query_has_no_key_terms() -> No
         {"200000001": same, "200000002": same},
     )
 
-    found = await SearchDocumentSearcher(SearchService(searcher)).search(SYMPTOM_SEARCH)
+    service = SearchService(searcher)
+    found = await SearchDocumentSearcher(lambda: service).search(SYMPTOM_SEARCH)
 
     assert keyword.key_terms == [()]
     # 순위가 낮아도 두통이 적힌 약이 그 성분 구성의 대표가 된다
     assert [e.source.item_seq for e in found if e.source] == ["200000002"]
+
+
+@pytest.mark.asyncio
+async def test_chat_uses_real_searcher_and_fails_before_it_is_ready() -> None:
+    state = SimpleNamespace(hybrid_searcher=None)
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=state))
+    # 검색기가 준비되지 않아도 상담 서비스는 만들어진다 (119 안내)
+    searcher = get_chat_service(request).deps.document_searcher
+
+    with pytest.raises(DependencyUnavailableError) as raised:
+        await searcher.search(SYMPTOM_SEARCH)
+
+    assert raised.value.dependency == "search"

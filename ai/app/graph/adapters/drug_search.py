@@ -1,5 +1,7 @@
 """REG-10 의약품 이름 검색(DrugSearchService, #61)을 상담 그래프의 DrugFinder로 감싼다."""
 
+from collections.abc import Callable
+
 from app.graph.adapters.base import DrugCandidate
 from app.schemas.drug_search import DrugSearchType
 from app.services.drug_search_service import DrugSearchService
@@ -14,11 +16,13 @@ class SearchDrugFinder:
     DB 실패는 DependencyUnavailableError로 올라가고, 상담은 503으로 끝난다.
     """
 
-    def __init__(self, service: DrugSearchService) -> None:
-        self._service = service
+    def __init__(self, create_service: Callable[[], DrugSearchService]) -> None:
+        self._create_service = create_service
 
     async def find(self, name: str) -> list[DrugCandidate]:
-        data = await self._service.search(name, DrugSearchType.ALL, DRUG_SEARCH_LIMIT)
+        data = await self._create_service().search(
+            name, DrugSearchType.ALL, DRUG_SEARCH_LIMIT
+        )
         return [
             DrugCandidate(
                 item_seq=item.item_seq,
