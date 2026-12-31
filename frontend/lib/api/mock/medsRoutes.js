@@ -50,6 +50,8 @@ const DRUGS = {
     ingredients: [{ ingredientName: "예시성분 가", amount: 10, unit: "mg" }],
     efficacy: "예시 효능 문구예요. (개발용 데이터)",
     caution: "예시 주의사항 문구예요. (개발용 데이터)",
+    // 약 상세 '함께 먹는 약'의 서버 장애 상태(null) 확인용
+    withOtherUnavailable: true,
   },
   200000102: {
     itemName: "예시정B5밀리그램(예시성분나)",
@@ -65,6 +67,8 @@ const DRUGS = {
     ingredients: [{ ingredientName: "예시성분 라", amount: 500, unit: "mg" }],
     efficacy: "예시 효능 문구예요. (개발용 데이터)",
     caution: null,
+    // 음주 주의를 확인했지만 문장이 없는 상태(hasCaution false) 확인용
+    alcoholChecked: true,
   },
   200000201: {
     itemName: "예시해열정500밀리그램(예시성분다)",
@@ -959,10 +963,13 @@ export const MEDS_ROUTES = [
             drug.efficacy || drug.caution
               ? { efficacy: drug.efficacy ?? null, caution: drug.caution ?? null, sourceName }
               : null,
+          // 실제 서버처럼 기본은 확인하지 못함(null). 문장이 있으면 true, 확인했지만 없으면 false
           alcoholCaution: drug.alcohol
             ? { hasCaution: true, sentence: drug.alcohol, sourceName }
-            : { hasCaution: false, sentence: null, sourceName: null },
-          withOtherMedications,
+            : drug.alcoholChecked
+              ? { hasCaution: false, sentence: null, sourceName: null }
+              : null,
+          withOtherMedications: drug.withOtherUnavailable ? null : withOtherMedications,
         },
         "조회했어요.",
       );
