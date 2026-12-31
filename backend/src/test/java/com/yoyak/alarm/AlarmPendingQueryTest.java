@@ -127,6 +127,28 @@ class AlarmPendingQueryTest {
     }
 
     @Test
+    @DisplayName("끝난 회차의 복용 알림과 한 번 더 알림은 날짜가 지나면 돌려주지 않는다")
+    void finishedSlotAfterMidnight() {
+        dose(lunch, 4, at(14, 0));
+        Alarm nudge = alarmRepository.save(Alarm.nudge(lunch, guardian, guardianLink, at(14, 10)));
+        lunch.stopAlarm();
+
+        assertThat(pendingIds(patient, at(23, 59))).containsExactly(nudge.getId());
+        assertThat(pendingIds(patient, at(0, 0).plusDays(1))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("자정을 넘겨 아직 알림 중인 어제 회차와 보호자의 미복용 알림은 날짜가 지나도 남는다")
+    void remainAfterMidnight() {
+        lunch.stopAlarm();
+        Alarm missed = missed(guardianLink, at(14, 15));
+        Alarm bedtime = dose(slot(patient, SlotType.BEDTIME, at(23, 30)), 2, at(23, 45));
+
+        assertThat(pendingIds(patient, at(0, 10).plusDays(1))).containsExactly(bedtime.getId());
+        assertThat(pendingIds(guardian, at(0, 10).plusDays(1))).containsExactly(missed.getId());
+    }
+
+    @Test
     @DisplayName("보호자 본인의 약 알림이 더 새로워도 부모님의 미복용 알림은 남는다")
     void guardianOwnAlarmDoesNotHideMissed() {
         lunch.stopAlarm();
