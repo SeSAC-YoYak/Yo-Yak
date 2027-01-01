@@ -49,6 +49,27 @@ class DoseRecordTest {
     }
 
     @Test
+    @DisplayName("필요할 때만 약의 기록은 회차 없이 TAKEN으로 만들고, 먹은 시각과 기록한 시각을 따로 남긴다")
+    void asNeeded() {
+        Medication medication = doseRecord.getMedication();
+        OffsetDateTime checkedAt = SCHEDULED_AT.plusHours(2);
+
+        DoseRecord asNeeded = DoseRecord.asNeeded(
+            medication, new BigDecimal("0.5"), SCHEDULED_AT, CheckedVia.DRAWER, checkedAt);
+
+        assertThat(asNeeded.isTaken()).isTrue();
+        assertThat(asNeeded.getDoseSlot()).isNull();
+        assertThat(asNeeded.getMedication()).isSameAs(medication);
+        assertThat(asNeeded.getDeviceUser()).isSameAs(medication.getDeviceUser());
+        assertThat(asNeeded.getDoseAmount()).isEqualByComparingTo("0.5");
+        assertThat(asNeeded.getDoseUnit()).isEqualTo("정");
+        assertThat(asNeeded.getTakenAt()).isEqualTo(SCHEDULED_AT);
+        assertThat(asNeeded.getCheckedAt()).isEqualTo(checkedAt);
+        assertThat(asNeeded.getCheckedVia()).isEqualTo(CheckedVia.DRAWER);
+        assertThat(asNeeded.getMealTaken()).isNull();
+    }
+
+    @Test
     @DisplayName("SCHEDULED 기록은 REMINDING이 된다")
     void scheduledToReminding() {
         doseRecord.startReminding();

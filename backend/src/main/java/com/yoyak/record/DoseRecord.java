@@ -105,6 +105,21 @@ public class DoseRecord {
         return doseRecord;
     }
 
+    // '필요할 때만' 약은 회차가 없고, 먹었을 때 바로 TAKEN으로 만든다 (DOS-02)
+    public static DoseRecord asNeeded(Medication medication, BigDecimal doseAmount,
+                                      OffsetDateTime takenAt, CheckedVia checkedVia, OffsetDateTime checkedAt) {
+        DoseRecord doseRecord = new DoseRecord();
+        doseRecord.deviceUser = medication.getDeviceUser();
+        doseRecord.medication = medication;
+        doseRecord.doseStatus = DoseStatus.TAKEN;
+        doseRecord.doseAmount = Objects.requireNonNull(doseAmount);
+        doseRecord.doseUnit = medication.getDoseUnit();
+        doseRecord.takenAt = Objects.requireNonNull(takenAt);
+        doseRecord.checkedVia = Objects.requireNonNull(checkedVia);
+        doseRecord.checkedAt = Objects.requireNonNull(checkedAt);
+        return doseRecord;
+    }
+
     public void startReminding() {
         if (doseStatus == DoseStatus.SCHEDULED) {
             doseStatus = DoseStatus.REMINDING;

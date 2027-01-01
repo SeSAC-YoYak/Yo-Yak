@@ -55,27 +55,28 @@ from app.graph.routing import (
     route_to_agent,
 )
 from app.graph.state import ChatState
+from app.graph.step_log import traced
 
 
 def build_chat_graph() -> CompiledStateGraph:
     graph = StateGraph(ChatState, context_schema=ChatDeps)
 
-    graph.add_node("mask_input", mask_input)
-    graph.add_node("check_danger_symptom", check_danger_symptom)
-    graph.add_node("classify_intent", classify_intent)
-    graph.add_node("check_topic_match", check_topic_match)
-    graph.add_node("select_agent", select_agent)
-    graph.add_node("reply_guide", reply_guide)
-    graph.add_node("propose_action", propose_action)
-    graph.add_node("resolve_drug_names", resolve_drug_names)
-    graph.add_node("compare_daily_dose", compare_daily_dose)
-    graph.add_node("match_symptoms", match_symptoms)
-    graph.add_node("plan_retrieval", plan_retrieval)
-    graph.add_node("retrieve_evidence", retrieve_evidence)
-    graph.add_node("filter_symptom_ingredients", filter_symptom_ingredients)
-    graph.add_node("generate_answer", generate_answer)
-    graph.add_node("verify_evidence", verify_evidence)
-    graph.add_node("build_response", build_response)
+    graph.add_node("mask_input", traced(mask_input))
+    graph.add_node("check_danger_symptom", traced(check_danger_symptom))
+    graph.add_node("classify_intent", traced(classify_intent))
+    graph.add_node("check_topic_match", traced(check_topic_match))
+    graph.add_node("select_agent", traced(select_agent))
+    graph.add_node("reply_guide", traced(reply_guide))
+    graph.add_node("propose_action", traced(propose_action))
+    graph.add_node("resolve_drug_names", traced(resolve_drug_names))
+    graph.add_node("compare_daily_dose", traced(compare_daily_dose))
+    graph.add_node("match_symptoms", traced(match_symptoms))
+    graph.add_node("plan_retrieval", traced(plan_retrieval))
+    graph.add_node("retrieve_evidence", traced(retrieve_evidence))
+    graph.add_node("filter_symptom_ingredients", traced(filter_symptom_ingredients))
+    graph.add_node("generate_answer", traced(generate_answer))
+    graph.add_node("verify_evidence", traced(verify_evidence))
+    graph.add_node("build_response", traced(build_response))
 
     graph.add_edge(START, "mask_input")
     graph.add_edge("mask_input", "check_danger_symptom")

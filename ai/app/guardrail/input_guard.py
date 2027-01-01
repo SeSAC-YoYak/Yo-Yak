@@ -13,6 +13,7 @@ import logging
 from typing import Protocol
 
 from app.core.exceptions import DependencyUnavailableError
+from app.core.tracing import record_step
 from app.graph.adapters.base import GuardrailResult
 from app.graph.state import GuardVerdict
 from app.guardrail.llm_judge import GuardJudgement, LlmGuardJudge
@@ -76,6 +77,7 @@ class LlmGuardrail:
                 text, topic, history, self._fallback.danger
             )
         except DependencyUnavailableError:
+            record_step(fallback=True)
             logger.warning("위험 증상 분류 실패, 규칙으로 판정")
             return _pass_extra_dose(self._fallback.check(text), topic)
         return _pass_extra_dose(self._to_result(judged), topic)
