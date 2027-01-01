@@ -24,6 +24,7 @@ from app.graph import step_log
 from app.graph.adapters import evidence_verifier, llm
 from app.graph.adapters.evidence_verifier import LlmVerifier
 from app.graph.agent_builder import build_agent_graph
+from app.graph.builder import build_chat_graph
 from app.guardrail import llm_judge
 from app.guardrail.input_guard import LlmGuardrail
 from app.schemas.chat import Topic
@@ -40,6 +41,12 @@ from tests.chat_fake import (
 )
 
 QUESTION = "두통약 뭐 있어?"
+
+
+@pytest.fixture(autouse=True)
+def use_old_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    """예전 상담 순서(builder.py)의 단계 이름으로 확인한다. agent 흐름은 그래프를 직접 넘겨 확인한다."""
+    monkeypatch.setattr("app.services.chat_service.get_agent_graph", build_chat_graph)
 
 
 @pytest.fixture

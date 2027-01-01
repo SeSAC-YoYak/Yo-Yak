@@ -14,6 +14,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 from pydantic import SecretStr
 
+from app.clients.tool_calling import ToolTurn
 from app.core.tracing import get_langfuse
 from app.schemas.chat import Topic
 from app.services.chat_service import ChatService
@@ -24,6 +25,7 @@ from tests.chat_fake import (
     make_symptom_deps,
 )
 from tests.conftest import make_settings
+from tests.test_chat_agent import FakeAgentModel, choose
 
 # 시연용 가상 인물 이름 (실제 개인정보 아님)
 RAW_NAME = "홍길동"
@@ -40,7 +42,13 @@ def readable(value: object) -> str:
 
 
 def symptom_deps():
-    return make_symptom_deps(masker=RecordingMasker(RAW_NAME, "***"))
+    return make_symptom_deps(
+        masker=RecordingMasker(RAW_NAME, "***"),
+        agent_model=FakeAgentModel(
+            choose("find_symptom_ingredients"),
+            ToolTurn(text="아세트아미노펜 성분이 든 일반의약품"),
+        ),
+    )
 
 
 @pytest.fixture
@@ -115,10 +123,10 @@ async def test_trace_records_only_masked_text(
     assert "○○정" not in recorded
 
 
-class BrokenClassifier:
+class BrokenAgentModel:
     """예상하지 못한 예외. 메시지에 사용자 원문이 섞인 경우를 흉내 낸다."""
 
-    async def classify(self, text, topic, history):
+    async def decide(self, text, request, steps, tool_choice):
         raise ValueError(f"unexpected input: {text}")
 
 
@@ -137,7 +145,7 @@ async def test_unexpected_error_leaves_only_type_name(
     service = ChatService(
         deps=make_deps(
             masker=RecordingMasker(RAW_NAME, "***"),
-            intent_classifier=BrokenClassifier(),
+            agent_model=BrokenAgentModel(),
         ),
         langfuse=langfuse,
     )
@@ -165,7 +173,7 @@ async def test_failed_trace_keeps_topic(
     langfuse: Langfuse, exporter: InMemorySpanExporter
 ) -> None:
     service = ChatService(
-        deps=make_deps(intent_classifier=BrokenClassifier()), langfuse=langfuse
+        deps=make_deps(agent_model=BrokenAgentModel()), langfuse=langfuse
     )
 
     with pytest.raises(ValueError):

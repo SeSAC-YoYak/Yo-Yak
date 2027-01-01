@@ -33,8 +33,8 @@ def _efficacy_filter(sub_question: SubQuestion) -> Callable[[ChunkHit], bool]:
 class SearchDocumentSearcher:
     """DB·임베딩 실패는 DependencyUnavailableError로 올라가고, 상담은 503으로 끝난다."""
 
-    def __init__(self, service: SearchService) -> None:
-        self._service = service
+    def __init__(self, create_service: Callable[[], SearchService]) -> None:
+        self._create_service = create_service
 
     async def search(self, sub_question: SubQuestion) -> list[Evidence]:
         found = await self._search_text(sub_question, sub_question.text)
@@ -55,7 +55,7 @@ class SearchDocumentSearcher:
             sub_question.search_type == SearchType.SYMPTOM
             and not sub_question.item_seqs
         )
-        data = await self._service.search(
+        data = await self._create_service().search(
             SearchRequest(
                 query=text,
                 search_type=SearchType(sub_question.search_type),

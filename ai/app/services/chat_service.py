@@ -10,7 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app.core.exceptions import AppException, ErrorCode
 from app.core.tracing import get_langfuse
 from app.graph.adapters.base import DependencyUnavailableError
-from app.graph.builder import get_chat_graph
+from app.graph.agent_builder import get_agent_graph
 from app.graph.deps import ChatDeps
 from app.schemas.chat import ChatRequest, ChatResponseData, Intent
 
@@ -34,7 +34,7 @@ class ChatService:
         langfuse: Langfuse | None = None,
     ) -> None:
         self.deps = deps or ChatDeps()
-        self.graph = graph or get_chat_graph()
+        self.graph = graph or get_agent_graph()
         self.timeout_seconds = timeout_seconds
         self.image_timeout_seconds = image_timeout_seconds
         self.langfuse = langfuse or get_langfuse()
